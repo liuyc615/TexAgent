@@ -1,0 +1,316 @@
+"""Offline contract and workflow tests. No key, database or paid API required."""
+
+import json
+import unittest
+from datetime import datetime, timezone
+from decimal import Decimal
+from types import SimpleNamespace
+from unittest.mock import MagicMock, patch
+from uuid import uuid4
+
+import httpx
+from pydantic import ValidationError
+
+from app.api.agent import ai_config
+from app.core.config import Settings
+from app.db.models import AiRun, TraceEvent
+from app.services import deepseek
+from app.services.agent_workflow import _entities, build_workflow, run_message
+from app.services.deepseek import DeepSeekClient, IntentPrediction, ReplyPrediction, summarize_calls
+
+
+def settings(**overrides):
+    return Settings(_env_file=None, ai_mode="live", deepseek_api_key="offline-test-secret", **overrides)
+
+
+def completion(value, *, finish="stop", usage=True):
+    payload = {
+        "model": "deepseek-test-version",
+        "choices": [{"finish_reason": finish, "message": {"content": json.dumps(value, ensure_ascii=False)}}],
+    }
+    if usage:
+        payload["usage"] = {"prompt_tokens": 100, "completion_tokens": 25, "prompt_cache_hit_tokens": 20}
+    return payload
+
+
+def intent(name="spec", entities=None, confidence=0.95):
+    return {"intent": name, "entities": entities or {}, "confidence": confidence}
+
+
+class ClientTests(unittest.TestCase):
+    def make_client(self, payload=None, status=200, configuration=None):
+        self.requests = []
+
+        def handle(request):
+            self.requests.append(request)
+            return httpx.Response(status, json=payload if payload is not None else completion({"body": "请客服核实。", "evidence_refs": []}))
+
+        return DeepSeekClient(configuration or settings(), httpx.MockTransport(handle))
+
+    def test_mock_has_zero_network_requests(self):
+        config = Settings(_env_file=None, ai_mode="mock", deepseek_api_key="test")
+        client = self.make_client(configuration=config)
+        call = client.request("compose", "system", {}, ReplyPrediction)
+        self.assertEqual(call.error_code, "MOCK_MODE")
+        self.assertFalse(call.attempted)
+        self.assertEqual(self.requests, [])
+
+    def test_live_without_key_falls_back_without_network(self):
+        client = self.make_client(configuration=Settings(_env_file=None, ai_mode="live"))
+        self.assertEqual(client.request("compose", "system", {}, ReplyPrediction).error_code, "MISSING_API_KEY")
+        self.assertEqual(self.requests, [])
+
+    def test_success_validates_json_and_sends_expected_contract(self):
+        client = self.make_client()
+        call = client.request("compose", "system", {}, ReplyPrediction)
+        self.assertEqual(call.status, "succeeded")
+        self.assertIsInstance(call.value, ReplyPrediction)
+        self.assertEqual(call.model, "deepseek-test-version")
+        request = self.requests[0]
+        self.assertEqual(str(request.url), "https://api.deepseek.com/chat/completions")
+        self.assertEqual(request.headers["Authorization"], "Bearer offline-test-secret")
+        body = json.loads(request.content)
+        self.assertEqual(body["response_format"], {"type": "json_object"})
+        self.assertEqual(body["thinking"], {"type": "disabled"})
+        self.assertNotIn("tools", body)
+
+    def test_v1_base_url_does_not_duplicate_version(self):
+        client = self.make_client(configuration=settings(deepseek_base_url="https://api.deepseek.com/v1/"))
+        client.request("compose", "system", {}, ReplyPrediction)
+        self.assertEqual(str(self.requests[0].url), "https://api.deepseek.com/v1/chat/completions")
+
+    def test_http_errors_and_redirects_do_not_retry_or_leak_body(self):
+        for status in (301, 401, 402, 403, 429, 500, 503):
+            with self.subTest(status=status):
+                client = self.make_client({"secret": "private-provider-error"}, status)
+                with self.assertLogs("app.services.deepseek", level="WARNING") as logs:
+                    call = client.request("compose", "system", {}, ReplyPrediction)
+                self.assertEqual(call.error_code, f"HTTP_{status}")
+                self.assertEqual(len(self.requests), 1)
+                self.assertNotIn("private-provider-error", str(logs.output))
+                self.assertNotIn("offline-test-secret", str(logs.output))
+
+    def test_timeout_and_network_failure(self):
+        for error, code in ((httpx.ReadTimeout("private message"), "TIMEOUT"), (httpx.ConnectError("private message"), "NETWORK_ERROR")):
+            def fail(request):
+                raise error
+            client = DeepSeekClient(settings(), httpx.MockTransport(fail))
+            self.assertEqual(client.request("compose", "system", {}, ReplyPrediction).error_code, code)
+
+    def test_truncation_refusal_tool_calls_and_empty_response(self):
+        variants = []
+        variants.append((completion({"body": "完整但截断", "evidence_refs": []}, finish="length"), "INCOMPLETE_COMPLETION"))
+        for key, value, code in (("content", " ", "EMPTY_COMPLETION"), ("tool_calls", [{"name": "create_ticket"}], "UNEXPECTED_COMPLETION"), ("refusal", "blocked", "UNEXPECTED_COMPLETION")):
+            payload = completion({"body": "草稿", "evidence_refs": []})
+            payload["choices"][0]["message"][key] = value
+            variants.append((payload, code))
+        for payload, code in variants:
+            with self.subTest(code=code):
+                call = self.make_client(payload).request("compose", "system", {}, ReplyPrediction)
+                self.assertEqual(call.error_code, code)
+                self.assertIsNone(call.value)
+                self.assertEqual(call.usage.completion_tokens, 25)
+
+    def test_schema_errors_remain_billable_usage(self):
+        for value in ([], {"body": "", "evidence_refs": []}, {"body": "ok", "evidence_refs": [], "action": "send"}):
+            call = self.make_client(completion(value)).request("compose", "system", {}, ReplyPrediction)
+            self.assertEqual(call.error_code, "INVALID_MODEL_OUTPUT")
+            self.assertEqual(call.usage.prompt_tokens, 100)
+
+    def test_malformed_provider_response(self):
+        for value in ([], {}, {"choices": []}, {"choices": [None]}):
+            with self.subTest(value=value):
+                call = self.make_client(value).request("compose", "system", {}, ReplyPrediction)
+                self.assertEqual(call.error_code, "INVALID_RESPONSE")
+
+    def test_raw_non_json_response(self):
+        client = DeepSeekClient(settings(), httpx.MockTransport(lambda request: httpx.Response(200, text="not-json")))
+        self.assertEqual(client.request("compose", "system", {}, ReplyPrediction).error_code, "INVALID_RESPONSE")
+
+    def test_intent_schema_rejects_unknown_entities_and_confidence(self):
+        for value in (intent("create_ticket"), intent(confidence=2.0), intent(entities={"product_id": "fake"}), intent(entities={"color_code": 42}), intent(entities={"action": "send"})):
+            call = self.make_client(completion(value)).request("understand", "system", {}, IntentPrediction)
+            self.assertEqual(call.error_code, "INVALID_MODEL_OUTPUT")
+
+    def test_cached_cost_uses_configured_price_snapshot(self):
+        config = settings(deepseek_input_cost_per_million="2", deepseek_cached_input_cost_per_million="0.2", deepseek_output_cost_per_million="3")
+        call = self.make_client(configuration=config).request("compose", "system", {}, ReplyPrediction)
+        self.assertEqual(call.estimated_cost, Decimal("0.000239"))
+        self.assertEqual(call.cost_status, "estimated")
+        self.assertEqual(call.metadata()["price_snapshot"]["input_usd_per_million"], "2")
+
+    def test_missing_prices_and_usage_are_not_reported_as_free(self):
+        call = self.make_client().request("compose", "system", {}, ReplyPrediction)
+        self.assertIsNone(call.estimated_cost)
+        self.assertEqual(call.cost_status, "pricing_unconfigured")
+        call2 = self.make_client(completion({"body": "核实", "evidence_refs": []}, usage=False)).request("compose", "system", {}, ReplyPrediction)
+        self.assertEqual(call2.cost_status, "usage_unknown")
+        summary = summarize_calls([call.metadata(), call2.metadata()])
+        self.assertEqual(summary["input_tokens"], 100)
+        self.assertEqual(summary["metadata"]["unpriced_call_count"], 2)
+        self.assertFalse(summary["metadata"]["usage_is_complete"])
+
+    def test_secret_is_masked_in_settings_and_metadata(self):
+        call = self.make_client().request("compose", "system", {}, ReplyPrediction)
+        self.assertNotIn("offline-test-secret", repr(settings()))
+        self.assertNotIn("offline-test-secret", json.dumps(call.metadata()))
+
+    def test_configuration_validation(self):
+        for kw in ({"deepseek_timeout_seconds": 0}, {"deepseek_max_tokens": -1}, {"deepseek_temperature": 3}, {"deepseek_base_url": "http://insecure.example"}, {"deepseek_base_url": "https://user:secret@example.com"}):
+            with self.subTest(kw=kw), self.assertRaises(ValidationError):
+                settings(**kw)
+        self.assertIsNone(settings(deepseek_input_cost_per_million="").deepseek_input_cost_per_million)
+
+
+class WorkflowTests(unittest.TestCase):
+    def execute(self, text="JX-220 的克重和成分？", *, configuration=None, predicted_intent=None, body="成分为 100% 棉。", refs=None, owner="ai", transport_status=200, knowledge=True):
+        self.configuration = configuration or settings()
+        self.db = MagicMock()
+        self.db.scalar.return_value = SimpleNamespace(available_quantity=Decimal("1280"), updated_at=datetime(2026, 12, 24, tzinfo=timezone.utc))
+        version = SimpleNamespace(version=1, body="成分为 100% 棉，克重 220。", product_id="JX-220")
+        document = SimpleNamespace(id="K01", title="JX-220 规格")
+        self.db.execute.return_value.all.return_value = [(version, document)] if knowledge else []
+        self.requests = []
+
+        def handle(request):
+            self.requests.append(request)
+            data = json.loads(json.loads(request.content)["messages"][1]["content"])
+            value = predicted_intent if "rule_entities" in data else {"body": body, "evidence_refs": refs if refs is not None else ["K01@1"]}
+            return httpx.Response(transport_status, json=completion(value))
+
+        client = DeepSeekClient(self.configuration, httpx.MockTransport(handle))
+        now = datetime(2026, 12, 24, tzinfo=timezone.utc)
+        self.initial_state = {
+            "batch": SimpleNamespace(id=uuid4(), initial_time=now, timezone="Asia/Shanghai", configuration={}),
+            "message": SimpleNamespace(id="MSG-TEST", content=text),
+            "conversation": SimpleNamespace(id="CV-TEST", owner_mode=owner, customer_id="C01"),
+            "intent": "other", "entities": {}, "route": "review", "risk_level": "medium",
+            "required_queries": [], "evidence_refs": [], "evidence": [], "trace_events": [], "llm_calls": [],
+        }
+        with patch("app.services.agent_workflow.get_settings", return_value=self.configuration), patch("app.services.deepseek.DeepSeekClient", return_value=client), patch("app.services.agent_workflow.encode_texts", return_value=None):
+            return build_workflow(self.db).invoke(self.initial_state)
+
+    def test_mock_behavior_has_no_cloud_requests(self):
+        result = self.execute(configuration=Settings(_env_file=None, ai_mode="mock"))
+        self.assertEqual(result["route"], "auto")
+        self.assertEqual(result["llm_calls"], [])
+        self.assertEqual(self.requests, [])
+
+    def test_compose_stage_generates_grounded_review_draft(self):
+        result = self.execute()
+        self.assertEqual(result["reply_draft"], "成分为 100% 棉。")
+        self.assertEqual(result["route"], "review")
+        self.assertEqual(result["required_queries"], ["knowledge"])
+        self.assertEqual(len(self.requests), 1)
+        self.assertEqual(summarize_calls(result["llm_calls"])["mode"], "deepseek")
+
+    def test_understanding_is_opt_in(self):
+        config = settings(deepseek_enable_understanding=True)
+        result = self.execute(configuration=config, predicted_intent=intent("spec", {"product_id": "JX-220"}))
+        self.assertEqual(len(self.requests), 2)
+        self.assertEqual(summarize_calls(result["llm_calls"])["input_tokens"], 200)
+
+    def test_inventory_is_deterministic_without_compose_call(self):
+        result = self.execute("JX-220，色号19-4024，还有多少现货？")
+        self.assertEqual(result["route"], "auto")
+        self.assertEqual(result["required_queries"], ["stock"])
+        self.assertIn("1280", result["reply_draft"])
+        self.assertIn("更新时间", result["reply_draft"])
+        self.assertEqual(self.requests, [])
+
+    def test_human_owned_conversation_makes_no_model_or_business_calls(self):
+        for owner in ("human", "pending_takeover"):
+            result = self.execute(owner=owner, configuration=settings(deepseek_enable_understanding=True))
+            self.assertEqual(result["route"], "handoff")
+            self.assertIsNone(result["reply_draft"])
+            self.assertEqual(result["required_queries"], [])
+            self.assertEqual(self.requests, [])
+            self.db.execute.assert_not_called()
+
+    def test_model_cannot_trigger_inventory_without_explicit_request(self):
+        result = self.execute(configuration=settings(deepseek_enable_understanding=True), predicted_intent=intent("stock", {"product_id": "JX-220"}))
+        self.assertEqual(result["intent"], "spec")
+        self.assertNotIn("stock", result["required_queries"])
+        self.assertEqual(result["llm_calls"][0]["error_code"], "STOCK_INTENT_REQUIRED")
+
+    def test_model_cannot_invent_order_or_product_identifiers(self):
+        result = self.execute(configuration=settings(deepseek_enable_understanding=True), predicted_intent=intent("order", {"order_id": "TX-20261224-999"}))
+        self.assertEqual(result["intent"], "spec")
+        self.assertNotIn("order_id", result["entities"])
+        self.assertEqual(result["llm_calls"][0]["error_code"], "UNGROUNDED_ENTITY")
+
+    def test_model_cannot_downgrade_quality_risk(self):
+        result = self.execute("JX-220 质量有色差投诉", configuration=settings(deepseek_enable_understanding=True), predicted_intent=intent("greeting"), body="请客服复核样布。", refs=[])
+        self.assertEqual(result["intent"], "quality")
+        self.assertEqual(result["route"], "review")
+        self.assertEqual(result["llm_calls"][0]["error_code"], "RULE_POLICY_PRIORITY")
+
+    def test_low_confidence_uses_rules(self):
+        result = self.execute(configuration=settings(deepseek_enable_understanding=True), predicted_intent=intent("greeting", confidence=0.2))
+        self.assertEqual(result["intent"], "spec")
+        self.assertEqual(result["llm_calls"][0]["error_code"], "LOW_CONFIDENCE")
+
+    def test_bad_generated_replies_fall_back_and_keep_token_usage(self):
+        for body, refs, error in (
+            ("已创建工单并发送。", ["K01@1"], "UNSUPPORTED_ACTION_OR_PROMISE"),
+            ("保证明天到货。", ["K01@1"], "UNSUPPORTED_ACTION_OR_PROMISE"),
+            ("成分为 999% 棉。", ["K01@1"], "UNSUPPORTED_NUMERIC_CLAIM"),
+            ("正常规格", ["K99@1"], "UNKNOWN_EVIDENCE_REFERENCE"),
+            ("正常规格", [], "EVIDENCE_REFERENCE_REQUIRED"),
+        ):
+            with self.subTest(error=error):
+                result = self.execute(body=body, refs=refs)
+                self.assertEqual(result["llm_calls"][0]["error_code"], error)
+                self.assertNotEqual(result["reply_draft"], body)
+                self.assertEqual(summarize_calls(result["llm_calls"])["input_tokens"], 100)
+                self.assertEqual(result["trace_events"][-1]["status"], "degraded")
+
+    def test_cloud_failure_keeps_rule_draft(self):
+        result = self.execute(transport_status=429)
+        self.assertIn("100%", result["reply_draft"])
+        self.assertEqual(result["route"], "review")
+        self.assertEqual(summarize_calls(result["llm_calls"])["mode"], "deepseek_fallback")
+
+    def test_explicit_handoff_and_missing_parameters_skip_generation(self):
+        for text in ("请转人工", "还有多少库存", "请问面料规格"):
+            with self.subTest(text=text):
+                result = self.execute(text)
+                self.assertEqual(self.requests, [])
+                self.assertEqual(result["required_queries"], [])
+
+    def test_entity_extraction_accepts_chinese_adjacent_identifiers(self):
+        self.assertEqual(_entities("查询JX-220色号19-4024订单TX-20261224-001"), {"product_id": "JX-220", "color_code": "19-4024", "order_id": "TX-20261224-001"})
+
+    def test_persistence_tracks_accepted_and_rejected_calls_without_raw_responses(self):
+        result = self.execute()
+        db = MagicMock()
+        db.scalar.side_effect = [None, None]
+        db.execute.return_value.scalar_one_or_none.return_value = self.initial_state["message"]
+        with patch("app.services.agent_workflow.build_workflow") as build:
+            build.return_value.invoke.return_value = result
+            run = run_message(db, self.initial_state["batch"], self.initial_state["message"], self.initial_state["conversation"])
+        self.assertIsInstance(run, AiRun)
+        self.assertEqual(run.input_tokens, 100)
+        self.assertEqual(run.model_metadata["cost_status"], "incomplete")
+        self.assertTrue(any(isinstance(args.args[0], TraceEvent) for args in db.add.call_args_list))
+        self.assertNotIn("offline-test-secret", json.dumps(run.model_metadata))
+
+    def test_existing_run_is_reused_without_model_calls(self):
+        db = MagicMock()
+        prior = SimpleNamespace(id="AR-prior")
+        db.scalar.return_value = prior
+        with patch("app.services.agent_workflow.build_workflow") as build:
+            self.assertIs(run_message(db, SimpleNamespace(id=uuid4()), SimpleNamespace(id="MSG-old"), None), prior)
+            build.assert_not_called()
+
+    def test_config_endpoint_is_redacted_and_does_not_verify_network(self):
+        with patch("app.api.agent.get_settings", return_value=settings()):
+            result = ai_config()
+        self.assertTrue(result["configured"])
+        self.assertFalse(result["connectivity_verified"])
+        self.assertTrue(result["generated_replies_require_review"])
+        self.assertNotIn("offline-test-secret", json.dumps(result))
+
+
+if __name__ == "__main__":
+    unittest.main()

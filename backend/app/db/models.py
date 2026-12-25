@@ -1,0 +1,373 @@
+from datetime import date, datetime
+from uuid import UUID, uuid4
+
+from sqlalchemy import (
+    Boolean,
+    CheckConstraint,
+    Date,
+    DateTime,
+    ForeignKeyConstraint,
+    Index,
+    Integer,
+    Numeric,
+    String,
+    Text,
+    UniqueConstraint,
+    func,
+    text,
+)
+from sqlalchemy.dialects.postgresql import JSONB, UUID as PGUUID
+from sqlalchemy.orm import Mapped, mapped_column
+from pgvector.sqlalchemy import Vector
+
+from app.db.base import Base
+
+
+class DemoBatch(Base):
+    __tablename__ = "demo_batches"
+    __table_args__ = (
+        CheckConstraint("mode IN ('mock', 'live')", name="ck_demo_batches_mode"),
+        CheckConstraint("purpose IN ('demo', 'evaluation', 'preview')", name="ck_demo_batches_purpose"),
+        CheckConstraint("status IN ('active', 'frozen', 'archived')", name="ck_demo_batches_status"),
+        Index("ix_demo_batches_purpose_status_created_at", "purpose", "status", "created_at"),
+    )
+
+    id: Mapped[UUID] = mapped_column(PGUUID(as_uuid=True), primary_key=True, default=uuid4)
+    template_id: Mapped[str] = mapped_column(String, nullable=False)
+    mode: Mapped[str] = mapped_column(String, nullable=False, server_default="mock")
+    purpose: Mapped[str] = mapped_column(String, nullable=False, server_default="demo")
+    is_synthetic: Mapped[bool] = mapped_column(Boolean, nullable=False, server_default=text("true"))
+    initial_time: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+    timezone: Mapped[str] = mapped_column(String, nullable=False, server_default="Asia/Shanghai")
+    status: Mapped[str] = mapped_column(String, nullable=False, server_default="active")
+    created_by: Mapped[str] = mapped_column(String, nullable=False, server_default="system")
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, server_default=func.now()
+    )
+    configuration: Mapped[dict[str, object]] = mapped_column(JSONB, nullable=False, server_default="{}")
+
+
+class User(Base):
+    __tablename__ = "users"
+    __table_args__ = (
+        ForeignKeyConstraint(
+            ["batch_id"],
+            ["demo_batches.id"],
+            name="fk_users_batch_id_demo_batches",
+            ondelete="CASCADE",
+        ),
+        CheckConstraint(
+            "role IN ('agent', 'manager', 'quality', 'sales', 'planner')", name="ck_users_role"
+        ),
+        Index("ix_users_batch_role_active", "batch_id", "role", "active"),
+    )
+
+    batch_id: Mapped[UUID] = mapped_column(
+        PGUUID(as_uuid=True), primary_key=True, nullable=False
+    )
+    id: Mapped[str] = mapped_column(String, primary_key=True, nullable=False)
+    display_name: Mapped[str] = mapped_column(String, nullable=False)
+    role: Mapped[str] = mapped_column(String, nullable=False)
+    system_access: Mapped[bool] = mapped_column(Boolean, nullable=False, server_default=text("false"))
+    active: Mapped[bool] = mapped_column(Boolean, nullable=False, server_default=text("true"))
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, server_default=func.now()
+    )
+    row_version: Mapped[int] = mapped_column(Integer, nullable=False, server_default="1")
+
+
+class Customer(Base):
+    __tablename__ = "customers"
+    __table_args__ = (
+        ForeignKeyConstraint(["batch_id"], ["demo_batches.id"], ondelete="CASCADE"),
+        CheckConstraint("tier IN ('key', 'standard', 'new')", name="ck_customers_tier"),
+        Index("ix_customers_batch_name", "batch_id", "name"),
+    )
+
+    batch_id: Mapped[UUID] = mapped_column(PGUUID(as_uuid=True), primary_key=True)
+    id: Mapped[str] = mapped_column(String, primary_key=True)
+    name: Mapped[str] = mapped_column(String, nullable=False)
+    tier: Mapped[str] = mapped_column(String, nullable=False)
+    sales_user_id: Mapped[str | None] = mapped_column(String)
+
+
+class Contact(Base):
+    __tablename__ = "contacts"
+    __table_args__ = (
+        ForeignKeyConstraint(["batch_id"], ["demo_batches.id"], ondelete="CASCADE"),
+        ForeignKeyConstraint(["batch_id", "customer_id"], ["customers.batch_id", "customers.id"]),
+    )
+
+    batch_id: Mapped[UUID] = mapped_column(PGUUID(as_uuid=True), primary_key=True)
+    id: Mapped[str] = mapped_column(String, primary_key=True)
+    customer_id: Mapped[str] = mapped_column(String, nullable=False)
+    display_name: Mapped[str] = mapped_column(String, nullable=False)
+
+
+class ContactIdentity(Base):
+    __tablename__ = "contact_identities"
+    __table_args__ = (
+        ForeignKeyConstraint(["batch_id", "contact_id"], ["contacts.batch_id", "contacts.id"], ondelete="CASCADE"),
+        UniqueConstraint("batch_id", "channel", "account", "external_id", name="uq_contact_identity_external"),
+    )
+
+    id: Mapped[UUID] = mapped_column(PGUUID(as_uuid=True), primary_key=True, default=uuid4)
+    batch_id: Mapped[UUID] = mapped_column(PGUUID(as_uuid=True), nullable=False)
+    contact_id: Mapped[str] = mapped_column(String, nullable=False)
+    channel: Mapped[str] = mapped_column(String, nullable=False)
+    account: Mapped[str] = mapped_column(String, nullable=False)
+    external_id: Mapped[str] = mapped_column(String, nullable=False)
+
+
+class Product(Base):
+    __tablename__ = "products"
+    __table_args__ = (ForeignKeyConstraint(["batch_id"], ["demo_batches.id"], ondelete="CASCADE"),)
+
+    batch_id: Mapped[UUID] = mapped_column(PGUUID(as_uuid=True), primary_key=True)
+    id: Mapped[str] = mapped_column(String, primary_key=True)
+    name: Mapped[str] = mapped_column(String, nullable=False)
+
+
+class InventorySnapshot(Base):
+    __tablename__ = "inventory_snapshots"
+    __table_args__ = (
+        ForeignKeyConstraint(["batch_id", "product_id"], ["products.batch_id", "products.id"], ondelete="CASCADE"),
+        UniqueConstraint("batch_id", "product_id", "color_code", "updated_at", name="uq_inventory_snapshot_version"),
+        CheckConstraint("available_quantity >= 0", name="ck_inventory_available_nonnegative"),
+        Index("ix_inventory_batch_product_color_updated", "batch_id", "product_id", "color_code", "updated_at"),
+    )
+
+    id: Mapped[UUID] = mapped_column(PGUUID(as_uuid=True), primary_key=True, default=uuid4)
+    batch_id: Mapped[UUID] = mapped_column(PGUUID(as_uuid=True), nullable=False)
+    product_id: Mapped[str] = mapped_column(String, nullable=False)
+    color_code: Mapped[str] = mapped_column(String, nullable=False)
+    available_quantity: Mapped[float] = mapped_column(Numeric(14, 2), nullable=False)
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+    source: Mapped[str] = mapped_column(String, nullable=False, server_default="mock-wms")
+
+
+class CustomerOrder(Base):
+    __tablename__ = "orders"
+    __table_args__ = (
+        ForeignKeyConstraint(["batch_id", "customer_id"], ["customers.batch_id", "customers.id"]),
+        ForeignKeyConstraint(["batch_id", "product_id"], ["products.batch_id", "products.id"]),
+        CheckConstraint("quantity_m > 0", name="ck_orders_quantity_positive"),
+        Index("ix_orders_batch_customer", "batch_id", "customer_id"),
+    )
+
+    batch_id: Mapped[UUID] = mapped_column(PGUUID(as_uuid=True), primary_key=True)
+    id: Mapped[str] = mapped_column(String, primary_key=True)
+    customer_id: Mapped[str] = mapped_column(String, nullable=False)
+    product_id: Mapped[str] = mapped_column(String, nullable=False)
+    color_code: Mapped[str] = mapped_column(String, nullable=False)
+    quantity_m: Mapped[float] = mapped_column(Numeric(14, 2), nullable=False)
+    stage: Mapped[str] = mapped_column(String, nullable=False)
+    estimated_date: Mapped[date | None] = mapped_column(Date)
+
+
+class KnowledgeDocument(Base):
+    __tablename__ = "knowledge_documents"
+    __table_args__ = (ForeignKeyConstraint(["batch_id"], ["demo_batches.id"], ondelete="CASCADE"),)
+
+    batch_id: Mapped[UUID] = mapped_column(PGUUID(as_uuid=True), primary_key=True)
+    id: Mapped[str] = mapped_column(String, primary_key=True)
+    title: Mapped[str] = mapped_column(String, nullable=False)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, server_default=func.now())
+
+
+class KnowledgeVersion(Base):
+    __tablename__ = "knowledge_versions"
+    __table_args__ = (
+        ForeignKeyConstraint(["batch_id", "document_id"], ["knowledge_documents.batch_id", "knowledge_documents.id"], ondelete="CASCADE"),
+        ForeignKeyConstraint(["batch_id", "product_id"], ["products.batch_id", "products.id"]),
+        UniqueConstraint("batch_id", "document_id", "version", name="uq_knowledge_document_version"),
+        CheckConstraint("visibility IN ('public', 'internal')", name="ck_knowledge_visibility"),
+        CheckConstraint("status IN ('draft', 'published', 'disabled', 'expired')", name="ck_knowledge_status"),
+        Index("ix_knowledge_batch_status_visibility", "batch_id", "status", "visibility"),
+        Index(
+            "ix_knowledge_embedding_hnsw",
+            "embedding",
+            postgresql_using="hnsw",
+            postgresql_ops={"embedding": "vector_cosine_ops"},
+            postgresql_where=text("status = 'published' AND embedding IS NOT NULL"),
+        ),
+    )
+
+    batch_id: Mapped[UUID] = mapped_column(PGUUID(as_uuid=True), primary_key=True)
+    id: Mapped[str] = mapped_column(String, primary_key=True)
+    document_id: Mapped[str] = mapped_column(String, nullable=False)
+    version: Mapped[int] = mapped_column(Integer, nullable=False)
+    product_id: Mapped[str | None] = mapped_column(String)
+    visibility: Mapped[str] = mapped_column(String, nullable=False)
+    status: Mapped[str] = mapped_column(String, nullable=False)
+    valid_from: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+    valid_to: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    body: Mapped[str] = mapped_column(Text, nullable=False)
+    embedding: Mapped[list[float] | None] = mapped_column(Vector(512), nullable=True)
+    embedding_model: Mapped[str | None] = mapped_column(String)
+
+
+class Conversation(Base):
+    __tablename__ = "conversations"
+    __table_args__ = (
+        ForeignKeyConstraint(["batch_id", "customer_id"], ["customers.batch_id", "customers.id"]),
+        ForeignKeyConstraint(["batch_id", "contact_id"], ["contacts.batch_id", "contacts.id"]),
+        CheckConstraint("status IN ('new', 'ai_processing', 'pending_agent', 'agent_processing', 'waiting_customer', 'closed')", name="ck_conversations_status"),
+        CheckConstraint("owner_mode IN ('ai', 'pending_takeover', 'human')", name="ck_conversations_owner_mode"),
+        Index("ix_conversations_batch_status_owner_last", "batch_id", "status", "owner_mode", "last_message_at"),
+    )
+
+    batch_id: Mapped[UUID] = mapped_column(PGUUID(as_uuid=True), primary_key=True)
+    id: Mapped[str] = mapped_column(String, primary_key=True)
+    customer_id: Mapped[str | None] = mapped_column(String)
+    contact_id: Mapped[str | None] = mapped_column(String)
+    channel: Mapped[str] = mapped_column(String, nullable=False)
+    channel_account: Mapped[str] = mapped_column(String, nullable=False)
+    status: Mapped[str] = mapped_column(String, nullable=False, server_default="new")
+    owner_mode: Mapped[str] = mapped_column(String, nullable=False, server_default="ai")
+    assignee_id: Mapped[str | None] = mapped_column(String)
+    current_message_version: Mapped[int] = mapped_column(Integer, nullable=False, server_default="0")
+    last_message_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, server_default=func.now())
+
+
+class Message(Base):
+    __tablename__ = "messages"
+    __table_args__ = (
+        ForeignKeyConstraint(["batch_id", "conversation_id"], ["conversations.batch_id", "conversations.id"], ondelete="CASCADE"),
+        UniqueConstraint("batch_id", "channel", "channel_account", "source_message_id", name="uq_message_channel_source"),
+        CheckConstraint("direction IN ('inbound', 'outbound', 'internal')", name="ck_messages_direction"),
+        CheckConstraint("status IN ('received', 'processing', 'sent', 'failed', 'unknown')", name="ck_messages_status"),
+        Index("ix_messages_batch_conversation_created", "batch_id", "conversation_id", "created_at"),
+    )
+
+    batch_id: Mapped[UUID] = mapped_column(PGUUID(as_uuid=True), primary_key=True)
+    id: Mapped[str] = mapped_column(String, primary_key=True)
+    conversation_id: Mapped[str] = mapped_column(String, nullable=False)
+    channel: Mapped[str] = mapped_column(String, nullable=False)
+    channel_account: Mapped[str] = mapped_column(String, nullable=False)
+    source_message_id: Mapped[str | None] = mapped_column(String)
+    direction: Mapped[str] = mapped_column(String, nullable=False)
+    status: Mapped[str] = mapped_column(String, nullable=False, server_default="received")
+    content: Mapped[str] = mapped_column(Text, nullable=False)
+    attachment_refs: Mapped[list[str]] = mapped_column(JSONB, nullable=False, server_default="[]")
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+
+
+class Ticket(Base):
+    __tablename__ = "tickets"
+    __table_args__ = (
+        ForeignKeyConstraint(["batch_id", "customer_id"], ["customers.batch_id", "customers.id"]),
+        ForeignKeyConstraint(["batch_id", "contact_id"], ["contacts.batch_id", "contacts.id"]),
+        ForeignKeyConstraint(["batch_id", "order_id"], ["orders.batch_id", "orders.id"]),
+        CheckConstraint("status IN ('pending', 'assigned', 'in_progress', 'awaiting_customer', 'resolved', 'closed')", name="ck_tickets_status"),
+        CheckConstraint("priority IN ('low', 'normal', 'high', 'urgent')", name="ck_tickets_priority"),
+        CheckConstraint("source_type IN ('fixture', 'created')", name="ck_tickets_source_type"),
+        Index("ix_tickets_batch_status_created", "batch_id", "status", "created_at"),
+    )
+
+    batch_id: Mapped[UUID] = mapped_column(PGUUID(as_uuid=True), primary_key=True)
+    id: Mapped[str] = mapped_column(String, primary_key=True)
+    conversation_id: Mapped[str] = mapped_column(String, nullable=False)
+    message_id: Mapped[str] = mapped_column(String, nullable=False)
+    customer_id: Mapped[str] = mapped_column(String, nullable=False)
+    contact_id: Mapped[str] = mapped_column(String, nullable=False)
+    order_id: Mapped[str | None] = mapped_column(String)
+    channel: Mapped[str] = mapped_column(String, nullable=False)
+    customer_text: Mapped[str] = mapped_column(Text, nullable=False)
+    agent_id: Mapped[str] = mapped_column(String, nullable=False)
+    priority: Mapped[str] = mapped_column(String, nullable=False)
+    status: Mapped[str] = mapped_column(String, nullable=False)
+    assigned_to: Mapped[str | None] = mapped_column(String)
+    sla_due_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+    source_type: Mapped[str] = mapped_column(String, nullable=False, server_default="fixture")
+
+
+class AuditLog(Base):
+    __tablename__ = "audit_logs"
+    __table_args__ = (
+        ForeignKeyConstraint(["batch_id"], ["demo_batches.id"], ondelete="CASCADE"),
+        Index("ix_audit_logs_batch_resource_created", "batch_id", "resource_type", "resource_id", "created_at"),
+    )
+
+    id: Mapped[UUID] = mapped_column(PGUUID(as_uuid=True), primary_key=True, default=uuid4)
+    batch_id: Mapped[UUID] = mapped_column(PGUUID(as_uuid=True), nullable=False)
+    action_id: Mapped[str] = mapped_column(String, nullable=False)
+    actor_id: Mapped[str] = mapped_column(String, nullable=False)
+    actor_role: Mapped[str] = mapped_column(String, nullable=False)
+    action_type: Mapped[str] = mapped_column(String, nullable=False)
+    resource_type: Mapped[str] = mapped_column(String, nullable=False)
+    resource_id: Mapped[str] = mapped_column(String, nullable=False)
+    result: Mapped[str] = mapped_column(String, nullable=False)
+    details: Mapped[dict[str, object]] = mapped_column(JSONB, nullable=False, server_default="{}")
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, server_default=func.now())
+
+
+class IdempotencyRecord(Base):
+    __tablename__ = "idempotency_records"
+    __table_args__ = (UniqueConstraint("operation", "key", name="uq_idempotency_operation_key"),)
+
+    id: Mapped[UUID] = mapped_column(PGUUID(as_uuid=True), primary_key=True, default=uuid4)
+    operation: Mapped[str] = mapped_column(String, nullable=False)
+    key: Mapped[str] = mapped_column(String, nullable=False)
+    request_hash: Mapped[str] = mapped_column(String(64), nullable=False)
+    resource_id: Mapped[str] = mapped_column(String, nullable=False)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, server_default=func.now())
+
+
+class AiRun(Base):
+    __tablename__ = "ai_runs"
+    __table_args__ = (
+        ForeignKeyConstraint(["batch_id", "conversation_id"], ["conversations.batch_id", "conversations.id"], ondelete="CASCADE"),
+        ForeignKeyConstraint(["batch_id", "message_id"], ["messages.batch_id", "messages.id"], ondelete="CASCADE"),
+        UniqueConstraint("batch_id", "message_id", name="uq_ai_runs_batch_message"),
+        UniqueConstraint("batch_id", "trace_id", name="uq_ai_runs_batch_trace"),
+        CheckConstraint("route IN ('auto', 'clarify', 'review', 'handoff', 'human_only')", name="ck_ai_runs_route"),
+        CheckConstraint("state IN ('running', 'waiting_review', 'succeeded', 'failed', 'invalidated')", name="ck_ai_runs_state"),
+        Index("ix_ai_runs_batch_state_created", "batch_id", "state", "created_at"),
+    )
+
+    batch_id: Mapped[UUID] = mapped_column(PGUUID(as_uuid=True), primary_key=True)
+    id: Mapped[str] = mapped_column(String, primary_key=True)
+    trace_id: Mapped[str] = mapped_column(String, nullable=False)
+    conversation_id: Mapped[str] = mapped_column(String, nullable=False)
+    message_id: Mapped[str] = mapped_column(String, nullable=False)
+    intent: Mapped[str] = mapped_column(String, nullable=False)
+    additional_intents: Mapped[list[str]] = mapped_column(JSONB, nullable=False, server_default="[]")
+    entities: Mapped[dict[str, object]] = mapped_column(JSONB, nullable=False, server_default="{}")
+    route: Mapped[str] = mapped_column(String, nullable=False)
+    risk_level: Mapped[str] = mapped_column(String, nullable=False)
+    required_queries: Mapped[list[str]] = mapped_column(JSONB, nullable=False, server_default="[]")
+    evidence_refs: Mapped[list[str]] = mapped_column(JSONB, nullable=False, server_default="[]")
+    state: Mapped[str] = mapped_column(String, nullable=False)
+    reply_draft: Mapped[str | None] = mapped_column(Text)
+    prompt_version: Mapped[str] = mapped_column(String, nullable=False, server_default="mock-rules-v1")
+    model_mode: Mapped[str] = mapped_column(String, nullable=False, server_default="mock")
+    model_metadata: Mapped[dict[str, object]] = mapped_column(JSONB, nullable=False, server_default="{}")
+    input_tokens: Mapped[int] = mapped_column(Integer, nullable=False, server_default="0")
+    output_tokens: Mapped[int] = mapped_column(Integer, nullable=False, server_default="0")
+    estimated_cost: Mapped[float] = mapped_column(Numeric(12, 6), nullable=False, server_default="0")
+    duration_ms: Mapped[int] = mapped_column(Integer, nullable=False, server_default="0")
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, server_default=func.now())
+
+
+class TraceEvent(Base):
+    __tablename__ = "trace_events"
+    __table_args__ = (
+        ForeignKeyConstraint(["batch_id", "run_id"], ["ai_runs.batch_id", "ai_runs.id"], ondelete="CASCADE"),
+        UniqueConstraint("batch_id", "run_id", "sequence_no", name="uq_trace_event_run_sequence"),
+        Index("ix_trace_events_batch_run_sequence", "batch_id", "run_id", "sequence_no"),
+    )
+
+    batch_id: Mapped[UUID] = mapped_column(PGUUID(as_uuid=True), primary_key=True)
+    id: Mapped[str] = mapped_column(String, primary_key=True)
+    run_id: Mapped[str] = mapped_column(String, nullable=False)
+    sequence_no: Mapped[int] = mapped_column(Integer, nullable=False)
+    node: Mapped[str] = mapped_column(String, nullable=False)
+    status: Mapped[str] = mapped_column(String, nullable=False)
+    input_summary: Mapped[dict[str, object]] = mapped_column(JSONB, nullable=False, server_default="{}")
+    output_summary: Mapped[dict[str, object]] = mapped_column(JSONB, nullable=False, server_default="{}")
+    duration_ms: Mapped[int] = mapped_column(Integer, nullable=False, server_default="0")
+    error_code: Mapped[str | None] = mapped_column(String)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, server_default=func.now())

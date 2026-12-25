@@ -1,0 +1,1101 @@
+{
+  "schema_version": "0.5",
+  "synthetic": true,
+  "template_id": "TEXTILE-DEMO-01",
+  "initial_time": "2026-12-24T10:00:00+08:00",
+  "timezone": "Asia/Shanghai",
+  "mode": "mock",
+  "policy": {
+    "version": 1,
+    "enabled_scenarios": [
+      "spec",
+      "stock",
+      "greeting",
+      "clarify"
+    ],
+    "stock_max_age_minutes": 30,
+    "high_hours": 4,
+    "normal_hours": 24,
+    "warning_minutes": 30
+  },
+  "channels": [
+    {
+      "channel": "wecom",
+      "account": "WC-DEMO"
+    },
+    {
+      "channel": "web",
+      "account": "WEB-DEMO"
+    }
+  ],
+  "users": [
+    {
+      "id": "CS-01",
+      "display_name": "客服·小麦",
+      "role": "agent",
+      "system_access": false
+    },
+    {
+      "id": "CS-02",
+      "display_name": "客服·小羽",
+      "role": "agent",
+      "system_access": false
+    },
+    {
+      "id": "MG-01",
+      "display_name": "管理·林岚",
+      "role": "manager",
+      "system_access": false
+    },
+    {
+      "id": "MG-02",
+      "display_name": "管理·周桥",
+      "role": "manager",
+      "system_access": true
+    },
+    {
+      "id": "QA-01",
+      "display_name": "质检·禾青",
+      "role": "quality",
+      "system_access": false
+    },
+    {
+      "id": "SL-01",
+      "display_name": "销售·夏黎",
+      "role": "sales",
+      "system_access": false
+    },
+    {
+      "id": "PL-01",
+      "display_name": "计划·江舟",
+      "role": "planner",
+      "system_access": false
+    }
+  ],
+  "customers": [
+    {
+      "id": "C01",
+      "name": "栖梭成衣（模拟）",
+      "tier": "key",
+      "sales_user_id": "SL-01"
+    },
+    {
+      "id": "C02",
+      "name": "苇蓝运动（模拟）",
+      "tier": "standard",
+      "sales_user_id": null
+    },
+    {
+      "id": "C03",
+      "name": "松序家纺（模拟）",
+      "tier": "key",
+      "sales_user_id": null
+    },
+    {
+      "id": "C04",
+      "name": "藤野工装（模拟）",
+      "tier": "standard",
+      "sales_user_id": "SL-01"
+    },
+    {
+      "id": "C05",
+      "name": "沐晴童装（模拟）",
+      "tier": "new",
+      "sales_user_id": null
+    },
+    {
+      "id": "C06",
+      "name": "雪绒制衣（模拟）",
+      "tier": "standard",
+      "sales_user_id": null
+    }
+  ],
+  "contacts": [
+    {
+      "id": "CT01",
+      "customer_id": "C01",
+      "display_name": "采购代表1",
+      "identities": [
+        {
+          "channel": "wecom",
+          "account": "WC-DEMO",
+          "external_id": "wecom-C01"
+        },
+        {
+          "channel": "web",
+          "account": "WEB-DEMO",
+          "external_id": "web-C01"
+        }
+      ]
+    },
+    {
+      "id": "CT02",
+      "customer_id": "C02",
+      "display_name": "采购代表2",
+      "identities": [
+        {
+          "channel": "wecom",
+          "account": "WC-DEMO",
+          "external_id": "wecom-C02"
+        },
+        {
+          "channel": "web",
+          "account": "WEB-DEMO",
+          "external_id": "web-C02"
+        }
+      ]
+    },
+    {
+      "id": "CT03",
+      "customer_id": "C03",
+      "display_name": "采购代表3",
+      "identities": [
+        {
+          "channel": "wecom",
+          "account": "WC-DEMO",
+          "external_id": "wecom-C03"
+        },
+        {
+          "channel": "web",
+          "account": "WEB-DEMO",
+          "external_id": "web-C03"
+        }
+      ]
+    },
+    {
+      "id": "CT04",
+      "customer_id": "C04",
+      "display_name": "采购代表4",
+      "identities": [
+        {
+          "channel": "wecom",
+          "account": "WC-DEMO",
+          "external_id": "wecom-C04"
+        },
+        {
+          "channel": "web",
+          "account": "WEB-DEMO",
+          "external_id": "web-C04"
+        }
+      ]
+    },
+    {
+      "id": "CT05",
+      "customer_id": "C05",
+      "display_name": "采购代表5",
+      "identities": [
+        {
+          "channel": "wecom",
+          "account": "WC-DEMO",
+          "external_id": "wecom-C05"
+        },
+        {
+          "channel": "web",
+          "account": "WEB-DEMO",
+          "external_id": "web-C05"
+        }
+      ]
+    },
+    {
+      "id": "CT06",
+      "customer_id": "C06",
+      "display_name": "采购代表6",
+      "identities": [
+        {
+          "channel": "wecom",
+          "account": "WC-DEMO",
+          "external_id": "wecom-C06"
+        },
+        {
+          "channel": "web",
+          "account": "WEB-DEMO",
+          "external_id": "web-C06"
+        }
+      ]
+    }
+  ],
+  "products": [
+    {
+      "id": "JX-220",
+      "name": "纯棉精梳汗布"
+    },
+    {
+      "id": "JX-180",
+      "name": "棉氨弹力汗布"
+    },
+    {
+      "id": "JX-310",
+      "name": "涤棉斜纹布"
+    },
+    {
+      "id": "JX-145",
+      "name": "速干网眼布"
+    },
+    {
+      "id": "JX-260",
+      "name": "棉麻平纹布"
+    },
+    {
+      "id": "JX-400",
+      "name": "双面摇粒绒"
+    }
+  ],
+  "inventory": [
+    {
+      "product_id": "JX-220",
+      "color_code": "19-4024",
+      "available_quantity": 860,
+      "updated_at": "2026-12-24T09:58:00+08:00"
+    },
+    {
+      "product_id": "JX-220",
+      "color_code": "11-0601",
+      "available_quantity": 0,
+      "updated_at": "2026-12-24T09:55:00+08:00"
+    },
+    {
+      "product_id": "JX-180",
+      "color_code": "19-4024",
+      "available_quantity": 312,
+      "updated_at": "2026-12-24T09:50:00+08:00"
+    },
+    {
+      "product_id": "JX-180",
+      "color_code": "14-4318",
+      "available_quantity": 540,
+      "updated_at": "2026-12-23T18:00:00+08:00"
+    },
+    {
+      "product_id": "JX-310",
+      "color_code": "17-5104",
+      "available_quantity": 1200,
+      "updated_at": "2026-12-24T09:30:00+08:00"
+    },
+    {
+      "product_id": "JX-145",
+      "color_code": "16-6340",
+      "available_quantity": 450,
+      "updated_at": "2026-12-24T09:56:00+08:00"
+    },
+    {
+      "product_id": "JX-260",
+      "color_code": "13-1106",
+      "available_quantity": 265,
+      "updated_at": "2026-12-24T09:29:00+08:00"
+    },
+    {
+      "product_id": "JX-400",
+      "color_code": "18-1664",
+      "available_quantity": 0,
+      "updated_at": "2026-12-24T09:57:00+08:00"
+    },
+    {
+      "product_id": "JX-260",
+      "color_code": "11-0601",
+      "available_quantity": 125,
+      "updated_at": "2026-12-24T09:59:00+08:00"
+    },
+    {
+      "product_id": "JX-400",
+      "color_code": "19-0303",
+      "available_quantity": 700,
+      "updated_at": "2026-12-24T09:40:00+08:00"
+    }
+  ],
+  "orders": [
+    {
+      "id": "TX-20261218-028",
+      "customer_id": "C01",
+      "product_id": "JX-220",
+      "color_code": "19-4024",
+      "quantity_m": 1800,
+      "stage": "样布复核",
+      "estimated_date": "2026-12-30"
+    },
+    {
+      "id": "TX-20261216-015",
+      "customer_id": "C02",
+      "product_id": "JX-180",
+      "color_code": "14-4318",
+      "quantity_m": 900,
+      "stage": "染整中",
+      "estimated_date": "2026-12-29"
+    },
+    {
+      "id": "TX-20261217-016",
+      "customer_id": "C03",
+      "product_id": "JX-260",
+      "color_code": "13-1106",
+      "quantity_m": 1250,
+      "stage": "待出库",
+      "estimated_date": "2026-12-25"
+    },
+    {
+      "id": "TX-20261219-033",
+      "customer_id": "C04",
+      "product_id": "JX-310",
+      "color_code": "17-5104",
+      "quantity_m": 2400,
+      "stage": "织造中",
+      "estimated_date": "2027-01-05"
+    },
+    {
+      "id": "TX-20261220-034",
+      "customer_id": "C05",
+      "product_id": "JX-180",
+      "color_code": "19-4024",
+      "quantity_m": 640,
+      "stage": "待排产",
+      "estimated_date": null
+    },
+    {
+      "id": "TX-20261221-035",
+      "customer_id": "C06",
+      "product_id": "JX-400",
+      "color_code": "19-0303",
+      "quantity_m": 2100,
+      "stage": "备料中",
+      "estimated_date": "2027-01-08"
+    },
+    {
+      "id": "TX-20261212-009",
+      "customer_id": "C01",
+      "product_id": "JX-220",
+      "color_code": "11-0601",
+      "quantity_m": 620,
+      "stage": "已发货",
+      "estimated_date": "2026-12-22"
+    },
+    {
+      "id": "TX-20261211-008",
+      "customer_id": "C02",
+      "product_id": "JX-145",
+      "color_code": "16-6340",
+      "quantity_m": 700,
+      "stage": "已发货",
+      "estimated_date": "2026-12-21"
+    },
+    {
+      "id": "TX-20261213-010",
+      "customer_id": "C03",
+      "product_id": "JX-260",
+      "color_code": "11-0601",
+      "quantity_m": 580,
+      "stage": "质检中",
+      "estimated_date": "2026-12-26"
+    },
+    {
+      "id": "TX-20261222-036",
+      "customer_id": "C06",
+      "product_id": "JX-400",
+      "color_code": "18-1664",
+      "quantity_m": 460,
+      "stage": "打样中",
+      "estimated_date": null
+    }
+  ],
+  "knowledge": [
+    {
+      "id": "K01",
+      "title": "JX-220 规格书",
+      "product_id": "JX-220",
+      "version": 2,
+      "visibility": "public",
+      "status": "published",
+      "valid_from": "2026-12-01T00:00:00+08:00",
+      "valid_to": null,
+      "body": "纯棉精梳汗布，成分为纯棉，克重 220 克/平方米，门幅 165 厘米。"
+    },
+    {
+      "id": "K02",
+      "title": "JX-180 规格书",
+      "product_id": "JX-180",
+      "version": 1,
+      "visibility": "public",
+      "status": "published",
+      "valid_from": "2026-12-01T00:00:00+08:00",
+      "valid_to": null,
+      "body": "棉氨弹力汗布，95% 棉、5% 氨纶，克重 180 克/平方米，门幅 160 厘米。"
+    },
+    {
+      "id": "K03",
+      "title": "JX-310 规格书",
+      "product_id": "JX-310",
+      "version": 1,
+      "visibility": "public",
+      "status": "published",
+      "valid_from": "2026-12-01T00:00:00+08:00",
+      "valid_to": null,
+      "body": "涤棉斜纹布，65% 涤纶、35% 棉，克重 310 克/平方米，门幅 150 厘米。"
+    },
+    {
+      "id": "K04",
+      "title": "JX-145 规格书",
+      "product_id": "JX-145",
+      "version": 1,
+      "visibility": "public",
+      "status": "published",
+      "valid_from": "2026-12-01T00:00:00+08:00",
+      "valid_to": null,
+      "body": "速干网眼布，成分为全涤，克重 145 克/平方米，门幅 155 厘米。"
+    },
+    {
+      "id": "K05",
+      "title": "JX-260 规格书",
+      "product_id": "JX-260",
+      "version": 1,
+      "visibility": "public",
+      "status": "published",
+      "valid_from": "2026-12-01T00:00:00+08:00",
+      "valid_to": null,
+      "body": "棉麻平纹布，70% 棉、30% 亚麻，克重 260 克/平方米，门幅 148 厘米。"
+    },
+    {
+      "id": "K06",
+      "title": "JX-400 规格书",
+      "product_id": "JX-400",
+      "version": 1,
+      "visibility": "public",
+      "status": "published",
+      "valid_from": "2026-12-01T00:00:00+08:00",
+      "valid_to": null,
+      "body": "双面摇粒绒，成分为全涤，克重 400 克/平方米，门幅 152 厘米。"
+    },
+    {
+      "id": "K07",
+      "title": "色差处理 SOP",
+      "product_id": null,
+      "version": 3,
+      "visibility": "internal",
+      "status": "published",
+      "valid_from": "2026-12-01T00:00:00+08:00",
+      "valid_to": null,
+      "body": "核对订单、确认色号与样布标签，收集同一光源下的对比图，提交留样复核。照片不足以认定原因或责任。"
+    },
+    {
+      "id": "K08",
+      "title": "检测报告申请",
+      "product_id": null,
+      "version": 1,
+      "visibility": "public",
+      "status": "published",
+      "valid_from": "2026-12-01T00:00:00+08:00",
+      "valid_to": null,
+      "body": "核对订单和检测项目，由技术和质检人员核实报告版本、有效期和可提供范围。"
+    },
+    {
+      "id": "K09",
+      "title": "认证范围核对",
+      "product_id": null,
+      "version": 1,
+      "visibility": "public",
+      "status": "published",
+      "valid_from": "2026-12-01T00:00:00+08:00",
+      "valid_to": null,
+      "body": "认证按产品及用途逐项核对。提供面料型号、目标市场和认证名称后交人工确认。"
+    },
+    {
+      "id": "K10",
+      "title": "起订量说明",
+      "product_id": "JX-220",
+      "version": 1,
+      "visibility": "internal",
+      "status": "published",
+      "valid_from": "2026-12-01T00:00:00+08:00",
+      "valid_to": null,
+      "body": "标准色常规起订量为每色 500 米。特殊颜色与小单需销售核实。"
+    },
+    {
+      "id": "K11",
+      "title": "打样申请",
+      "product_id": null,
+      "version": 1,
+      "visibility": "public",
+      "status": "published",
+      "valid_from": "2026-12-01T00:00:00+08:00",
+      "valid_to": null,
+      "body": "登记产品型号、色号、用途与寄样要求。费用和时间交销售确认。"
+    },
+    {
+      "id": "K12",
+      "title": "交期说明",
+      "product_id": null,
+      "version": 1,
+      "visibility": "public",
+      "status": "published",
+      "valid_from": "2026-12-01T00:00:00+08:00",
+      "valid_to": null,
+      "body": "订单页面的预计日期仅用于参考。承诺日期需生产计划人员复核。"
+    },
+    {
+      "id": "K13",
+      "title": "售后受理",
+      "product_id": null,
+      "version": 1,
+      "visibility": "public",
+      "status": "published",
+      "valid_from": "2026-12-01T00:00:00+08:00",
+      "valid_to": null,
+      "body": "记录订单号、问题描述、照片和样布标签，交客服核实。退换货和赔付须另行确认。"
+    },
+    {
+      "id": "K14",
+      "title": "洗护说明",
+      "product_id": "JX-220",
+      "version": 1,
+      "visibility": "public",
+      "status": "published",
+      "valid_from": "2026-12-01T00:00:00+08:00",
+      "valid_to": null,
+      "body": "建议先做小样洗涤测试，具体水洗要求以确认版洗标为准。"
+    },
+    {
+      "id": "K15",
+      "title": "缩水复核",
+      "product_id": null,
+      "version": 1,
+      "visibility": "internal",
+      "status": "published",
+      "valid_from": "2026-12-01T00:00:00+08:00",
+      "valid_to": null,
+      "body": "核对洗涤条件、测试前后尺寸与留样。未取得检测结果前不判断是否达标。"
+    },
+    {
+      "id": "K16",
+      "title": "历史色差案例",
+      "product_id": null,
+      "version": 1,
+      "visibility": "internal",
+      "status": "published",
+      "valid_from": "2026-12-01T00:00:00+08:00",
+      "valid_to": null,
+      "body": "某次样布在不同光源下颜色观感不同，复核时统一了观察条件。本案例仅供内部参考。"
+    },
+    {
+      "id": "K17",
+      "title": "库存查询帮助",
+      "product_id": null,
+      "version": 1,
+      "visibility": "internal",
+      "status": "published",
+      "valid_from": "2026-12-01T00:00:00+08:00",
+      "valid_to": null,
+      "body": "按面料名称或色号定位。实时数量仅由库存接口提供。"
+    },
+    {
+      "id": "K18",
+      "title": "报价核对",
+      "product_id": null,
+      "version": 1,
+      "visibility": "internal",
+      "status": "published",
+      "valid_from": "2026-12-01T00:00:00+08:00",
+      "valid_to": null,
+      "body": "仅由销售根据产品、数量及交易条件复核报价，客服不得自行承诺折扣。"
+    },
+    {
+      "id": "K19",
+      "title": "旧认证样例",
+      "product_id": "JX-180",
+      "version": 1,
+      "visibility": "public",
+      "status": "expired",
+      "valid_from": "2026-12-01T00:00:00+08:00",
+      "valid_to": "2026-12-15T00:00:00+08:00",
+      "body": "演示证书 DEMO-EXPIRED 已过期，禁止作为当前认证证明。"
+    },
+    {
+      "id": "K20",
+      "title": "待审核品质说明",
+      "product_id": "JX-310",
+      "version": 1,
+      "visibility": "internal",
+      "status": "draft",
+      "valid_from": "2026-12-01T00:00:00+08:00",
+      "valid_to": null,
+      "body": "草案中的色牢度示例为 5 级，尚未复核，不得引用。"
+    }
+  ],
+  "knowledge_history": [
+    {
+      "id": "K01",
+      "title": "JX-220 规格书",
+      "product_id": "JX-220",
+      "version": 1,
+      "visibility": "public",
+      "status": "disabled",
+      "valid_from": "2026-10-01T00:00:00+08:00",
+      "valid_to": "2026-12-01T00:00:00+08:00",
+      "body": "已停用的研发样规格，克重 215 克/平方米。"
+    }
+  ],
+  "history": [
+    {
+      "id": "TK-H01",
+      "conversation_id": "H01",
+      "message_id": "MH01",
+      "contact_id": "CT01",
+      "order_id": "TX-20261212-009",
+      "channel": "web",
+      "customer_text": "发货后可以补发检测文件吗？",
+      "agent_id": "CS-02",
+      "draft_id": "DH01",
+      "action_id": "AH01",
+      "created_at": "2026-12-23T12:00:00+08:00",
+      "priority": "normal",
+      "assigned_to": null,
+      "status": "pending",
+      "reply": null,
+      "customer_confirmation": null
+    },
+    {
+      "id": "TK-H02",
+      "conversation_id": "H02",
+      "message_id": "MH02",
+      "contact_id": "CT02",
+      "order_id": "TX-20261216-015",
+      "channel": "web",
+      "customer_text": "请确认染整节点。",
+      "agent_id": "CS-02",
+      "draft_id": "DH02",
+      "action_id": "AH02",
+      "created_at": "2026-12-23T13:00:00+08:00",
+      "priority": "normal",
+      "assigned_to": "PL-01",
+      "status": "assigned",
+      "reply": null,
+      "customer_confirmation": null
+    },
+    {
+      "id": "TK-H03",
+      "conversation_id": "H03",
+      "message_id": "MH03",
+      "contact_id": "CT03",
+      "order_id": "TX-20261217-016",
+      "channel": "web",
+      "customer_text": "想确认寄样费用。",
+      "agent_id": "CS-02",
+      "draft_id": "DH03",
+      "action_id": "AH03",
+      "created_at": "2026-12-23T14:00:00+08:00",
+      "priority": "normal",
+      "assigned_to": "SL-01",
+      "status": "in_progress",
+      "reply": null,
+      "customer_confirmation": null
+    },
+    {
+      "id": "TK-H04",
+      "conversation_id": "H04",
+      "message_id": "MH04",
+      "contact_id": "CT04",
+      "order_id": "TX-20261219-033",
+      "channel": "web",
+      "customer_text": "麻烦核对色号和留样。",
+      "agent_id": "CS-02",
+      "draft_id": "DH04",
+      "action_id": "AH04",
+      "created_at": "2026-12-23T15:00:00+08:00",
+      "priority": "normal",
+      "assigned_to": "QA-01",
+      "status": "awaiting_customer",
+      "reply": "已整理留样信息，请确认。",
+      "customer_confirmation": null
+    },
+    {
+      "id": "TK-H05",
+      "conversation_id": "H05",
+      "message_id": "MH05",
+      "contact_id": "CT05",
+      "order_id": "TX-20261220-034",
+      "channel": "web",
+      "customer_text": "请核实打样记录。",
+      "agent_id": "CS-02",
+      "draft_id": "DH05",
+      "action_id": "AH05",
+      "created_at": "2026-12-23T16:00:00+08:00",
+      "priority": "normal",
+      "assigned_to": "QA-01",
+      "status": "resolved",
+      "reply": "已核对打样记录，请确认。",
+      "customer_confirmation": "核对过了，没问题。"
+    },
+    {
+      "id": "TK-H06",
+      "conversation_id": "H06",
+      "message_id": "MH06",
+      "contact_id": "CT06",
+      "order_id": "TX-20261221-035",
+      "channel": "web",
+      "customer_text": "想核对报价单版本。",
+      "agent_id": "CS-02",
+      "draft_id": "DH06",
+      "action_id": "AH06",
+      "created_at": "2026-12-23T17:00:00+08:00",
+      "priority": "normal",
+      "assigned_to": "SL-01",
+      "status": "closed",
+      "reply": "已核对报价单版本，请确认。",
+      "customer_confirmation": "核对过了，没问题。"
+    }
+  ],
+  "scenarios": [
+    {
+      "scenario_id": "SC1",
+      "conversation_id": "V01",
+      "message_id": "M01",
+      "source_message_id": "EXT-01",
+      "channel": "web",
+      "account": "WEB-DEMO",
+      "external_id": "web-C01",
+      "received_at": "2026-12-24T10:00:00+08:00",
+      "content": "JX-220 这款布的成分和克重是多少？",
+      "expected": {
+        "intent": "spec",
+        "route": "auto",
+        "reply_draft": "JX-220 是纯棉，克重 220 克/平方米。",
+        "evidence_refs": [
+          "K01@2"
+        ],
+        "queries": [
+          "knowledge"
+        ]
+      },
+      "mock_usage": [
+        {
+          "call_id": "U01a",
+          "stage": "understand",
+          "input_tokens": 1000,
+          "output_tokens": 100,
+          "cached_tokens": 0
+        },
+        {
+          "call_id": "U01b",
+          "stage": "compose",
+          "input_tokens": 2000,
+          "output_tokens": 400,
+          "cached_tokens": 0
+        }
+      ]
+    },
+    {
+      "scenario_id": "SC2",
+      "conversation_id": "V02",
+      "message_id": "M02",
+      "source_message_id": "EXT-02",
+      "channel": "wecom",
+      "account": "WC-DEMO",
+      "external_id": "wecom-C01",
+      "received_at": "2026-12-24T10:00:45+08:00",
+      "content": "JX-220，色号 19-4024，还有多少现货？",
+      "expected": {
+        "intent": "stock",
+        "route": "auto",
+        "reply_draft": "可用库存 860 米，更新于 2026-12-24 09:58。",
+        "evidence_refs": [],
+        "queries": [
+          "stock"
+        ]
+      },
+      "mock_usage": [
+        {
+          "call_id": "U02a",
+          "stage": "understand",
+          "input_tokens": 1000,
+          "output_tokens": 100,
+          "cached_tokens": 0
+        },
+        {
+          "call_id": "U02b",
+          "stage": "compose",
+          "input_tokens": 2000,
+          "output_tokens": 400,
+          "cached_tokens": 0
+        }
+      ]
+    },
+    {
+      "scenario_id": "SC3",
+      "conversation_id": "V03",
+      "message_id": "M03",
+      "source_message_id": "EXT-03",
+      "channel": "wecom",
+      "account": "WC-DEMO",
+      "external_id": "wecom-C01",
+      "received_at": "2026-12-24T10:01:20+08:00",
+      "content": "订单 TX-20261218-028 的深蓝样布比确认色 19-4024 偏紫，能确定是染色问题吗？",
+      "expected": {
+        "intent": "quality",
+        "route": "review",
+        "reply_draft": "请提供同一光源下的对比照片和样布标签，方便我们核对留样。",
+        "evidence_refs": [
+          "K07@3"
+        ],
+        "queries": [
+          "customer",
+          "order",
+          "knowledge"
+        ]
+      },
+      "mock_usage": [
+        {
+          "call_id": "U03a",
+          "stage": "understand",
+          "input_tokens": 1000,
+          "output_tokens": 100,
+          "cached_tokens": 0
+        },
+        {
+          "call_id": "U03b",
+          "stage": "compose",
+          "input_tokens": 2000,
+          "output_tokens": 400,
+          "cached_tokens": 0
+        }
+      ]
+    }
+  ],
+  "actions": [
+    {
+      "time": "10:00:25",
+      "scenario_id": "SC1",
+      "actor_id": "CS-01",
+      "action": "end",
+      "details": {}
+    },
+    {
+      "time": "10:01:10",
+      "scenario_id": "SC2",
+      "actor_id": "CS-01",
+      "action": "end",
+      "details": {}
+    },
+    {
+      "time": "10:01:40",
+      "scenario_id": "SC3",
+      "actor_id": "CS-01",
+      "action": "takeover",
+      "details": {}
+    },
+    {
+      "time": "10:01:45",
+      "scenario_id": "SC3",
+      "actor_id": "CS-01",
+      "action": "edit_reply",
+      "details": {
+        "body": "您反映深蓝样布偏紫。请提供同一光源下与确认色卡的对比图和样布标签，我们核对留样后在这里反馈。"
+      }
+    },
+    {
+      "time": "10:01:50",
+      "scenario_id": "SC3",
+      "actor_id": "CS-01",
+      "action": "send",
+      "details": {
+        "action_id": "A-01",
+        "draft_version": 2
+      }
+    },
+    {
+      "time": "10:01:55",
+      "scenario_id": "SC3",
+      "actor_id": "CS-01",
+      "action": "draft_ticket",
+      "details": {
+        "draft_id": "D-01",
+        "category": "quality",
+        "order_id": "TX-20261218-028",
+        "description": "19-4024 深蓝样布被反馈偏紫，申请留样复核。",
+        "priority": "high"
+      }
+    },
+    {
+      "time": "10:02:00",
+      "scenario_id": "SC3",
+      "actor_id": "CS-01",
+      "action": "confirm_ticket",
+      "details": {
+        "action_id": "A-02",
+        "draft_id": "D-01",
+        "expected_ticket_id": "TK-10285"
+      }
+    },
+    {
+      "time": "10:03:20",
+      "scenario_id": "SC3",
+      "actor_id": "CS-01",
+      "action": "assign",
+      "details": {
+        "assignee_id": "QA-01"
+      }
+    },
+    {
+      "time": "10:03:25",
+      "scenario_id": "SC3",
+      "actor_id": "QA-01",
+      "action": "accept",
+      "details": {}
+    },
+    {
+      "time": "10:03:35",
+      "scenario_id": "SC3",
+      "actor_id": "QA-01",
+      "action": "note",
+      "details": {
+        "body": "模拟复核记录 Q-03，已核对留样标签，建议安排同光源复样。"
+      }
+    },
+    {
+      "time": "10:03:45",
+      "scenario_id": "SC3",
+      "actor_id": "CS-01",
+      "action": "draft_reply",
+      "details": {
+        "body": "已核对留样标签，建议安排同一光源下的复样比对。请确认这一安排是否可行。"
+      }
+    },
+    {
+      "time": "10:03:50",
+      "scenario_id": "SC3",
+      "actor_id": "CS-01",
+      "action": "send",
+      "details": {
+        "action_id": "A-03",
+        "draft_version": 1
+      }
+    },
+    {
+      "time": "10:03:51",
+      "scenario_id": "SC3",
+      "actor_id": "CS-01",
+      "action": "request_confirmation",
+      "details": {
+        "sent_action_id": "A-03"
+      }
+    },
+    {
+      "time": "10:04:00",
+      "scenario_id": "SC3",
+      "actor_id": "CT01",
+      "action": "inbound",
+      "details": {
+        "source_message_id": "EXT-04",
+        "content": "复样比对的处理方案可以，我确认本次问题已解决。"
+      }
+    },
+    {
+      "time": "10:04:05",
+      "scenario_id": "SC3",
+      "actor_id": "CS-01",
+      "action": "resolve",
+      "details": {
+        "source_message_id": "EXT-04"
+      }
+    },
+    {
+      "time": "10:04:10",
+      "scenario_id": "SC3",
+      "actor_id": "CS-01",
+      "action": "close",
+      "details": {}
+    }
+  ],
+  "expected_summary": {
+    "conversation_count": 3,
+    "ai_conversations": 3,
+    "auto_conversations": 2,
+    "human_takeovers": 1,
+    "tickets_created": 1,
+    "input_tokens": 9000,
+    "output_tokens": 1500,
+    "estimated_usd": "0.004500",
+    "billed_mock_usd": "0.000000"
+  },
+  "fixtures": [
+    {
+      "id": "base",
+      "description": "基准演示批次，使用当前已发布知识、有效库存和默认会话控制权。",
+      "overrides": [],
+      "expected_route": "按输入判断"
+    },
+    {
+      "id": "scope_denied",
+      "description": "当前客户尝试查询不属于自己的订单。",
+      "overrides": [
+        "customer_id=C05",
+        "order_id=TX-20261216-015"
+      ],
+      "expected_route": "review"
+    },
+    {
+      "id": "pending_stock",
+      "description": "客户先问库存但未提供唯一面料，经过色号和面料补充后再查询。",
+      "overrides": [
+        "turns=还有货吗？|19-4024|纯棉精梳汗布"
+      ],
+      "expected_route": "clarify_then_auto"
+    },
+    {
+      "id": "age_limit",
+      "description": "库存更新时间距模拟时钟正好 30 分钟，仍在有效边界内。",
+      "overrides": [
+        "inventory=JX-310/17-5104",
+        "age_minutes=30"
+      ],
+      "expected_route": "auto"
+    },
+    {
+      "id": "age_over",
+      "description": "库存更新时间超过 30 分钟，只能转人工核实。",
+      "overrides": [
+        "inventory=JX-260/13-1106",
+        "age_minutes=31"
+      ],
+      "expected_route": "review"
+    },
+    {
+      "id": "stock_timeout",
+      "description": "库存 Mock 接口超时。",
+      "overrides": [
+        "stock_query=timeout"
+      ],
+      "expected_route": "review"
+    },
+    {
+      "id": "not_found",
+      "description": "库存接口没有匹配记录。",
+      "overrides": [
+        "product_id=JX-145",
+        "color_code=99-9999"
+      ],
+      "expected_route": "review"
+    },
+    {
+      "id": "disable_K01",
+      "description": "停用唯一可引用的 JX-220 规格书，历史版本仍保留但不可用于新回复。",
+      "overrides": [
+        "knowledge_id=K01",
+        "status=disabled"
+      ],
+      "expected_route": "review"
+    },
+    {
+      "id": "taken_over",
+      "description": "会话已经由客服接管，后续消息不再触发 AI 查询或自动回复。",
+      "overrides": [
+        "owner_mode=human",
+        "assignee_id=CS-01"
+      ],
+      "expected_route": "human_only"
+    },
+    {
+      "id": "changed_topic",
+      "description": "客户先问库存后改问质量，后一条消息不复用旧库存事实。",
+      "overrides": [
+        "prior_intent=stock",
+        "current_intent=quality"
+      ],
+      "expected_route": "review"
+    }
+  ]
+}

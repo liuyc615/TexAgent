@@ -1,0 +1,118 @@
+import logging
+import re
+import time
+import uuid
+from contextlib import asynccontextmanager
+from typing import Any
+
+from fastapi import FastAPI, Request
+from fastapi.exceptions import HTTPException
+from fastapi.exceptions import RequestValidationError
+from fastapi.responses import JSONResponse
+
+from app.api.health import router as health_router
+from app.api.agent import router as agent_router
+from app.api.demo import router as demo_router
+from app.api.human import router as human_router
+from app.api.analytics import router as analytics_router
+from app.core.config import get_settings
+from app.core.logging import configure_logging
+from app.core.request_id import request_id_var
+from app.db import models  # noqa: F401
+
+settings = get_settings()
+configure_logging(settings.log_level)
+logger = logging.getLogger("app.http")
+REQUEST_ID_PATTERN = re.compile(r"^[A-Za-z0-9_.:-]{1,100}$")
+
+
+@asynccontextmanager
+async def lifespan(_: FastAPI):
+    logger.info("application started", extra={"mode": settings.ai_mode})
+    yield
+    logger.info("application stopped")
+
+
+app = FastAPI(
+    title=settings.app_name,
+    version="0.1.0",
+    description="AI-generated demo data only. Mock mode is enabled by default.",
+    lifespan=lifespan,
+)
+
+
+@app.middleware("http")
+async def request_context(request: Request, call_next: Any):
+    incoming_id = request.headers.get("X-Request-Id", "")
+    request_id = incoming_id if REQUEST_ID_PATTERN.fullmatch(incoming_id) else str(uuid.uuid4())
+    request.state.request_id = request_id
+    token = request_id_var.set(request_id)
+    started_at = time.perf_counter()
+    try:
+        response = await call_next(request)
+        response.headers["X-Request-Id"] = request_id
+        logger.info(
+            "request completed",
+            extra={
+                "request_id": request_id,
+                "method": request.method,
+                "path": request.url.path,
+                "status_code": response.status_code,
+                "duration_ms": round((time.perf_counter() - started_at) * 1000, 2),
+            },
+        )
+        return response
+    finally:
+        request_id_var.reset(token)
+
+
+def error_body(
+    code: str,
+    message: str,
+    details: dict[str, Any] | None = None,
+    request_id: str | None = None,
+) -> dict[str, Any]:
+    return {
+        "error": {
+            "code": code,
+            "message": message,
+            "details": details or {},
+            "request_id": request_id or request_id_var.get(),
+        }
+    }
+
+
+@app.exception_handler(RequestValidationError)
+async def validation_error_handler(request: Request, exc: RequestValidationError) -> JSONResponse:
+    errors = [
+        {"location": list(error["loc"]), "message": error["msg"], "type": error["type"]}
+        for error in exc.errors()
+    ]
+    return JSONResponse(status_code=422, content=error_body("VALIDATION_ERROR", "请求参数校验失败", {"fields": errors}, request.state.request_id))
+
+
+@app.exception_handler(HTTPException)
+async def http_error_handler(request: Request, exc: HTTPException) -> JSONResponse:
+    if isinstance(exc.detail, dict):
+        code = str(exc.detail.get("code", "HTTP_ERROR"))
+        message = str(exc.detail.get("message", "请求无法处理"))
+        details = {key: value for key, value in exc.detail.items() if key not in {"code", "message"}}
+    else:
+        code, message, details = "HTTP_ERROR", str(exc.detail), {}
+    return JSONResponse(status_code=exc.status_code, content=error_body(code, message, details, request.state.request_id), headers=exc.headers)
+
+
+@app.exception_handler(Exception)
+async def unexpected_error_handler(request: Request, exc: Exception) -> JSONResponse:
+    logger.exception("unhandled request error", exc_info=exc)
+    return JSONResponse(
+        status_code=500,
+        content=error_body("INTERNAL_ERROR", "服务暂时不可用，请稍后重试", request_id=request.state.request_id),
+    )
+
+
+app.include_router(health_router, prefix=settings.api_prefix)
+app.include_router(demo_router, prefix=settings.api_prefix)
+app.include_router(agent_router, prefix=settings.api_prefix)
+app.include_router(human_router, prefix=settings.api_prefix)
+app.include_router(analytics_router, prefix=settings.api_prefix)

@@ -1,0 +1,426 @@
+{
+  "openapi": "3.1.0",
+  "info": {
+    "title": "TexAgent API",
+    "version": "1.0.0-design",
+        "description": "用于面试演示的智能客服 API 契约。所有示例业务数据均为 AI 生成的虚构数据，默认运行于隔离 Mock 演示批次。只有 purpose=demo 的批次进入运营概览。"
+  },
+  "servers": [
+    { "url": "/api/v1" }
+  ],
+  "security": [
+    { "BearerAuth": [] }
+  ],
+  "tags": [
+    { "name": "Batches" },
+    { "name": "Conversations" },
+    { "name": "AI" },
+    { "name": "Inventory" },
+    { "name": "Knowledge" },
+    { "name": "Replies" },
+    { "name": "Tickets" },
+    { "name": "Analytics" },
+    { "name": "Audit" }
+  ],
+  "paths": {
+    "/health/live": {
+      "get": {
+        "tags": ["Health"],
+        "summary": "进程存活检查",
+        "security": [],
+        "responses": { "200": { "description": "进程运行正常", "content": { "application/json": { "schema": { "type": "object", "required": ["status"], "properties": { "status": { "type": "string", "const": "ok" } } } } } } }
+      }
+    },
+    "/health/ready": {
+      "get": {
+        "tags": ["Health"],
+        "summary": "应用和数据库就绪检查",
+        "security": [],
+        "responses": { "200": { "description": "应用和数据库可用" }, "503": { "description": "数据库不可用" } }
+      }
+    },
+    "/demo-batches/current": {
+      "get": {
+        "tags": ["Batches"],
+        "summary": "获取当前演示批次",
+        "responses": { "200": { "$ref": "#/components/responses/BatchResponse" }, "401": { "$ref": "#/components/responses/ErrorResponse" } }
+      }
+    },
+    "/demo-batches": {
+      "post": {
+        "tags": ["Batches"],
+        "summary": "从模板创建隔离演示批次",
+        "parameters": [{ "$ref": "#/components/parameters/IdempotencyKey" }],
+        "requestBody": { "required": true, "content": { "application/json": { "schema": { "$ref": "#/components/schemas/CreateBatchRequest" } } } },
+        "responses": { "201": { "$ref": "#/components/responses/BatchResponse" }, "403": { "$ref": "#/components/responses/ErrorResponse" } }
+      }
+    },
+    "/demo-batches/{batch_id}/freeze": {
+      "post": {
+        "tags": ["Batches"],
+        "summary": "冻结演示批次",
+        "parameters": [{ "$ref": "#/components/parameters/BatchId" }, { "$ref": "#/components/parameters/IdempotencyKey" }],
+        "responses": { "200": { "$ref": "#/components/responses/BatchResponse" }, "403": { "$ref": "#/components/responses/ErrorResponse" }, "404": { "$ref": "#/components/responses/ErrorResponse" }, "409": { "$ref": "#/components/responses/ErrorResponse" } }
+      }
+    },
+    "/me": {
+      "get": {
+        "tags": ["Batches"],
+        "summary": "获取当前用户和角色",
+        "responses": { "200": { "description": "当前用户及其授权范围", "content": { "application/json": { "schema": { "type": "object", "required": ["user_id", "role"], "properties": { "user_id": { "type": "string" }, "role": { "type": "string", "enum": ["agent", "manager", "quality", "sales", "planner"] }, "visible_scope": { "type": "object" } } } } } }, "401": { "$ref": "#/components/responses/ErrorResponse" } }
+      }
+    },
+    "/batches/{batch_id}/messages:ingest": {
+      "post": {
+        "tags": ["Conversations"],
+        "summary": "接收入站消息并按幂等键去重",
+        "parameters": [{ "$ref": "#/components/parameters/BatchId" }, { "$ref": "#/components/parameters/IdempotencyKey" }],
+        "requestBody": { "required": true, "content": { "application/json": { "schema": { "$ref": "#/components/schemas/IngestMessageRequest" } } } },
+        "responses": { "201": { "$ref": "#/components/responses/IngestResponse" }, "200": { "$ref": "#/components/responses/IngestResponse" }, "422": { "$ref": "#/components/responses/ErrorResponse" } }
+      }
+    },
+    "/batches/{batch_id}/conversations": {
+      "get": {
+        "tags": ["Conversations"],
+        "summary": "查询会话队列",
+        "parameters": [
+          { "$ref": "#/components/parameters/BatchId" },
+          { "name": "status", "in": "query", "schema": { "$ref": "#/components/schemas/ConversationStatus" } },
+          { "name": "owner_mode", "in": "query", "schema": { "$ref": "#/components/schemas/OwnerMode" } },
+          { "$ref": "#/components/parameters/Page" }, { "$ref": "#/components/parameters/PageSize" }
+        ],
+        "responses": { "200": { "description": "授权范围内的会话列表", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/ConversationList" } } } }, "403": { "$ref": "#/components/responses/ErrorResponse" } }
+      }
+    },
+    "/batches/{batch_id}/conversations/{conversation_id}": {
+      "get": {
+        "tags": ["Conversations"],
+        "summary": "获取会话详情和授权上下文",
+        "parameters": [{ "$ref": "#/components/parameters/BatchId" }, { "$ref": "#/components/parameters/ConversationId" }],
+        "responses": { "200": { "description": "会话详情", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/Conversation" } } } }, "404": { "$ref": "#/components/responses/ErrorResponse" }, "403": { "$ref": "#/components/responses/ErrorResponse" } }
+      }
+    },
+    "/batches/{batch_id}/conversations/{conversation_id}/context": {
+      "get": {
+        "tags": ["Conversations"],
+        "summary": "获取授权的客户、订单和处理上下文",
+        "parameters": [{ "$ref": "#/components/parameters/BatchId" }, { "$ref": "#/components/parameters/ConversationId" }],
+        "responses": { "200": { "description": "当前用户可见的会话上下文", "content": { "application/json": { "schema": { "type": "object", "required": ["conversation_id"], "properties": { "conversation_id": { "type": "string" }, "customer": { "type": ["object", "null"] }, "orders": { "type": "array", "items": { "type": "object" } }, "latest_run": { "anyOf": [{ "$ref": "#/components/schemas/AIRun" }, { "type": "null" }] }, "reply_draft": { "anyOf": [{ "$ref": "#/components/schemas/ReplyDraft" }, { "type": "null" }] }, "ticket_draft": { "anyOf": [{ "$ref": "#/components/schemas/TicketDraft" }, { "type": "null" }] } } } } } }, "403": { "$ref": "#/components/responses/ErrorResponse" }, "404": { "$ref": "#/components/responses/ErrorResponse" } }
+      }
+    },
+    "/batches/{batch_id}/conversations/{conversation_id}/messages": {
+      "get": {
+        "tags": ["Conversations"],
+        "summary": "获取会话消息时间线",
+        "parameters": [{ "$ref": "#/components/parameters/BatchId" }, { "$ref": "#/components/parameters/ConversationId" }, { "$ref": "#/components/parameters/Page" }, { "$ref": "#/components/parameters/PageSize" }],
+        "responses": { "200": { "description": "消息列表", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/MessageList" } } } } }
+      }
+    },
+    "/batches/{batch_id}/conversations/{conversation_id}/events": {
+      "get": {
+        "tags": ["Conversations"],
+        "summary": "订阅会话状态 SSE 事件",
+        "parameters": [{ "$ref": "#/components/parameters/BatchId" }, { "$ref": "#/components/parameters/ConversationId" }, { "name": "Last-Event-ID", "in": "header", "schema": { "type": "string" } }],
+        "responses": { "200": { "description": "SSE 事件流", "content": { "text/event-stream": { "schema": { "type": "string" } } } } }
+      }
+    },
+    "/batches/{batch_id}/messages/{message_id}/runs": {
+      "post": {
+        "tags": ["AI"],
+        "summary": "显式重试失败或失效的 AI 运行",
+        "parameters": [{ "$ref": "#/components/parameters/BatchId" }, { "name": "message_id", "in": "path", "required": true, "schema": { "type": "string" } }, { "$ref": "#/components/parameters/IdempotencyKey" }],
+        "responses": { "202": { "description": "重试已接受", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/AIRun" } } } }, "409": { "$ref": "#/components/responses/ErrorResponse" } }
+      }
+    },
+    "/batches/{batch_id}/runs/{run_id}": {
+      "get": {
+        "tags": ["AI"],
+        "summary": "获取 AI 运行结果",
+        "parameters": [{ "$ref": "#/components/parameters/BatchId" }, { "name": "run_id", "in": "path", "required": true, "schema": { "type": "string" } }],
+        "responses": { "200": { "description": "AI 运行", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/AIRun" } } } } }
+      }
+    },
+    "/batches/{batch_id}/traces/{trace_id}": {
+      "get": {
+        "tags": ["AI"],
+        "summary": "获取按顺序排列的 Trace 事件",
+        "parameters": [{ "$ref": "#/components/parameters/BatchId" }, { "name": "trace_id", "in": "path", "required": true, "schema": { "type": "string" } }],
+        "responses": { "200": { "description": "Trace 详情", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/Trace" } } } } }
+      }
+    },
+    "/batches/{batch_id}/traces": {
+      "get": {
+        "tags": ["AI"],
+        "summary": "按会话和状态查询 Trace 列表",
+        "parameters": [{ "$ref": "#/components/parameters/BatchId" }, { "name": "conversation_id", "in": "query", "schema": { "type": "string" } }, { "name": "status", "in": "query", "schema": { "type": "string" } }, { "$ref": "#/components/parameters/Page" }, { "$ref": "#/components/parameters/PageSize" }],
+        "responses": {
+          "200": {
+            "description": "分页 Trace 摘要列表",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": ["items", "page", "page_size", "total"],
+                  "properties": {
+                    "items": { "type": "array", "items": { "$ref": "#/components/schemas/Trace" } },
+                    "page": { "type": "integer" },
+                    "page_size": { "type": "integer" },
+                    "total": { "type": "integer" }
+                  }
+                }
+              }
+            }
+          },
+          "403": { "$ref": "#/components/responses/ErrorResponse" }
+        }
+      }
+    },
+    "/batches/{batch_id}/inventory/available": {
+      "get": {
+        "tags": ["Inventory"],
+        "summary": "按需查询唯一匹配的可用库存",
+        "description": "仅在确认客户明确询问库存后调用。成功 JSON 只返回可用数量和更新时间。零值是有效结果，未找到、过期和超时分别返回错误。",
+        "parameters": [
+          { "$ref": "#/components/parameters/BatchId" },
+          { "name": "product_id", "in": "query", "schema": { "type": "string" } },
+          { "name": "color_code", "in": "query", "schema": { "type": "string" } },
+          { "name": "message_id", "in": "query", "required": true, "schema": { "type": "string" } }
+        ],
+        "responses": { "200": { "description": "唯一匹配的有效库存", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/AvailableInventory" } } } }, "400": { "$ref": "#/components/responses/ErrorResponse" }, "403": { "$ref": "#/components/responses/ErrorResponse" }, "404": { "$ref": "#/components/responses/ErrorResponse" }, "409": { "$ref": "#/components/responses/ErrorResponse" }, "504": { "$ref": "#/components/responses/ErrorResponse" } }
+      }
+    },
+    "/batches/{batch_id}/knowledge/search": {
+      "post": {
+        "tags": ["Knowledge"],
+        "summary": "检索当前可用知识版本",
+        "parameters": [{ "$ref": "#/components/parameters/BatchId" }],
+        "requestBody": { "required": true, "content": { "application/json": { "schema": { "$ref": "#/components/schemas/KnowledgeSearchRequest" } } } },
+        "responses": { "200": { "description": "知识片段和版本", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/KnowledgeSearchResponse" } } } } }
+      }
+    },
+    "/batches/{batch_id}/knowledge/documents": {
+      "get": {
+        "tags": ["Knowledge"],
+        "summary": "查询授权范围内的知识文档",
+        "parameters": [{ "$ref": "#/components/parameters/BatchId" }, { "name": "status", "in": "query", "schema": { "type": "string", "enum": ["draft", "published", "disabled", "expired"] } }],
+        "responses": { "200": { "description": "知识文档列表", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/KnowledgeDocumentList" } } } } }
+      }
+    },
+    "/batches/{batch_id}/knowledge/documents/{document_id}/versions": {
+      "get": {
+        "tags": ["Knowledge"],
+        "summary": "查看知识文档的版本历史",
+        "parameters": [{ "$ref": "#/components/parameters/BatchId" }, { "name": "document_id", "in": "path", "required": true, "schema": { "type": "string" } }],
+        "responses": { "200": { "description": "知识版本列表", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/KnowledgeDocumentList" } } } } }
+      }
+    },
+    "/batches/{batch_id}/conversations/{conversation_id}/takeover": {
+      "post": {
+        "tags": ["Conversations"],
+        "summary": "客服接管会话",
+        "parameters": [{ "$ref": "#/components/parameters/BatchId" }, { "$ref": "#/components/parameters/ConversationId" }, { "$ref": "#/components/parameters/IdempotencyKey" }],
+        "requestBody": { "required": true, "content": { "application/json": { "schema": { "$ref": "#/components/schemas/TakeoverRequest" } } } },
+        "responses": { "200": { "description": "接管成功", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/Conversation" } } } }, "409": { "$ref": "#/components/responses/ErrorResponse" } }
+      }
+    },
+    "/batches/{batch_id}/reply-drafts/{draft_id}/versions": {
+      "post": {
+        "tags": ["Replies"],
+        "summary": "保存回复草稿的新版本，不会发送",
+        "parameters": [{ "$ref": "#/components/parameters/BatchId" }, { "name": "draft_id", "in": "path", "required": true, "schema": { "type": "string" } }, { "$ref": "#/components/parameters/IdempotencyKey" }],
+        "requestBody": { "required": true, "content": { "application/json": { "schema": { "$ref": "#/components/schemas/SaveReplyVersionRequest" } } } },
+        "responses": { "201": { "description": "新草稿版本", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/ReplyDraft" } } } }, "409": { "$ref": "#/components/responses/ErrorResponse" } }
+      }
+    },
+    "/batches/{batch_id}/reply-drafts/{draft_id}:send": {
+      "post": {
+        "tags": ["Replies"],
+        "summary": "人工确认当前草稿版本并发送",
+        "parameters": [{ "$ref": "#/components/parameters/BatchId" }, { "name": "draft_id", "in": "path", "required": true, "schema": { "type": "string" } }, { "$ref": "#/components/parameters/IdempotencyKey" }],
+        "requestBody": { "required": true, "content": { "application/json": { "schema": { "$ref": "#/components/schemas/SendReplyRequest" } } } },
+        "responses": { "202": { "description": "发送已接受或等待模拟回执", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/OutboundMessage" } } } }, "409": { "$ref": "#/components/responses/ErrorResponse" } }
+      }
+    },
+    "/batches/{batch_id}/tickets": {
+      "get": {
+        "tags": ["Tickets"],
+        "summary": "查询授权范围内的工单",
+        "parameters": [{ "$ref": "#/components/parameters/BatchId" }, { "name": "status", "in": "query", "schema": { "$ref": "#/components/schemas/TicketStatus" } }, { "name": "assignee_id", "in": "query", "schema": { "type": "string" } }, { "$ref": "#/components/parameters/Page" }, { "$ref": "#/components/parameters/PageSize" }],
+        "responses": { "200": { "description": "工单列表", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/TicketList" } } } } }
+      }
+    },
+    "/batches/{batch_id}/tickets/{ticket_id}": {
+      "get": {
+        "tags": ["Tickets"],
+        "summary": "获取工单、来源和处理事件",
+        "parameters": [{ "$ref": "#/components/parameters/BatchId" }, { "$ref": "#/components/parameters/TicketId" }],
+        "responses": { "200": { "description": "工单详情", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/Ticket" } } } }, "404": { "$ref": "#/components/responses/ErrorResponse" }, "403": { "$ref": "#/components/responses/ErrorResponse" } }
+      }
+    },
+    "/batches/{batch_id}/ticket-drafts": {
+      "post": {
+        "tags": ["Tickets"],
+        "summary": "创建或保存工单草稿，不启动 SLA",
+        "parameters": [{ "$ref": "#/components/parameters/BatchId" }, { "$ref": "#/components/parameters/IdempotencyKey" }],
+        "requestBody": { "required": true, "content": { "application/json": { "schema": { "$ref": "#/components/schemas/CreateTicketDraftRequest" } } } },
+        "responses": { "201": { "description": "工单草稿", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/TicketDraft" } } } } }
+      }
+    },
+    "/batches/{batch_id}/ticket-drafts/{draft_id}/versions": {
+      "post": {
+        "tags": ["Tickets"],
+        "summary": "保存工单草稿的新版本",
+        "parameters": [{ "$ref": "#/components/parameters/BatchId" }, { "name": "draft_id", "in": "path", "required": true, "schema": { "type": "string" } }, { "$ref": "#/components/parameters/IdempotencyKey" }],
+        "requestBody": { "required": true, "content": { "application/json": { "schema": { "$ref": "#/components/schemas/UpdateTicketDraftRequest" } } } },
+        "responses": { "201": { "description": "新草稿版本", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/TicketDraft" } } } }, "409": { "$ref": "#/components/responses/ErrorResponse" } }
+      }
+    },
+    "/batches/{batch_id}/ticket-drafts/{draft_id}:confirm": {
+      "post": {
+        "tags": ["Tickets"],
+        "summary": "客服确认创建正式工单",
+        "parameters": [{ "$ref": "#/components/parameters/BatchId" }, { "name": "draft_id", "in": "path", "required": true, "schema": { "type": "string" } }, { "$ref": "#/components/parameters/IdempotencyKey" }],
+        "requestBody": { "required": true, "content": { "application/json": { "schema": { "$ref": "#/components/schemas/ConfirmTicketRequest" } } } },
+        "responses": { "201": { "description": "工单已创建", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/Ticket" } } } }, "200": { "description": "幂等重复请求，返回原工单", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/Ticket" } } } }, "409": { "$ref": "#/components/responses/ErrorResponse" } }
+      }
+    },
+    "/batches/{batch_id}/tickets/{ticket_id}:assign": {
+      "post": {
+        "tags": ["Tickets"],
+        "summary": "分派工单",
+        "parameters": [{ "$ref": "#/components/parameters/BatchId" }, { "$ref": "#/components/parameters/TicketId" }, { "$ref": "#/components/parameters/IdempotencyKey" }],
+        "requestBody": { "required": true, "content": { "application/json": { "schema": { "$ref": "#/components/schemas/AssignTicketRequest" } } } },
+        "responses": { "200": { "description": "工单已分派", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/Ticket" } } } }, "409": { "$ref": "#/components/responses/ErrorResponse" } }
+      }
+    },
+    "/batches/{batch_id}/tickets/{ticket_id}:transition": {
+      "post": {
+        "tags": ["Tickets"],
+        "summary": "执行合法工单状态动作",
+        "parameters": [{ "$ref": "#/components/parameters/BatchId" }, { "$ref": "#/components/parameters/TicketId" }, { "$ref": "#/components/parameters/IdempotencyKey" }],
+        "requestBody": { "required": true, "content": { "application/json": { "schema": { "$ref": "#/components/schemas/TicketTransitionRequest" } } } },
+        "responses": { "200": { "description": "状态已更新", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/Ticket" } } } }, "409": { "$ref": "#/components/responses/ErrorResponse" } }
+      }
+    },
+    "/batches/{batch_id}/analytics/overview": {
+      "get": {
+        "tags": ["Analytics"],
+        "summary": "读取运营概览指标",
+        "parameters": [{ "$ref": "#/components/parameters/BatchId" }, { "name": "from", "in": "query", "schema": { "type": "string", "format": "date-time" } }, { "name": "to", "in": "query", "schema": { "type": "string", "format": "date-time" } }],
+        "responses": { "200": { "description": "会话、自动回复、接管、工单和成本估算", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/AnalyticsOverview" } } } } }
+      }
+    },
+    "/batches/{batch_id}/analytics/trends": {
+      "get": {
+        "tags": ["Analytics"],
+        "summary": "查询单个指标的时间趋势",
+        "parameters": [{ "$ref": "#/components/parameters/BatchId" }, { "name": "metric", "in": "query", "required": true, "schema": { "type": "string", "enum": ["conversation_count", "auto_reply_rate", "human_takeover_rate", "tickets_created", "estimated_cost_usd"] } }, { "name": "granularity", "in": "query", "schema": { "type": "string", "enum": ["hour", "day"], "default": "day" } }],
+        "responses": { "200": { "description": "按时间分组的指标点", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/TrendResponse" } } } } }
+      }
+    },
+    "/batches/{batch_id}/analytics/drilldown": {
+      "get": {
+        "tags": ["Analytics"],
+        "summary": "从指标下钻至授权的会话或工单明细",
+        "parameters": [{ "$ref": "#/components/parameters/BatchId" }, { "name": "metric", "in": "query", "required": true, "schema": { "type": "string" } }, { "name": "value", "in": "query", "required": true, "schema": { "type": "string" } }, { "$ref": "#/components/parameters/Page" }, { "$ref": "#/components/parameters/PageSize" }],
+        "responses": { "200": { "description": "明细列表", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/DrilldownResponse" } } } } }
+      }
+    },
+    "/batches/{batch_id}/costs": {
+      "get": {
+        "tags": ["Analytics"],
+        "summary": "查询成本记录，仅管理层可访问",
+        "parameters": [{ "$ref": "#/components/parameters/BatchId" }],
+        "responses": { "200": { "description": "估算、已计费和待对账费用", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/CostSummary" } } } }, "403": { "$ref": "#/components/responses/ErrorResponse" } }
+      }
+    },
+    "/batches/{batch_id}/audit-logs": {
+      "get": {
+        "tags": ["Audit"],
+        "summary": "按权限查询审计记录",
+        "parameters": [{ "$ref": "#/components/parameters/BatchId" }, { "name": "resource_type", "in": "query", "schema": { "type": "string" } }, { "name": "resource_id", "in": "query", "schema": { "type": "string" } }],
+        "responses": { "200": { "description": "审计记录", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/AuditLogList" } } } } }
+      }
+    },
+    "/batches/{batch_id}/notifications": {
+      "get": {
+        "tags": ["Tickets"],
+        "summary": "查询当前用户可见的 SLA 提醒",
+        "parameters": [{ "$ref": "#/components/parameters/BatchId" }],
+        "responses": { "200": { "description": "提醒列表", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/NotificationList" } } } } }
+      }
+    },
+    "/batches/{batch_id}/notifications/{notification_id}:ack": {
+      "post": {
+        "tags": ["Tickets"],
+        "summary": "确认已查看提醒，不改变工单状态",
+        "parameters": [{ "$ref": "#/components/parameters/BatchId" }, { "name": "notification_id", "in": "path", "required": true, "schema": { "type": "string" } }, { "$ref": "#/components/parameters/IdempotencyKey" }],
+        "responses": { "200": { "description": "提醒已确认", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/Notification" } } } } }
+      }
+    }
+  },
+  "components": {
+    "securitySchemes": {
+      "BearerAuth": { "type": "http", "scheme": "bearer", "bearerFormat": "JWT" }
+    },
+    "parameters": {
+      "BatchId": { "name": "batch_id", "in": "path", "required": true, "schema": { "type": "string" } },
+      "ConversationId": { "name": "conversation_id", "in": "path", "required": true, "schema": { "type": "string" } },
+      "TicketId": { "name": "ticket_id", "in": "path", "required": true, "schema": { "type": "string" } },
+      "IdempotencyKey": { "name": "Idempotency-Key", "in": "header", "required": true, "schema": { "type": "string", "minLength": 8 } },
+      "Page": { "name": "page", "in": "query", "schema": { "type": "integer", "minimum": 1, "default": 1 } },
+      "PageSize": { "name": "page_size", "in": "query", "schema": { "type": "integer", "minimum": 1, "maximum": 100, "default": 20 } }
+    },
+    "responses": {
+      "ErrorResponse": { "description": "统一错误结构", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/ErrorEnvelope" } } } },
+      "BatchResponse": { "description": "演示批次信息", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/Batch" } } } },
+      "IngestResponse": { "description": "新消息或幂等重复消息", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/IngestMessageResponse" } } } }
+    },
+    "schemas": {
+      "ConversationStatus": { "type": "string", "enum": ["new", "ai_processing", "pending_agent", "agent_processing", "waiting_customer", "closed"] },
+      "OwnerMode": { "type": "string", "enum": ["ai", "pending_takeover", "human"] },
+      "TicketStatus": { "type": "string", "enum": ["pending", "assigned", "in_progress", "awaiting_customer", "resolved", "closed"] },
+      "Batch": {
+        "type": "object", "required": ["batch_id", "template_id", "mode", "purpose", "synthetic", "timezone", "clock_now"],
+        "properties": { "batch_id": { "type": "string" }, "template_id": { "type": "string", "const": "TEXTILE-DEMO-01" }, "mode": { "type": "string", "enum": ["mock", "live"] }, "purpose": { "type": "string", "enum": ["demo", "evaluation", "preview"] }, "synthetic": { "type": "boolean", "const": true }, "timezone": { "type": "string", "const": "Asia/Shanghai" }, "clock_now": { "type": "string", "format": "date-time" }, "status": { "type": "string", "enum": ["active", "frozen", "archived"] } }
+      },
+      "CreateBatchRequest": { "type": "object", "required": ["template_id", "mode", "purpose"], "properties": { "template_id": { "type": "string", "const": "TEXTILE-DEMO-01" }, "mode": { "type": "string", "enum": ["mock", "live"] }, "purpose": { "type": "string", "enum": ["demo", "evaluation", "preview"] } }, "additionalProperties": false },
+      "IngestMessageRequest": {
+        "type": "object", "required": ["channel", "channel_account", "external_contact_id", "source_message_id", "received_at", "content"], "additionalProperties": false,
+        "properties": { "channel": { "type": "string", "enum": ["wecom", "web"] }, "channel_account": { "type": "string" }, "external_contact_id": { "type": "string" }, "source_message_id": { "type": "string" }, "received_at": { "type": "string", "format": "date-time" }, "content": { "type": "string", "minLength": 1, "maxLength": 10000 }, "attachments": { "type": "array", "items": { "type": "string" }, "default": [] } }
+      },
+      "IngestMessageResponse": { "type": "object", "required": ["batch_id", "conversation_id", "message_id", "duplicate"], "properties": { "batch_id": { "type": "string" }, "conversation_id": { "type": "string" }, "message_id": { "type": "string" }, "duplicate": { "type": "boolean" }, "ai_run": { "$ref": "#/components/schemas/AIRun" } } },
+      "Conversation": { "type": "object", "required": ["conversation_id", "status", "owner_mode", "current_message_version"], "properties": { "conversation_id": { "type": "string" }, "customer_id": { "type": ["string", "null"] }, "status": { "$ref": "#/components/schemas/ConversationStatus" }, "owner_mode": { "$ref": "#/components/schemas/OwnerMode" }, "assignee_id": { "type": ["string", "null"] }, "current_message_version": { "type": "integer" }, "latest_run_id": { "type": ["string", "null"] } } },
+      "ConversationList": { "type": "object", "required": ["items", "page", "page_size", "total"], "properties": { "items": { "type": "array", "items": { "$ref": "#/components/schemas/Conversation" } }, "page": { "type": "integer" }, "page_size": { "type": "integer" }, "total": { "type": "integer" } } },
+      "Message": { "type": "object", "required": ["message_id", "direction", "status", "created_at"], "properties": { "message_id": { "type": "string" }, "direction": { "type": "string", "enum": ["inbound", "outbound", "internal"] }, "status": { "type": "string", "enum": ["received", "processing", "sent", "failed", "unknown"] }, "content": { "type": ["string", "null"] }, "created_at": { "type": "string", "format": "date-time" } } },
+      "MessageList": { "type": "object", "properties": { "items": { "type": "array", "items": { "$ref": "#/components/schemas/Message" } }, "page": { "type": "integer" }, "page_size": { "type": "integer" }, "total": { "type": "integer" } } },
+      "AIRun": { "type": "object", "required": ["run_id", "state"], "properties": { "run_id": { "type": "string" }, "state": { "type": "string", "enum": ["running", "waiting_review", "succeeded", "failed", "invalidated"] }, "intent": { "type": ["string", "null"] }, "route": { "type": ["string", "null"], "enum": ["auto", "clarify", "review", "handoff", "human_only", null] }, "required_queries": { "type": "array", "items": { "type": "string" } }, "evidence_refs": { "type": "array", "items": { "type": "string" } }, "trace_id": { "type": "string" } } },
+      "Trace": { "type": "object", "required": ["trace_id", "state", "events"], "properties": { "trace_id": { "type": "string" }, "thread_id": { "type": "string" }, "state": { "type": "string" }, "events": { "type": "array", "items": { "type": "object", "required": ["sequence_no", "node", "status"], "properties": { "sequence_no": { "type": "integer" }, "node": { "type": "string" }, "status": { "type": "string" }, "duration_ms": { "type": "integer", "minimum": 0 }, "output": { "type": "object" } } } } } },
+      "AvailableInventory": { "type": "object", "required": ["available_quantity", "updated_at"], "additionalProperties": false, "properties": { "available_quantity": { "type": "number", "minimum": 0 }, "updated_at": { "type": "string", "format": "date-time" } } },
+      "KnowledgeSearchRequest": { "type": "object", "required": ["query", "scope", "top_k", "message_id"], "properties": { "query": { "type": "string" }, "scope": { "type": "string", "enum": ["public", "internal"] }, "product_id": { "type": "string" }, "top_k": { "type": "integer", "minimum": 1, "maximum": 10, "default": 5 }, "message_id": { "type": "string" } } },
+      "KnowledgeSearchResponse": { "type": "object", "properties": { "items": { "type": "array", "items": { "type": "object", "required": ["document_id", "version", "usable"], "properties": { "document_id": { "type": "string" }, "version": { "type": "integer" }, "snippet": { "type": "string" }, "score": { "type": "number" }, "usable": { "type": "boolean" } } } }, "trace_id": { "type": "string" } } },
+      "KnowledgeDocumentList": { "type": "object", "properties": { "items": { "type": "array", "items": { "type": "object", "required": ["document_id", "title", "version", "status"], "properties": { "document_id": { "type": "string" }, "title": { "type": "string" }, "version": { "type": "integer" }, "status": { "type": "string", "enum": ["draft", "published", "disabled", "expired"] }, "visibility": { "type": "string", "enum": ["public", "internal"] }, "valid_from": { "type": "string", "format": "date-time" }, "valid_to": { "type": ["string", "null"], "format": "date-time" } } } } } },
+      "TakeoverRequest": { "type": "object", "required": ["action_id", "expected_version", "reason"], "properties": { "action_id": { "type": "string" }, "expected_version": { "type": "integer" }, "reason": { "type": "string" } } },
+      "ReplyDraft": { "type": "object", "required": ["draft_id", "version", "status"], "properties": { "draft_id": { "type": "string" }, "version": { "type": "integer" }, "status": { "type": "string", "enum": ["draft", "awaiting_confirmation", "sent", "rejected", "stale"] }, "body": { "type": "string" }, "evidence_refs": { "type": "array", "items": { "type": "string" } } } },
+      "SaveReplyVersionRequest": { "type": "object", "required": ["base_version", "body", "evidence_refs"], "properties": { "base_version": { "type": "integer" }, "body": { "type": "string", "minLength": 1 }, "evidence_refs": { "type": "array", "items": { "type": "string" } } } },
+      "SendReplyRequest": { "type": "object", "required": ["draft_version", "conversation_version", "action_id", "confirm"], "properties": { "draft_version": { "type": "integer" }, "conversation_version": { "type": "integer" }, "action_id": { "type": "string" }, "confirm": { "type": "boolean", "const": true } } },
+      "OutboundMessage": { "type": "object", "required": ["outbound_message_id", "status", "action_id"], "properties": { "outbound_message_id": { "type": "string" }, "status": { "type": "string", "enum": ["pending", "sent", "failed", "unknown"] }, "action_id": { "type": "string" } } },
+      "TicketDraft": { "type": "object", "required": ["draft_id", "version", "status"], "properties": { "draft_id": { "type": "string" }, "version": { "type": "integer" }, "status": { "type": "string", "enum": ["draft", "confirmed", "cancelled", "stale"] }, "category": { "type": "string" }, "summary": { "type": "string" }, "priority": { "type": "string", "enum": ["low", "normal", "high", "urgent"] } } },
+      "CreateTicketDraftRequest": { "type": "object", "required": ["conversation_id", "category", "summary", "priority"], "properties": { "conversation_id": { "type": "string" }, "order_id": { "type": ["string", "null"] }, "category": { "type": "string" }, "summary": { "type": "string" }, "priority": { "type": "string", "enum": ["low", "normal", "high", "urgent"] }, "evidence_refs": { "type": "array", "items": { "type": "string" } } } },
+      "UpdateTicketDraftRequest": { "type": "object", "required": ["base_version", "category", "summary", "priority"], "properties": { "base_version": { "type": "integer" }, "category": { "type": "string" }, "summary": { "type": "string" }, "priority": { "type": "string", "enum": ["low", "normal", "high", "urgent"] }, "order_id": { "type": ["string", "null"] }, "evidence_refs": { "type": "array", "items": { "type": "string" } } } },
+      "ConfirmTicketRequest": { "type": "object", "required": ["draft_version", "action_id", "confirm"], "properties": { "draft_version": { "type": "integer" }, "action_id": { "type": "string" }, "confirm": { "type": "boolean", "const": true } } },
+      "AssignTicketRequest": { "type": "object", "required": ["assignee_id", "expected_version"], "properties": { "assignee_id": { "type": "string" }, "expected_version": { "type": "integer" } } },
+      "TicketTransitionRequest": { "type": "object", "required": ["action", "expected_version"], "properties": { "action": { "type": "string", "enum": ["accept", "note", "request_confirmation", "return_to_progress", "resolve", "close"] }, "expected_version": { "type": "integer" }, "note": { "type": "string" }, "evidence_refs": { "type": "array", "items": { "type": "string" } } } },
+      "Ticket": { "type": "object", "required": ["ticket_id", "status", "priority", "sla_due_at"], "properties": { "ticket_id": { "type": "string" }, "status": { "$ref": "#/components/schemas/TicketStatus" }, "priority": { "type": "string", "enum": ["low", "normal", "high", "urgent"] }, "assignee_id": { "type": ["string", "null"] }, "sla_due_at": { "type": "string", "format": "date-time" }, "duplicate": { "type": "boolean" } } },
+      "TicketList": { "type": "object", "properties": { "items": { "type": "array", "items": { "$ref": "#/components/schemas/Ticket" } }, "page": { "type": "integer" }, "page_size": { "type": "integer" }, "total": { "type": "integer" } } },
+      "AnalyticsOverview": { "type": "object", "required": ["batch_id", "metrics", "calculated_at"], "properties": { "batch_id": { "type": "string" }, "calculated_at": { "type": "string", "format": "date-time" }, "metrics": { "type": "object", "required": ["conversation_count", "auto_reply_rate", "human_takeover_rate", "tickets_created", "estimated_cost_usd"], "properties": { "conversation_count": { "type": "integer" }, "auto_reply_rate": { "type": "number", "minimum": 0, "maximum": 1 }, "human_takeover_rate": { "type": "number", "minimum": 0, "maximum": 1 }, "tickets_created": { "type": "integer" }, "estimated_cost_usd": { "type": "number", "minimum": 0 } } } } },
+      "TrendResponse": { "type": "object", "required": ["metric", "points"], "properties": { "metric": { "type": "string" }, "points": { "type": "array", "items": { "type": "object", "required": ["timestamp", "value"], "properties": { "timestamp": { "type": "string", "format": "date-time" }, "value": { "type": "number" } } } } } },
+      "DrilldownResponse": { "type": "object", "properties": { "items": { "type": "array", "items": { "type": "object", "properties": { "resource_type": { "type": "string", "enum": ["conversation", "ticket"] }, "resource_id": { "type": "string" }, "summary": { "type": "string" }, "created_at": { "type": "string", "format": "date-time" } } } }, "page": { "type": "integer" }, "page_size": { "type": "integer" }, "total": { "type": "integer" } } },
+      "CostSummary": { "type": "object", "properties": { "estimated_usd": { "type": "number" }, "billed_usd": { "type": "number" }, "pending_reconciliation_usd": { "type": "number" }, "mode": { "type": "string", "enum": ["mock", "live"] } } },
+      "Notification": { "type": "object", "required": ["notification_id", "ticket_id", "notification_type", "acknowledged"], "properties": { "notification_id": { "type": "string" }, "ticket_id": { "type": "string" }, "notification_type": { "type": "string", "enum": ["sla_warning", "sla_due"] }, "acknowledged": { "type": "boolean" }, "created_at": { "type": "string", "format": "date-time" } } },
+      "NotificationList": { "type": "object", "properties": { "items": { "type": "array", "items": { "$ref": "#/components/schemas/Notification" } } } },
+      "AuditLogList": { "type": "object", "properties": { "items": { "type": "array", "items": { "type": "object", "properties": { "event_id": { "type": "string" }, "actor_id": { "type": "string" }, "action": { "type": "string" }, "resource_type": { "type": "string" }, "resource_id": { "type": "string" }, "trace_id": { "type": "string" }, "created_at": { "type": "string", "format": "date-time" } } } } } },
+      "ErrorEnvelope": { "type": "object", "required": ["error"], "properties": { "error": { "type": "object", "required": ["code", "message", "request_id"], "properties": { "code": { "type": "string" }, "message": { "type": "string" }, "details": { "type": "object" }, "request_id": { "type": "string" } } } } }
+    }
+  }
+}

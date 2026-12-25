@@ -1,0 +1,17 @@
+node_modules/
+dist/
+.idea/
+.env
+.env.*
+!.env.example
+*.log
+*.egg-info/
+backend/.venv/
+__pycache__/
+*.py[cod]
+.pytest_cache/
+.ruff_cache/
+.mypy_cache/
+.coverage
+htmlcov/
+backend/models/
