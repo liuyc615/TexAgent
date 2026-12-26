@@ -108,7 +108,7 @@ const showToast = ref(false)
 const modal = ref('')
 const modalText = ref('')
 const simulatedNow = ref(Date.parse(template.initial_time))
-const ticketForm = reactive({ title: '19-4024 深蓝样布反馈，申请复核', priority: 'high', note: '请核对客户原话、关联订单和必要资料，补充复核记录后再由客服反馈客户。' })
+const ticketForm = reactive({ draftId: null, baseVersion: 0, title: '19-4024 深蓝样布反馈，申请复核', priority: 'high', note: '请核对客户原话、关联订单和必要资料，补充复核记录后再由客服反馈客户。' })
 const assignTo = ref('')
 const sendActionId = ref(null)
 const assignActionId = ref(null)
@@ -200,6 +200,13 @@ async function loadConversation(remote) {
     localActions: [], draftVersion: 1,
     draftMessageId: run?.message_id === inbound?.message_id ? run.message_id : null,
     replyDraft: run?.message_id === inbound?.message_id && ['review', 'handoff', 'human_only'].includes(run?.route) ? (run.reply_draft || '') : '',
+    ticketDraft: context.ticket_draft ? {
+      id: context.ticket_draft.draft_id, draftVersion: context.ticket_draft.draft_version,
+      version: context.ticket_draft.draft_version, title: context.ticket_draft.title,
+      priority: context.ticket_draft.priority, note: context.ticket_draft.description,
+      orderId: context.ticket_draft.order_id, evidenceRefs: context.ticket_draft.evidence_refs || [],
+      status: context.ticket_draft.status, actionId: null,
+    } : null,
     messages: timeline.items.map((message) => ({
       id: message.message_id, trace: can('trace:read') ? message.trace : null,
       direction: message.direction, text: message.content, time: message.created_at, auto: message.automated,
@@ -233,7 +240,17 @@ async function refreshBackendState() {
     backendAIConfig.value = config
     for (const remote of tickets.items) {
       const target = remote.source_type === 'created' ? newTickets : historyTickets
-      target.push({ ...remote, id: remote.ticket_id })
+      let details = {}
+      if (remote.source_type === 'created') {
+        try { details = await backendApi.getTicket(remote.ticket_id) } catch { /* List data remains usable if details fail to load. */ }
+      }
+      const ticket = { ...remote, ...details, id: remote.ticket_id, note: remote.description }
+      target.push(ticket)
+      const conversation = items.find((item) => item.id === remote.conversation_id)
+      if (conversation && remote.source_type === 'created') {
+        conversation.ticket = ticket
+        if (conversation.ticketDraft) conversation.ticketDraft.status = 'confirmed'
+      }
     }
     backendReady.value = true
   } catch (error) { failure.value = error.message }
@@ -400,15 +417,33 @@ async function confirmSend() {
 }
 function openTicketDraft() {
   if (!isAgent.value) return toast('只有客服可以创建工单草稿')
-  ticketForm.title = relatedOrder.value ? `${relatedOrder.value.color_code} 色样布反馈，申请复核` : '客户问题跟进'
-  ticketForm.note = '请核对客户原话、关联订单和必要资料，补充复核记录后再由客服反馈客户。'
+  const draft = current.value.ticketDraft
+  ticketForm.draftId = draft?.id || null
+  ticketForm.baseVersion = draft?.draftVersion || 0
+  ticketForm.title = draft?.title || (relatedOrder.value ? `${relatedOrder.value.color_code} 色样布反馈，申请复核` : '客户问题跟进')
+  ticketForm.priority = draft?.priority || 'high'
+  ticketForm.note = draft?.note || '请核对客户原话、关联订单和必要资料，补充复核记录后再由客服反馈客户。'
   modal.value = 'ticket'
 }
-function saveTicketDraft() {
-  ticketDraftId.value += 1
-  current.value.ticketDraft = { id: `TD-${String(ticketDraftId.value).padStart(3, '0')}`, actionId: `TICKET-${crypto.randomUUID()}`, title: ticketForm.title.trim(), priority: ticketForm.priority, note: ticketForm.note.trim(), status: 'draft', version: 1 }
-  addTrace(current.value, 'ticket_draft_saved', 'succeeded', '只保存工单草稿，未创建正式工单和 SLA')
-  modal.value = ''; toast('工单草稿已保存，尚未创建正式工单')
+async function saveTicketDraft() {
+  if (!current.value) return
+  const actionId = `TICKET-${crypto.randomUUID()}`
+  try {
+    const orderId = relatedOrder.value?.id || undefined
+    const result = ticketForm.draftId
+      ? await backendApi.updateTicketDraft(ticketForm.draftId, actionId, ticketForm.baseVersion, ticketForm.priority, ticketForm.title.trim(), ticketForm.note.trim(), orderId)
+      : await backendApi.createTicketDraft(current.value.id, actionId, ticketForm.priority, ticketForm.title.trim(), ticketForm.note.trim(), orderId)
+    current.value.ticketDraft = {
+      id: result.draft_id, draftVersion: result.draft_version, version: result.draft_version,
+      title: result.title, priority: result.priority, note: result.description,
+      orderId: result.order_id, evidenceRefs: result.evidence_refs || [], status: result.status,
+      actionId: null,
+    }
+    addTrace(current.value, 'ticket_draft_saved', 'succeeded', `工单草稿 ${result.draft_id} 已保存为版本 ${result.draft_version}`)
+    modal.value = ''; toast(`工单草稿已保存，当前版本 ${result.draft_version}`)
+  } catch (error) {
+    toast(`工单草稿保存未完成：${error.message}`)
+  }
 }
 async function confirmTicket() {
   if (!isAgent.value) return toast('只有客服可以确认创建工单')
@@ -416,18 +451,19 @@ async function confirmTicket() {
   if (!item.ticketDraft || item.ticketDraft.status !== 'draft') return
   let backendTicket = null
   try {
-    const customerText = item.messages.findLast(message => message.direction === 'inbound')?.text
-    backendTicket = await backendApi.confirmTicket(item.id, item.ticketDraft.actionId, item.ticketDraft.priority, item.ticketDraft.title, item.ticketDraft.note, customerText, relatedOrder.value?.id)
+    if (!item.ticketDraft.id) throw new Error('工单草稿尚未同步到服务端，请重新保存')
+    backendTicket = await backendApi.confirmTicketDraft(item.ticketDraft.id, `TICKET-CONFIRM-${crypto.randomUUID()}`, item.ticketDraft.draftVersion)
   } catch (error) {
     toast(`后端建单未完成：${error.message}`)
     return
   }
-  const ticket = { id: backendTicket.ticket_id, customer_id: item.customerId, contact_id: item.contactId, order_id: relatedOrder.value?.id || null, conversation_id: item.id, title: item.ticketDraft.title, priority: backendTicket.priority, note: item.ticketDraft.note, status: backendTicket.status, row_version: backendTicket.row_version || 1, assignee_id: backendTicket.assignee_id, created_at: stampNow(), sla_due_at: backendTicket.sla_due_at, synthetic: true }
+  const ticket = { id: backendTicket.ticket_id, customer_id: item.customerId, contact_id: item.contactId, order_id: item.ticketDraft.orderId || null, conversation_id: item.id, title: item.ticketDraft.title, priority: backendTicket.priority, note: item.ticketDraft.note, description: item.ticketDraft.note, status: backendTicket.status, row_version: backendTicket.row_version || 1, assignee_id: backendTicket.assignee_id, created_at: stampNow(), sla_due_at: backendTicket.sla_due_at, source_type: 'created', synthetic: true }
+  try { Object.assign(ticket, await backendApi.getTicket(ticket.id)) } catch { /* The creation response is sufficient for the list. */ }
   item.ownerMode = 'human'
   item.assigneeId = me.user_id
   if (backendOverview.value) backendOverview.value.metrics.tickets_created += 1
   item.ticketDraft.status = 'confirmed'; item.ticket = ticket; newTickets.unshift(ticket)
-  addTrace(item, 'ticket_confirmed', 'succeeded', `客服确认创建工单 ${ticket.id}，未自动分派或发送消息`)
+  addTrace(item, 'ticket_confirmed', 'succeeded', `客服确认创建工单 ${ticket.id}，已记录 created 事件，未自动分派或发送消息`)
   toast(`工单 ${ticket.id} 已创建，当前待分派`)
 }
 function openAssign(ticket = current.value?.ticket) {
@@ -443,6 +479,7 @@ async function confirmAssign() {
   try {
     const result = await backendApi.assignTicket(ticket.id, assignActionId.value, assignTo.value, role)
     ticket.row_version = result.row_version || ticket.row_version
+    Object.assign(ticket, await backendApi.getTicket(ticket.id))
   } catch (error) {
     toast(`后端分派未完成：${error.message}`)
     return
@@ -459,6 +496,7 @@ async function processTicket(ticket, action) {
   try {
     const result = await backendApi.transitionTicket(ticket.id, crypto.randomUUID(), ticket.row_version, action)
     Object.assign(ticket, { status: result.status, row_version: result.row_version })
+    Object.assign(ticket, await backendApi.getTicket(ticket.id))
     toast('工单已更新为' + ticketStatus(ticket.status))
   } catch (error) { toast(error.message) }
 }
@@ -534,7 +572,7 @@ refreshBackendState()
                 </details>
               </template>
               <div v-if="current.replyDraft" class="draft-card"><div class="draft-heading"><strong>{{ current.modelMetadata?.copilot_mode ? 'AI 辅助建议' : '待审核回复草稿' }}</strong><span>版本 {{ current.draftVersion }} · 尚未发送</span></div><small v-if="current.messages.find(message => message.id === current.draftMessageId)" class="draft-source">对应客户消息：{{ current.messages.find(message => message.id === current.draftMessageId).text }}</small><p>{{ current.replyDraft }}</p><button v-if="isAgent" class="text-button primary" @click="prepareReply()">采用到回复框</button></div>
-              <div v-if="current.ticketDraft" class="ticket-draft-card"><div><strong>工单草稿 {{ current.ticketDraft.id }}</strong><span class="status-chip" :class="current.ticketDraft.status === 'confirmed' ? 'success' : 'warning'">{{ current.ticketDraft.status === 'confirmed' ? '已确认创建' : '未创建' }}</span></div><p>{{ current.ticketDraft.title }}</p><small>保存草稿不创建工单，也不启动 SLA。</small><div v-if="current.ticketDraft.status === 'draft'" class="card-actions"><button class="button button-primary" :disabled="!isAgent" @click="confirmTicket">客服确认创建</button></div><div v-else class="card-actions"><button class="button button-secondary" :disabled="!isAgent || !!current.ticket?.assignee_id" @click="openAssign()">{{ current.ticket?.assignee_id ? `已分派给 ${ticketAssignee(current.ticket.assignee_id)}` : '单独分派' }}</button></div></div>
+              <div v-if="current.ticketDraft" class="ticket-draft-card"><div><strong>工单草稿 {{ current.ticketDraft.id }}</strong><span class="status-chip" :class="current.ticketDraft.status === 'confirmed' ? 'success' : 'warning'">{{ current.ticketDraft.status === 'confirmed' ? '已确认创建' : `草稿 v${current.ticketDraft.draftVersion}` }}</span></div><p>{{ current.ticketDraft.title }}</p><small>{{ current.ticketDraft.status === 'confirmed' ? `正式工单 ${current.ticket?.id || ''} · ${current.ticket?.events?.map(event => event.event_type).join(' → ') || '事件记录读取中'}` : '保存草稿不创建工单，也不启动 SLA。' }}</small><div v-if="current.ticketDraft.status === 'draft'" class="card-actions"><button class="button button-secondary" :disabled="!isAgent" @click="openTicketDraft">编辑草稿</button><button class="button button-primary" :disabled="!isAgent" @click="confirmTicket">客服确认创建</button></div><div v-else class="card-actions"><button class="button button-secondary" :disabled="!isAgent || !!current.ticket?.assignee_id" @click="openAssign()">{{ current.ticket?.assignee_id ? `已分派给 ${ticketAssignee(current.ticket.assignee_id)}` : '单独分派' }}</button></div></div>
             </div>
             <div v-if="isAgent" class="composer-wrap"><div class="customer-simulator"><label>模拟客户发消息</label><div><input v-model="customerInput" placeholder="例如：JX-220 的 19-4024 还有多少米库存？" @keydown.enter.prevent="sendCustomerMessage" /><button class="button button-secondary" :disabled="sendingCustomerMessage" @click="sendCustomerMessage">{{ sendingCustomerMessage ? '处理中…' : current.ownerMode === 'human_copilot' ? '记录并生成辅助建议' : current.ownerMode !== 'ai' ? '模拟发送' : '运行 Agent' }}</button></div><small>{{ current.ownerMode === 'human_copilot' ? '人工接管后的 AI 辅助模式，只生成内部建议，不查库存、不建单、不自动发送。' : current.ownerMode === 'human' ? '当前会话已关闭 AI 辅助，消息只记录，由客服处理。' : current.ownerMode === 'pending_takeover' && current.replyDraft ? 'AI 已生成回复草稿，等待客服审核，尚未自动发送。' : current.ownerMode === 'pending_takeover' ? '当前会话等待客服接管，消息会记录但不会触发 AI。' : 'Agent 只在明确库存诉求时读取库存。' }}</small></div><div v-if="!current.replyDraft && !replyInput" class="composer-hint-line">客服回复区。发送前会显示确认步骤。</div><div class="composer"><textarea v-model="replyInput" rows="2" placeholder="输入或采用一条客服回复草稿"></textarea><div class="composer-toolbar"><span class="composer-hint">保存草稿不会发送消息</span><button class="send-button" :disabled="!replyInput.trim() || !isAgent" @click="requestSend">请求确认发送</button></div></div><div v-if="!current.ticketDraft && current.customerId" class="composer-footer-actions"><button class="button button-secondary" :disabled="!isAgent" @click="openTicketDraft">创建工单草稿</button></div></div>
           </section>
@@ -646,7 +684,7 @@ refreshBackendState()
         </footer>
       </section>
       <section v-else-if="modal === 'send'" class="modal" role="dialog" aria-modal="true"><header class="modal-header"><div><span class="eyebrow">SEND CONFIRMATION</span><h2>确认发送这条回复</h2></div><button class="icon-button" @click="modal = ''">×</button></header><div class="modal-body"><p class="confirm-copy">确认后会将当前文本写入当前批次的模拟对话。没有真实渠道发送。</p><blockquote>{{ modalText }}</blockquote><p class="module-disclaimer">请确认内容没有未经核实的质量结论、交期承诺或赔付承诺。</p></div><footer class="modal-footer"><button class="button button-secondary" @click="modal = ''">返回修改</button><button class="button button-primary" @click="confirmSend">确认发送</button></footer></section>
-      <section v-else-if="modal === 'ticket'" class="modal" role="dialog" aria-modal="true"><header class="modal-header"><div><span class="eyebrow">TICKET DRAFT</span><h2>保存工单草稿</h2></div><button class="icon-button" @click="modal = ''">×</button></header><div class="modal-body"><label>工单标题<input v-model="ticketForm.title" /></label><label>问题描述<textarea v-model="ticketForm.note" rows="4"></textarea></label><label>建议优先级<select v-model="ticketForm.priority"><option value="normal">普通</option><option value="high">高</option><option value="urgent">紧急</option></select></label><p class="module-disclaimer">保存后仍是草稿。下一步需要客服单独确认创建，之后再单独分派。</p></div><footer class="modal-footer"><button class="button button-secondary" @click="modal = ''">取消</button><button class="button button-primary" @click="saveTicketDraft">保存草稿</button></footer></section>
+      <section v-else-if="modal === 'ticket'" class="modal" role="dialog" aria-modal="true"><header class="modal-header"><div><span class="eyebrow">TICKET DRAFT</span><h2>{{ ticketForm.draftId ? `编辑工单草稿 v${ticketForm.baseVersion}` : '保存工单草稿' }}</h2></div><button class="icon-button" @click="modal = ''">×</button></header><div class="modal-body"><label>工单标题<input v-model="ticketForm.title" /></label><label>问题描述<textarea v-model="ticketForm.note" rows="4"></textarea></label><label>建议优先级<select v-model="ticketForm.priority"><option value="normal">普通</option><option value="high">高</option><option value="urgent">紧急</option></select></label><p class="module-disclaimer">保存后仍是草稿。下一步需要客服单独确认创建，之后再单独分派。</p></div><footer class="modal-footer"><button class="button button-secondary" @click="modal = ''">取消</button><button class="button button-primary" @click="saveTicketDraft">保存草稿</button></footer></section>
       <section v-else-if="modal === 'assign'" class="modal" role="dialog" aria-modal="true"><header class="modal-header"><div><span class="eyebrow">ASSIGN TICKET</span><h2>单独分派工单</h2></div><button class="icon-button" @click="modal = ''">×</button></header><div class="modal-body"><p>工单 {{ modalText }} 已由客服确认创建。请选择协作负责人。</p><label>负责人<select v-model="assignTo"><option v-for="user in template.users" :key="user.id" :value="user.id">{{ roles[user.role] }} · {{ user.display_name }}</option></select></label></div><footer class="modal-footer"><button class="button button-secondary" @click="modal = ''">取消</button><button class="button button-primary" @click="confirmAssign">确认分派</button></footer></section>
       <section v-else-if="modal === 'trace'" class="modal trace-modal" role="dialog" aria-modal="true" aria-labelledby="trace-title" @keydown.esc="modal = ''">
         <header class="modal-header">

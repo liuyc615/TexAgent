@@ -227,6 +227,34 @@ class TicketConfirmRequest(StrictRequest):
     order_id: str | None = Field(default=None, min_length=1, max_length=100)
 
 
+class TicketDraftCreateRequest(StrictRequest):
+    action_id: str = Field(min_length=1, max_length=100)
+    conversation_id: str = Field(min_length=1, max_length=100)
+    category: str = Field(default="other", min_length=1, max_length=50)
+    title: str = Field(min_length=1, max_length=180)
+    description: str = Field(min_length=1, max_length=5000)
+    priority: Literal["low", "normal", "high", "urgent"] = "normal"
+    order_id: str | None = Field(default=None, min_length=1, max_length=100)
+    evidence_refs: list[str] = Field(default_factory=list, max_length=20)
+
+
+class TicketDraftVersionRequest(StrictRequest):
+    action_id: str = Field(min_length=1, max_length=100)
+    base_version: int = Field(ge=1)
+    category: str = Field(default="other", min_length=1, max_length=50)
+    title: str = Field(min_length=1, max_length=180)
+    description: str = Field(min_length=1, max_length=5000)
+    priority: Literal["low", "normal", "high", "urgent"] = "normal"
+    order_id: str | None = Field(default=None, min_length=1, max_length=100)
+    evidence_refs: list[str] = Field(default_factory=list, max_length=20)
+
+
+class TicketDraftConfirmRequest(StrictRequest):
+    action_id: str = Field(min_length=1, max_length=100)
+    draft_version: int = Field(ge=1)
+    confirm: bool = True
+
+
 class TicketAssignRequest(StrictRequest):
     action_id: str = Field(min_length=1, max_length=100)
     assignee_id: str = Field(min_length=1, max_length=100)

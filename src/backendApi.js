@@ -83,6 +83,33 @@ export const backendApi = {
       body: JSON.stringify({ action_id: actionId, confirm: true, priority, title, description, customer_text: customerText, order_id: orderId || undefined }),
     })
   },
+  async createTicketDraft(conversationId, actionId, priority, title, description, orderId, category = 'other', evidenceRefs = []) {
+    const batchId = this.ensureBatch()
+    return request(`/batches/${batchId}/ticket-drafts`, {
+      method: 'POST',
+      body: JSON.stringify({ action_id: actionId, conversation_id: conversationId, category, priority, title, description, order_id: orderId || undefined, evidence_refs: evidenceRefs }),
+    })
+  },
+  async getTicketDraft(draftId) {
+    return request(`/batches/${this.ensureBatch()}/ticket-drafts/${encodeURIComponent(draftId)}`)
+  },
+  async updateTicketDraft(draftId, actionId, baseVersion, priority, title, description, orderId, category = 'other', evidenceRefs = []) {
+    const batchId = this.ensureBatch()
+    return request(`/batches/${batchId}/ticket-drafts/${encodeURIComponent(draftId)}/versions`, {
+      method: 'POST',
+      body: JSON.stringify({ action_id: actionId, base_version: baseVersion, category, priority, title, description, order_id: orderId || undefined, evidence_refs: evidenceRefs }),
+    })
+  },
+  async confirmTicketDraft(draftId, actionId, draftVersion) {
+    const batchId = this.ensureBatch()
+    return request(`/batches/${batchId}/ticket-drafts/${encodeURIComponent(draftId)}:confirm`, {
+      method: 'POST',
+      body: JSON.stringify({ action_id: actionId, draft_version: draftVersion, confirm: true }),
+    })
+  },
+  async getTicket(ticketId) {
+    return request(`/batches/${this.ensureBatch()}/tickets/${encodeURIComponent(ticketId)}`)
+  },
   async assignTicket(ticketId, actionId, assigneeId, role) {
     const batchId = this.ensureBatch()
     return request(`/batches/${batchId}/tickets/${ticketId}:assign`, {

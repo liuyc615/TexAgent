@@ -4,14 +4,21 @@ from datetime import timedelta
 from uuid import UUID, uuid4
 
 from fastapi import APIRouter, Depends, HTTPException, Response, status
-from sqlalchemy import select
+from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
-from app.db.models import AiRun, AuditLog, CustomerOrder, User, Membership, IdempotencyRecord, Message, Ticket
+from app.db.models import (
+    AiRun, AuditLog, CustomerOrder, User, Membership, IdempotencyRecord, Message, Ticket,
+    TicketDraft, TicketDraftVersion, TicketEvent,
+)
 from app.db.session import get_db
 from app.dependencies.auth import Actor, require
 from app.services.authorization import conversation_for, ticket_for_update
-from app.schemas import ActionConfirmRequest, CopilotToggleRequest, TakeoverRequest, TicketAssignRequest, TicketConfirmRequest, TicketTransitionRequest
+from app.schemas import (
+    ActionConfirmRequest, CopilotToggleRequest, TakeoverRequest, TicketAssignRequest,
+    TicketConfirmRequest, TicketDraftConfirmRequest, TicketDraftCreateRequest,
+    TicketDraftVersionRequest, TicketTransitionRequest,
+)
 
 router = APIRouter(tags=["Human workflow"])
 
@@ -56,6 +63,38 @@ def _audit(
         result=result,
         details=details or {},
     ))
+
+
+def _ticket_event(
+    db: Session, ticket: Ticket, actor: Actor, event_type: str, *,
+    from_status: str | None = None, to_status: str | None = None,
+    note: str | None = None, evidence_refs: list[str] | None = None,
+    details: dict[str, object] | None = None,
+) -> TicketEvent:
+    last = db.scalar(select(func.max(TicketEvent.sequence_no)).where(
+        TicketEvent.batch_id == ticket.batch_id, TicketEvent.ticket_id == ticket.id,
+    )) or 0
+    event = TicketEvent(
+        batch_id=ticket.batch_id, id=f"TE-{uuid4().hex[:12]}", ticket_id=ticket.id,
+        sequence_no=last + 1, event_type=event_type, from_status=from_status,
+        to_status=to_status, actor_id=actor.user.id, actor_role=actor.user.role,
+        note=note, evidence_refs=evidence_refs or [], details=details or {},
+    )
+    db.add(event)
+    return event
+
+
+def _draft_response(draft: TicketDraft, version: TicketDraftVersion) -> dict:
+    return {
+        "draft_id": draft.id, "status": draft.status, "draft_version": version.version,
+        "conversation_id": draft.conversation_id, "message_id": draft.message_id,
+        "customer_id": draft.customer_id, "contact_id": draft.contact_id,
+        "category": version.category, "title": version.title,
+        "description": version.description, "priority": version.priority,
+        "order_id": version.order_id, "evidence_refs": version.evidence_refs,
+        "conversation_version": version.conversation_version,
+        "created_by": draft.created_by, "created_at": draft.created_at,
+    }
 
 
 @router.post("/batches/{batch_id}/conversations/{conversation_id}/takeover", summary="客服接管会话")
@@ -187,6 +226,175 @@ def send_human_message(batch_id: UUID, conversation_id: str, body: ActionConfirm
     return {"outbound_message_id": message_id, "outbound_status": "sent", "owner_mode": conversation.owner_mode, "duplicate": False, "current_message_version": conversation.current_message_version}
 
 
+@router.post("/batches/{batch_id}/ticket-drafts", status_code=201, summary="保存工单草稿")
+def create_ticket_draft(batch_id: UUID, body: TicketDraftCreateRequest, actor: Actor = Depends(require("ticket:create")), db: Session = Depends(get_db)) -> dict:
+    conversation = conversation_for(db, actor, body.conversation_id, lock=True)
+    if not conversation.customer_id or not conversation.contact_id:
+        raise HTTPException(409, detail={"code": "CUSTOMER_CONTEXT_REQUIRED", "message": "缺少客户上下文，无法保存工单草稿"})
+    latest_message = db.scalar(select(Message).where(
+        Message.batch_id == batch_id, Message.conversation_id == conversation.id,
+        Message.direction == "inbound",
+    ).order_by(Message.created_at.desc()).limit(1))
+    order_id = body.order_id
+    if order_id:
+        order = db.get(CustomerOrder, (batch_id, order_id))
+        if not order or order.customer_id != conversation.customer_id:
+            raise HTTPException(404, detail={"code": "ORDER_UNAVAILABLE", "message": "当前客户没有可关联的订单"})
+    payload = body.model_dump()
+    existing = _action(actor, db, "create_ticket_draft", body.action_id, payload)
+    if existing and existing.resource_id != "pending":
+        draft = db.get(TicketDraft, (batch_id, existing.resource_id))
+        version = db.scalar(select(TicketDraftVersion).where(
+            TicketDraftVersion.batch_id == batch_id, TicketDraftVersion.draft_id == draft.id,
+            TicketDraftVersion.version == draft.current_version,
+        )) if draft else None
+        if draft and version:
+            return _draft_response(draft, version) | {"duplicate": True}
+    draft = TicketDraft(
+        batch_id=batch_id, id=f"TD-{uuid4().hex[:12]}", conversation_id=conversation.id,
+        message_id=latest_message.id if latest_message else "", customer_id=conversation.customer_id,
+        contact_id=conversation.contact_id, order_id=order_id, created_by=actor.user.id,
+    )
+    version = TicketDraftVersion(
+        batch_id=batch_id, id=f"TDV-{uuid4().hex[:12]}", draft_id=draft.id, version=1,
+        category=body.category, title=body.title, description=body.description,
+        priority=body.priority, order_id=order_id, evidence_refs=body.evidence_refs,
+        conversation_version=conversation.current_message_version, created_by=actor.user.id,
+    )
+    db.add_all([draft, version])
+    record = db.scalar(select(IdempotencyRecord).where(
+        IdempotencyRecord.operation == _operation(actor, "create_ticket_draft"),
+        IdempotencyRecord.key == body.action_id,
+    ))
+    if record:
+        record.resource_id = draft.id
+    _audit(db, batch_id=batch_id, action_id=body.action_id, actor=actor,
+           action_type="create_ticket_draft", resource_type="ticket_draft",
+           resource_id=draft.id, result="succeeded", details={"version": 1})
+    db.commit()
+    return _draft_response(draft, version) | {"duplicate": False}
+
+
+@router.get("/batches/{batch_id}/ticket-drafts/{draft_id}", summary="查询工单草稿")
+def get_ticket_draft(batch_id: UUID, draft_id: str, actor: Actor = Depends(require("ticket:read")), db: Session = Depends(get_db)) -> dict:
+    draft = db.get(TicketDraft, (batch_id, draft_id))
+    if not draft:
+        raise HTTPException(404, detail={"code": "TICKET_DRAFT_NOT_FOUND", "message": "工单草稿不存在"})
+    conversation_for(db, actor, draft.conversation_id)
+    version = db.scalar(select(TicketDraftVersion).where(
+        TicketDraftVersion.batch_id == batch_id, TicketDraftVersion.draft_id == draft.id,
+        TicketDraftVersion.version == draft.current_version,
+    ))
+    if not version:
+        raise HTTPException(409, detail={"code": "TICKET_DRAFT_VERSION_MISSING", "message": "工单草稿版本不存在"})
+    return _draft_response(draft, version)
+
+
+@router.post("/batches/{batch_id}/ticket-drafts/{draft_id}/versions", status_code=201, summary="编辑工单草稿版本")
+def create_ticket_draft_version(batch_id: UUID, draft_id: str, body: TicketDraftVersionRequest, actor: Actor = Depends(require("ticket:create")), db: Session = Depends(get_db)) -> dict:
+    draft = db.get(TicketDraft, (batch_id, draft_id))
+    if not draft:
+        raise HTTPException(404, detail={"code": "TICKET_DRAFT_NOT_FOUND", "message": "工单草稿不存在"})
+    conversation = conversation_for(db, actor, draft.conversation_id, lock=True)
+    if draft.status != "draft":
+        raise HTTPException(409, detail={"code": "DRAFT_ALREADY_CONFIRMED", "message": "已确认的工单草稿不能继续编辑"})
+    if body.base_version != draft.current_version or conversation.current_message_version != db.scalar(select(TicketDraftVersion.conversation_version).where(
+        TicketDraftVersion.batch_id == batch_id, TicketDraftVersion.draft_id == draft.id,
+        TicketDraftVersion.version == draft.current_version,
+    )):
+        raise HTTPException(409, detail={"code": "STALE_DRAFT", "message": "会话或草稿版本已变化，请刷新后编辑"})
+    if body.order_id:
+        order = db.get(CustomerOrder, (batch_id, body.order_id))
+        if not order or order.customer_id != conversation.customer_id:
+            raise HTTPException(404, detail={"code": "ORDER_UNAVAILABLE", "message": "当前客户没有可关联的订单"})
+    payload = body.model_dump()
+    existing = _action(actor, db, "create_ticket_draft_version", body.action_id, payload | {"draft_id": draft_id})
+    if existing and existing.resource_id != "pending":
+        version = db.get(TicketDraftVersion, (batch_id, existing.resource_id))
+        if version:
+            return _draft_response(draft, version) | {"duplicate": True}
+    next_version = draft.current_version + 1
+    version = TicketDraftVersion(
+        batch_id=batch_id, id=f"TDV-{uuid4().hex[:12]}", draft_id=draft.id, version=next_version,
+        category=body.category, title=body.title, description=body.description,
+        priority=body.priority, order_id=body.order_id, evidence_refs=body.evidence_refs,
+        conversation_version=conversation.current_message_version, created_by=actor.user.id,
+    )
+    draft.current_version = next_version
+    draft.order_id = body.order_id
+    db.add(version)
+    record = db.scalar(select(IdempotencyRecord).where(
+        IdempotencyRecord.operation == _operation(actor, "create_ticket_draft_version"),
+        IdempotencyRecord.key == body.action_id,
+    ))
+    if record:
+        record.resource_id = version.id
+    _audit(db, batch_id=batch_id, action_id=body.action_id, actor=actor,
+           action_type="edit_ticket_draft", resource_type="ticket_draft",
+           resource_id=draft.id, result="succeeded", details={"version": next_version})
+    db.commit()
+    return _draft_response(draft, version) | {"duplicate": False}
+
+
+@router.post("/batches/{batch_id}/ticket-drafts/{draft_id}:confirm", status_code=201, summary="确认工单草稿建单")
+def confirm_ticket_draft(batch_id: UUID, draft_id: str, body: TicketDraftConfirmRequest, response: Response, actor: Actor = Depends(require("ticket:create")), db: Session = Depends(get_db)) -> dict:
+    draft = db.get(TicketDraft, (batch_id, draft_id))
+    if not draft:
+        raise HTTPException(404, detail={"code": "TICKET_DRAFT_NOT_FOUND", "message": "工单草稿不存在"})
+    conversation = conversation_for(db, actor, draft.conversation_id, lock=True)
+    if not body.confirm:
+        raise HTTPException(400, detail={"code": "CONFIRM_REQUIRED", "message": "建单前必须明确确认"})
+    version = db.get(TicketDraftVersion, (batch_id, f"{draft_id}-v{body.draft_version}"))
+    if version is None:
+        version = db.scalar(select(TicketDraftVersion).where(
+            TicketDraftVersion.batch_id == batch_id, TicketDraftVersion.draft_id == draft_id,
+            TicketDraftVersion.version == body.draft_version,
+        ))
+    if not version or draft.current_version != body.draft_version or conversation.current_message_version != version.conversation_version:
+        raise HTTPException(409, detail={"code": "STALE_DRAFT", "message": "工单草稿或会话已更新，请刷新后确认"})
+    payload = body.model_dump() | {"draft_id": draft_id}
+    existing = _action(actor, db, "confirm_ticket_draft", body.action_id, payload)
+    if existing and existing.resource_id != "pending":
+        response.status_code = status.HTTP_200_OK
+        ticket = db.get(Ticket, (batch_id, existing.resource_id))
+        if ticket:
+            return {"ticket_id": ticket.id, "status": ticket.status, "priority": ticket.priority, "assignee_id": ticket.assigned_to, "row_version": ticket.row_version, "sla_due_at": ticket.sla_due_at, "created_action_id": body.action_id, "duplicate": True}
+    latest_message = db.scalar(select(Message).where(
+        Message.batch_id == batch_id, Message.conversation_id == conversation.id,
+        Message.direction == "inbound",
+    ).order_by(Message.created_at.desc()).limit(1))
+    ticket = Ticket(
+        batch_id=batch_id, id=f"TK-{uuid4().hex[:10].upper()}", conversation_id=conversation.id,
+        message_id=latest_message.id if latest_message else draft.message_id, customer_id=draft.customer_id,
+        contact_id=draft.contact_id, order_id=version.order_id, channel=conversation.channel,
+        customer_text=latest_message.content if latest_message else "", title=version.title,
+        description=version.description, agent_id=actor.user.id, priority=version.priority,
+        status="pending", assigned_to=None, sla_due_at=actor.batch.initial_time + timedelta(hours=24),
+        created_at=actor.batch.initial_time, source_type="created",
+    )
+    db.add(ticket)
+    draft.status = "confirmed"
+    conversation.owner_mode = "human"
+    conversation.assignee_id = actor.user.id
+    conversation.status = "agent_processing"
+    db.flush()
+    _ticket_event(db, ticket, actor, "created", to_status="pending", note=version.description,
+                  evidence_refs=version.evidence_refs, details={"draft_id": draft.id, "draft_version": version.version})
+    record = db.scalar(select(IdempotencyRecord).where(
+        IdempotencyRecord.operation == _operation(actor, "confirm_ticket_draft"),
+        IdempotencyRecord.key == body.action_id,
+    ))
+    if record:
+        record.resource_id = ticket.id
+    _audit(db, batch_id=batch_id, action_id=body.action_id, actor=actor,
+           action_type="confirm_ticket", resource_type="ticket", resource_id=ticket.id,
+           result="succeeded", details={"draft_id": draft.id, "draft_version": version.version})
+    db.commit()
+    return {"ticket_id": ticket.id, "status": ticket.status, "priority": ticket.priority,
+            "assignee_id": ticket.assigned_to, "row_version": ticket.row_version,
+            "sla_due_at": ticket.sla_due_at, "created_action_id": body.action_id, "duplicate": False}
+
+
 @router.post("/batches/{batch_id}/conversations/{conversation_id}/tickets:confirm", status_code=201, summary="客服确认创建工单")
 def confirm_ticket(batch_id: UUID, conversation_id: str, body: TicketConfirmRequest, response: Response, actor: Actor = Depends(require("ticket:create")), db: Session = Depends(get_db)) -> dict:
     batch = actor.batch
@@ -219,6 +427,9 @@ def confirm_ticket(batch_id: UUID, conversation_id: str, body: TicketConfirmRequ
     record = db.scalar(select(IdempotencyRecord).where(IdempotencyRecord.operation == _operation(actor, "confirm_ticket"), IdempotencyRecord.key == body.action_id))
     if record:
         record.resource_id = ticket.id
+    db.flush()
+    _ticket_event(db, ticket, actor, "created", to_status="pending", note=body.description,
+                  details={"legacy_confirm": True})
     _audit(db, batch_id=batch_id, action_id=body.action_id, actor=actor, action_type="confirm_ticket", resource_type="ticket", resource_id=ticket.id, result="succeeded", details={"priority": body.priority})
     db.commit()
     return {"ticket_id": ticket.id, "status": ticket.status, "priority": ticket.priority, "assignee_id": ticket.assigned_to, "row_version": ticket.row_version, "sla_due_at": ticket.sla_due_at, "created_action_id": body.action_id, "duplicate": False}
@@ -242,6 +453,8 @@ def assign_ticket(batch_id: UUID, ticket_id: str, body: TicketAssignRequest, act
     record = db.scalar(select(IdempotencyRecord).where(IdempotencyRecord.operation == _operation(actor, "assign_ticket"), IdempotencyRecord.key == body.action_id))
     if record:
         record.resource_id = ticket.id
+    _ticket_event(db, ticket, actor, "assigned", from_status="pending", to_status="assigned",
+                  details={"assignee_id": body.assignee_id, "role": body.role})
     _audit(db, batch_id=batch_id, action_id=body.action_id, actor=actor, action_type="assign_ticket", resource_type="ticket", resource_id=ticket.id, result="succeeded", details={"assignee_id": body.assignee_id, "role": body.role})
     db.commit()
     return {"ticket_id": ticket.id, "status": ticket.status, "assignee_id": ticket.assigned_to, "row_version": ticket.row_version, "role": body.role, "duplicate": False}
@@ -275,6 +488,8 @@ def transition_ticket(batch_id: UUID, ticket_id: str, body: TicketTransitionRequ
     record = db.scalar(select(IdempotencyRecord).where(IdempotencyRecord.operation == _operation(actor, "transition_ticket"), IdempotencyRecord.key == body.action_id))
     if record:
         record.resource_id = ticket.id
+    _ticket_event(db, ticket, actor, f"ticket_{body.action}", from_status=previous_status,
+                  to_status=next_status, note=body.note, evidence_refs=body.evidence_refs)
     _audit(db, batch_id=batch_id, action_id=body.action_id, actor=actor, action_type=f"ticket_{body.action}", resource_type="ticket", resource_id=ticket.id, result="succeeded", details={"note": body.note, "evidence_refs": body.evidence_refs, "from_status": previous_status, "to_status": next_status})
     db.commit()
     return {"ticket_id": ticket.id, "status": ticket.status, "row_version": ticket.row_version, "duplicate": False}

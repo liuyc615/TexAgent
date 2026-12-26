@@ -16,7 +16,7 @@ from sqlalchemy import create_engine, func, select
 from sqlalchemy.orm import Session
 
 from app.core.config import Settings, get_settings
-from app.db.models import AiRun, AuditLog, DemoBatch, Message, Ticket
+from app.db.models import AiRun, AuditLog, DemoBatch, Message, Ticket, TicketDraft, TicketDraftVersion, TicketEvent, User
 from app.db.session import get_db
 from app.main import app
 from app.services.deepseek import DeepSeekClient
@@ -222,6 +222,78 @@ class DeepSeekDatabaseTests(unittest.TestCase):
         self.assertNotIn("offline-integration-secret", json.dumps(trace))
         self.assertEqual(self.db.scalar(select(func.count()).select_from(Ticket).where(Ticket.batch_id == batch["batch_id"])), 0)
         self.assertEqual(self.db.scalar(select(func.count()).select_from(Message).where(Message.batch_id == batch["batch_id"], Message.direction == "outbound")), 0)
+
+    def test_ticket_draft_versions_confirmation_events_and_idempotency(self):
+        batch = self.batch()
+        first = self.ingest(batch, text="JX-220 色号 19-4024 样布需要复核。")
+        prefix = f"/api/v1/batches/{batch['batch_id']}"
+        draft_body = {
+            "action_id": str(uuid4()), "conversation_id": first["conversation_id"],
+            "category": "quality", "title": "19-4024 样布复核",
+            "description": "核对客户原话、关联订单和必要资料。", "priority": "high",
+            "evidence_refs": ["M01"],
+        }
+        created = self.client.post(prefix + "/ticket-drafts", json=draft_body)
+        self.assertEqual(created.status_code, 201, created.text)
+        draft = created.json()
+        self.assertEqual(draft["draft_version"], 1)
+        self.assertEqual(self.client.get(prefix + f"/ticket-drafts/{draft['draft_id']}").json()["draft_version"], 1)
+
+        edited = self.client.post(prefix + f"/ticket-drafts/{draft['draft_id']}/versions", json={
+            "action_id": str(uuid4()), "base_version": 1, "category": "quality",
+            "title": "19-4024 样布复核（更新）", "description": "补充留样和规格核对。",
+            "priority": "urgent", "evidence_refs": ["M01", "DOC-QUALITY-01"],
+        })
+        self.assertEqual(edited.status_code, 201, edited.text)
+        self.assertEqual(edited.json()["draft_version"], 2)
+        stale_edit = self.client.post(prefix + f"/ticket-drafts/{draft['draft_id']}/versions", json={
+            "action_id": str(uuid4()), "base_version": 1, "category": "quality",
+            "title": "过期编辑", "description": "不应保存。", "priority": "normal",
+        })
+        self.assertEqual(stale_edit.status_code, 409, stale_edit.text)
+
+        self.ingest(batch, text="补充：客户希望今天给出复核结论。", conversation_id=first["conversation_id"])
+        stale_confirm = self.client.post(prefix + f"/ticket-drafts/{draft['draft_id']}:confirm", json={
+            "action_id": str(uuid4()), "draft_version": 2, "confirm": True,
+        })
+        self.assertEqual(stale_confirm.status_code, 409, stale_confirm.text)
+
+        fresh = self.client.post(prefix + "/ticket-drafts", json={
+            **draft_body, "action_id": str(uuid4()), "title": "复核后正式工单",
+        })
+        self.assertEqual(fresh.status_code, 201, fresh.text)
+        fresh_payload = fresh.json()
+        confirm_body = {"action_id": str(uuid4()), "draft_version": fresh_payload["draft_version"], "confirm": True}
+        confirmed = self.client.post(prefix + f"/ticket-drafts/{fresh_payload['draft_id']}:confirm", json=confirm_body)
+        self.assertEqual(confirmed.status_code, 201, confirmed.text)
+        ticket_id = confirmed.json()["ticket_id"]
+        duplicate = self.client.post(prefix + f"/ticket-drafts/{fresh_payload['draft_id']}:confirm", json=confirm_body)
+        self.assertEqual(duplicate.status_code, 200, duplicate.text)
+        self.assertTrue(duplicate.json()["duplicate"])
+        self.assertEqual(self.db.scalar(select(func.count()).select_from(Ticket).where(Ticket.batch_id == batch["batch_id"], Ticket.id == ticket_id)), 1)
+
+        detail = self.client.get(prefix + f"/tickets/{ticket_id}")
+        self.assertEqual(detail.status_code, 200, detail.text)
+        self.assertEqual([event["event_type"] for event in detail.json()["events"]], ["created"])
+        qa_account = Account(username=f"qa:{uuid4()}")
+        self.db.add(qa_account)
+        self.db.flush()
+        self.db.add(User(batch_id=batch["batch_id"], id="QA-TEST", display_name="质量测试", role="quality"))
+        self.db.flush()
+        self.db.add(Membership(account_id=qa_account.id, batch_id=batch["batch_id"], user_id="QA-TEST"))
+        self.db.commit()
+        targets = self.client.get(prefix + "/assignees").json()["items"]
+        quality = next(row for row in targets if row["role"] == "quality")
+        assigned = self.client.post(prefix + f"/tickets/{ticket_id}:assign", json={
+            "action_id": str(uuid4()), "assignee_id": quality["id"], "role": "quality",
+        })
+        self.assertEqual(assigned.status_code, 200, assigned.text)
+        accepted = self.client.post(prefix + f"/tickets/{ticket_id}:transition", json={
+            "action_id": str(uuid4()), "expected_version": assigned.json()["row_version"], "action": "accept",
+        })
+        self.assertEqual(accepted.status_code, 200, accepted.text)
+        events = self.client.get(prefix + f"/tickets/{ticket_id}").json()["events"]
+        self.assertEqual([event["event_type"] for event in events], ["created", "assigned", "ticket_accept"])
 
     def test_human_takeover_stops_further_cloud_calls(self):
         batch = self.batch()

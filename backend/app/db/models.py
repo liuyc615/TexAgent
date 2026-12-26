@@ -375,6 +375,77 @@ class Ticket(Base):
     source_type: Mapped[str] = mapped_column(String, nullable=False, server_default="fixture")
 
 
+class TicketDraft(Base):
+    __tablename__ = "ticket_drafts"
+    __table_args__ = (
+        ForeignKeyConstraint(["batch_id", "conversation_id"], ["conversations.batch_id", "conversations.id"], ondelete="CASCADE"),
+        ForeignKeyConstraint(["batch_id", "customer_id"], ["customers.batch_id", "customers.id"]),
+        ForeignKeyConstraint(["batch_id", "contact_id"], ["contacts.batch_id", "contacts.id"]),
+        ForeignKeyConstraint(["batch_id", "order_id"], ["orders.batch_id", "orders.id"]),
+        CheckConstraint("status IN ('draft', 'confirmed', 'cancelled')", name="ck_ticket_drafts_status"),
+        Index("ix_ticket_drafts_batch_conversation_status", "batch_id", "conversation_id", "status"),
+    )
+
+    batch_id: Mapped[UUID] = mapped_column(PGUUID(as_uuid=True), primary_key=True)
+    id: Mapped[str] = mapped_column(String, primary_key=True)
+    conversation_id: Mapped[str] = mapped_column(String, nullable=False)
+    message_id: Mapped[str] = mapped_column(String, nullable=False)
+    customer_id: Mapped[str] = mapped_column(String, nullable=False)
+    contact_id: Mapped[str] = mapped_column(String, nullable=False)
+    order_id: Mapped[str | None] = mapped_column(String)
+    status: Mapped[str] = mapped_column(String, nullable=False, server_default="draft")
+    current_version: Mapped[int] = mapped_column(Integer, nullable=False, server_default="1")
+    created_by: Mapped[str] = mapped_column(String, nullable=False)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, server_default=func.now())
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, server_default=func.now())
+
+
+class TicketDraftVersion(Base):
+    __tablename__ = "ticket_draft_versions"
+    __table_args__ = (
+        ForeignKeyConstraint(["batch_id", "draft_id"], ["ticket_drafts.batch_id", "ticket_drafts.id"], ondelete="CASCADE"),
+        UniqueConstraint("batch_id", "draft_id", "version", name="uq_ticket_draft_version"),
+        CheckConstraint("priority IN ('low', 'normal', 'high', 'urgent')", name="ck_ticket_draft_versions_priority"),
+    )
+
+    batch_id: Mapped[UUID] = mapped_column(PGUUID(as_uuid=True), primary_key=True)
+    id: Mapped[str] = mapped_column(String, primary_key=True)
+    draft_id: Mapped[str] = mapped_column(String, nullable=False)
+    version: Mapped[int] = mapped_column(Integer, nullable=False)
+    category: Mapped[str] = mapped_column(String, nullable=False, server_default="other")
+    title: Mapped[str] = mapped_column(String, nullable=False)
+    description: Mapped[str] = mapped_column(Text, nullable=False)
+    priority: Mapped[str] = mapped_column(String, nullable=False)
+    order_id: Mapped[str | None] = mapped_column(String)
+    evidence_refs: Mapped[list[str]] = mapped_column(JSONB, nullable=False, server_default="[]")
+    conversation_version: Mapped[int] = mapped_column(Integer, nullable=False)
+    created_by: Mapped[str] = mapped_column(String, nullable=False)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, server_default=func.now())
+
+
+class TicketEvent(Base):
+    __tablename__ = "ticket_events"
+    __table_args__ = (
+        ForeignKeyConstraint(["batch_id", "ticket_id"], ["tickets.batch_id", "tickets.id"], ondelete="CASCADE"),
+        UniqueConstraint("batch_id", "ticket_id", "sequence_no", name="uq_ticket_event_sequence"),
+        Index("ix_ticket_events_batch_ticket_created", "batch_id", "ticket_id", "created_at"),
+    )
+
+    batch_id: Mapped[UUID] = mapped_column(PGUUID(as_uuid=True), primary_key=True)
+    id: Mapped[str] = mapped_column(String, primary_key=True)
+    ticket_id: Mapped[str] = mapped_column(String, nullable=False)
+    sequence_no: Mapped[int] = mapped_column(Integer, nullable=False)
+    event_type: Mapped[str] = mapped_column(String, nullable=False)
+    from_status: Mapped[str | None] = mapped_column(String)
+    to_status: Mapped[str | None] = mapped_column(String)
+    actor_id: Mapped[str] = mapped_column(String, nullable=False)
+    actor_role: Mapped[str] = mapped_column(String, nullable=False)
+    note: Mapped[str | None] = mapped_column(Text)
+    evidence_refs: Mapped[list[str]] = mapped_column(JSONB, nullable=False, server_default="[]")
+    details: Mapped[dict[str, object]] = mapped_column(JSONB, nullable=False, server_default="{}")
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, server_default=func.now())
+
+
 class AuditLog(Base):
     __tablename__ = "audit_logs"
     __table_args__ = (

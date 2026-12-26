@@ -9,7 +9,7 @@ from sqlalchemy.orm import Session
 from app.db.models import (
     AiRun, Contact, ContactIdentity, Conversation, Customer, CustomerOrder, Membership, User,
     InventorySnapshot, KnowledgeDocument, KnowledgeVersion, KnowledgeChunk,
-    Message, Product, Ticket,
+    Message, Product, Ticket, TicketDraft, TicketDraftVersion, TicketEvent,
 )
 from app.db.session import get_db
 from app.schemas import CreateBatchRequest, IngestMessageRequest, KnowledgeSearchRequest
@@ -83,6 +83,13 @@ def conversations(
 def conversation_detail(batch_id: UUID, conversation_id: str, actor: Actor = Depends(require("conversation:read")), db: Session = Depends(get_db)) -> dict:
     row = conversation_for(db, actor, conversation_id)
     latest_run = db.scalar(select(AiRun).where(AiRun.batch_id == batch_id, AiRun.conversation_id == conversation_id).order_by(AiRun.created_at.desc()).limit(1))
+    draft = db.scalar(select(TicketDraft).where(
+        TicketDraft.batch_id == batch_id, TicketDraft.conversation_id == conversation_id,
+    ).order_by(TicketDraft.updated_at.desc()).limit(1))
+    draft_version = db.scalar(select(TicketDraftVersion).where(
+        TicketDraftVersion.batch_id == batch_id, TicketDraftVersion.draft_id == draft.id,
+        TicketDraftVersion.version == draft.current_version,
+    )) if draft else None
     return {
         "conversation_id": row.id,
         "customer_id": row.customer_id,
@@ -136,7 +143,12 @@ def conversation_context(batch_id: UUID, conversation_id: str, actor: Actor = De
         "orders": [{"order_id": o.id, "product_id": o.product_id, "product_name": p.name, "color_code": o.color_code, "quantity_m": o.quantity_m, "stage": o.stage, "estimated_date": o.estimated_date} for o, p in orders],
         "latest_run": visible_run(actor, latest_run) if latest_run else None,
         "reply_draft": ({"body": latest_run.reply_draft, "run_id": latest_run.id, "evidence_refs": latest_run.evidence_refs} if latest_run and latest_run.reply_draft else None),
-        "ticket_draft": None}
+        "ticket_draft": ({"draft_id": draft.id, "status": draft.status,
+            "draft_version": draft_version.version, "title": draft_version.title,
+            "description": draft_version.description, "priority": draft_version.priority,
+            "order_id": draft_version.order_id, "evidence_refs": draft_version.evidence_refs,
+            "conversation_version": draft_version.conversation_version}
+            if draft and draft_version else None)}
 
 
 @router.get("/batches/{batch_id}/inventory/available", summary="查询唯一匹配产品的可用库存")
@@ -255,6 +267,33 @@ def tickets(batch_id: UUID, page: int = 1, page_size: int = 20, actor: Actor = D
     total = db.scalar(select(func.count()).select_from(stmt.subquery())) or 0
     rows = db.scalars(stmt.order_by(Ticket.created_at.desc()).offset(offset).limit(limit)).all()
     return {"items": [{"ticket_id": r.id, "title": r.title or r.customer_text, "description": r.description, "customer_text": r.customer_text, "order_id": r.order_id, "status": r.status, "priority": r.priority, "assignee_id": r.assigned_to, "row_version": r.row_version, "sla_due_at": r.sla_due_at, "conversation_id": r.conversation_id, "customer_id": r.customer_id, "source_type": r.source_type, "created_at": r.created_at} for r in rows], "page": page, "page_size": page_size, "total": total}
+
+
+@router.get("/batches/{batch_id}/tickets/{ticket_id}", summary="查询工单详情和事件")
+def ticket_detail(batch_id: UUID, ticket_id: str, actor: Actor = Depends(require("ticket:read")), db: Session = Depends(get_db)) -> dict:
+    ticket = db.scalar(select(Ticket).where(
+        Ticket.batch_id == batch_id, Ticket.id == ticket_id, ticket_filter(actor),
+    ))
+    if not ticket:
+        raise HTTPException(404, detail={"code": "TICKET_NOT_FOUND", "message": "工单不可用"})
+    events = db.scalars(select(TicketEvent).where(
+        TicketEvent.batch_id == batch_id, TicketEvent.ticket_id == ticket.id,
+    ).order_by(TicketEvent.sequence_no)).all()
+    return {
+        "ticket_id": ticket.id, "title": ticket.title or ticket.customer_text,
+        "description": ticket.description, "customer_text": ticket.customer_text,
+        "order_id": ticket.order_id, "status": ticket.status, "priority": ticket.priority,
+        "assignee_id": ticket.assigned_to, "row_version": ticket.row_version,
+        "sla_due_at": ticket.sla_due_at, "conversation_id": ticket.conversation_id,
+        "customer_id": ticket.customer_id, "source_type": ticket.source_type,
+        "created_at": ticket.created_at,
+        "events": [{"event_id": event.id, "sequence_no": event.sequence_no,
+                     "event_type": event.event_type, "from_status": event.from_status,
+                     "to_status": event.to_status, "actor_id": event.actor_id,
+                     "actor_role": event.actor_role, "note": event.note,
+                     "evidence_refs": event.evidence_refs, "details": event.details,
+                     "created_at": event.created_at} for event in events],
+    }
 
 
 @router.post("/batches/{batch_id}/messages:ingest", status_code=201, summary="幂等接收入站消息")
