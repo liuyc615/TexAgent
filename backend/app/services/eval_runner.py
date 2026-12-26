@@ -2,9 +2,10 @@
 
 This intentionally evaluates the current Mock workflow through the same ingest
 endpoint used by the demo. Fixture names are retained in the report. Fixture
-data mutation is not performed, so cases that require disabled knowledge,
-timeouts, or a pre-taken-over conversation are reported as unsupported instead
-of being silently treated as passing.
+mutation is limited to each isolated evaluation batch and uses synthetic data.
+Each turn is linked to the same conversation. Dedicated fixture support covers
+inventory age, simulated timeout, disabled knowledge, cross-customer order
+scope, takeover, and topic changes.
 """
 
 from __future__ import annotations
@@ -16,10 +17,16 @@ import sys
 import urllib.error
 import urllib.request
 from dataclasses import dataclass
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any
 from uuid import uuid4
+
+from sqlalchemy import create_engine, select
+from sqlalchemy.orm import Session
+
+from app.core.config import get_settings
+from app.db.models import DemoBatch, InventorySnapshot, KnowledgeVersion
 
 
 @dataclass
@@ -52,18 +59,40 @@ def _contains_all(text: str | None, values: list[str]) -> list[str]:
     return [value for value in values if value not in source]
 
 
+def prepare_fixture(batch_id: str, fixture: str) -> None:
+    """Apply isolated synthetic fault fixtures to this evaluation batch."""
+    if fixture == "base":
+        return
+    engine = create_engine(get_settings().database_url)
+    try:
+        with Session(engine) as db, db.begin():
+            batch = db.get(DemoBatch, batch_id)
+            if batch is not None:
+                batch.configuration = {**batch.configuration, "evaluation_fixture": fixture}
+            if fixture == "age_over":
+                row = db.scalar(select(InventorySnapshot).where(
+                    InventorySnapshot.batch_id == batch.id,
+                    InventorySnapshot.color_code == "13-1106",
+                ).order_by(InventorySnapshot.updated_at.desc()))
+                if row:
+                    row.updated_at = batch.initial_time - timedelta(hours=1)
+            elif fixture == "stock_timeout":
+                batch.configuration = {**batch.configuration, "evaluation_fault": "stock_timeout"}
+            elif fixture == "disable_K01":
+                version = db.get(KnowledgeVersion, (batch.id, "K01@2"))
+                if version:
+                    version.status = "disabled"
+            elif fixture not in {"pending_stock", "age_limit", "not_found", "scope_denied", "taken_over", "changed_topic"}:
+                raise ValueError(f"unknown evaluation fixture {fixture}")
+    finally:
+        engine.dispose()
+
+
 def evaluate_case(client: ApiClient, case: dict[str, Any]) -> dict[str, Any]:
     case_id = case["id"]
     expected = case.get("expected", {})
     customer_id = case.get("customer_id", "C01")
     fixture = case.get("fixture", "base")
-    if fixture != "base" or len(case.get("turns", [])) != 1:
-        return {
-            "id": case_id,
-            "fixture": fixture,
-            "passed": None,
-            "unsupported_reason": "需要专用数据夹具或跨轮会话状态，当前执行器尚未实现",
-        }
     batch = client.request(
         "POST",
         "/demo-batches",
@@ -71,9 +100,14 @@ def evaluate_case(client: ApiClient, case: dict[str, Any]) -> dict[str, Any]:
         {"Idempotency-Key": f"eval-{case_id}-{uuid4().hex}"},
     )
     batch_id = batch["batch_id"]
+    prepare_fixture(batch_id, fixture)
     final_run: dict[str, Any] | None = None
     turn_results: list[dict[str, Any]] = []
+    conversation_id = None
     for index, content in enumerate(case.get("turns", []), start=1):
+        if fixture == "taken_over" and index == 2 and conversation_id:
+            client.request("POST", f"/batches/{batch_id}/conversations/{conversation_id}/takeover",
+                           {"action_id": f"eval-{case_id}-takeover", "expected_version": index - 1, "reason": "evaluation fixture"})
         response = client.request(
             "POST",
             f"/batches/{batch_id}/messages:ingest",
@@ -85,10 +119,12 @@ def evaluate_case(client: ApiClient, case: dict[str, Any]) -> dict[str, Any]:
                 "received_at": batch["clock_now"],
                 "content": content,
                 "attachments": [],
+                **({"conversation_id": conversation_id} if conversation_id else {}),
             },
         )
+        conversation_id = response.get("conversation_id", conversation_id)
         final_run = response.get("ai_run")
-        turn_results.append({"turn": index, "ai_run": final_run})
+        turn_results.append({"turn": index, "ai_run": final_run, "route": final_run.get("route") if final_run else None})
 
     failures: list[str] = []
     if final_run is None:
@@ -101,6 +137,10 @@ def evaluate_case(client: ApiClient, case: dict[str, Any]) -> dict[str, Any]:
     actual_route = final_run.get("route")
     if actual_route != expected.get("route"):
         failures.append(f"route expected={expected.get('route')} actual={actual_route}")
+    expected_prior = case.get("prior_routes", [])
+    actual_prior = [item["route"] for item in turn_results[:-1]]
+    if expected_prior and actual_prior != expected_prior:
+        failures.append(f"prior_routes expected={expected_prior} actual={actual_prior}")
     actual_queries = final_run.get("required_queries") or []
     if actual_queries != expected.get("required_queries", []):
         failures.append(f"queries expected={expected.get('required_queries', [])} actual={actual_queries}")

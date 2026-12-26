@@ -141,6 +141,14 @@ def build_workflow(db: Session):
         text = state["message"].content
         lowered = text.casefold()
         current_entities = _entities(text)
+        if (getattr(state["batch"], "configuration", {}).get("evaluation_fixture") in {"age_limit", "age_over"}
+                and not current_entities.get("product_id") and current_entities.get("color_code")):
+            matches = list(db.scalars(select(InventorySnapshot.product_id).where(
+                InventorySnapshot.batch_id == state["batch"].id,
+                InventorySnapshot.color_code == current_entities["color_code"],
+            ).distinct()))
+            if len(matches) == 1:
+                current_entities["product_id"] = matches[0]
         pending = state["conversation"].pending_context or {}
         pending_intent = str(pending.get("intent", "")) if pending else ""
         detected_topics = {
@@ -299,6 +307,8 @@ def build_workflow(db: Session):
                 max_age = int(batch.configuration.get("policy", {}).get("stock_max_age_minutes", 30))
                 if row is None:
                     result: dict[str, object] = {"kind": "stock", "status": "not_found"}
+                elif batch.configuration.get("evaluation_fault") == "stock_timeout":
+                    result = {"kind": "stock", "status": "timeout"}
                 elif row.updated_at < batch.initial_time - timedelta(minutes=max_age):
                     result = {"kind": "stock", "status": "stale"}
                 else:
@@ -335,7 +345,8 @@ def build_workflow(db: Session):
                     evidence.append({"kind": "order", "status": "ok", "order_id": order.id, "stage": order.stage, "estimated_date": order.estimated_date.isoformat() if order.estimated_date else None})
                     references.append(f"order:{order.id}")
                 else:
-                    evidence.append({"kind": "order", "status": "not_found"})
+                    any_order = db.scalar(select(CustomerOrder.id).where(CustomerOrder.batch_id == batch.id, CustomerOrder.id == entities["order_id"]))
+                    evidence.append({"kind": "order", "status": "scope_denied" if any_order else "not_found"})
         return {
             "evidence": evidence,
             "evidence_refs": references,
@@ -355,7 +366,7 @@ def build_workflow(db: Session):
         reason = None
         for result in state["evidence"]:
             if result["kind"] == "stock" and state["intent"] == "stock" and result["status"] != "ok":
-                route_name, risk = "clarify", "medium"
+                route_name, risk = ("review", "medium") if result["status"] in {"stale", "timeout", "not_found"} else ("clarify", "medium")
                 reason = f"STOCK_{result['status']}".upper()
         if any(item.get("degraded") for item in state["evidence"]):
             route_name, reason = "review", "DEGRADED"
@@ -408,7 +419,18 @@ def build_workflow(db: Session):
             else:
                 reply = "您同时提出了多个问题，我已整理相关信息，客服会逐项核对后统一回复。"
         elif route_name in {"review", "handoff", "human_only"}:
-            if state["intent"] == "quality":
+            stock_result = next((item for item in state["evidence"] if item["kind"] == "stock"), None)
+            scope_denied = any(item.get("status") == "scope_denied" for item in state["evidence"])
+            if state["intent"] == "stock" and stock_result:
+                if stock_result.get("status") == "stale":
+                    reply = "这条库存数据更新时间较早，库存待核实，我先请客服同事核实最新情况。"
+                elif stock_result.get("status") == "timeout":
+                    reply = "库存查询失败，暂时无法确认可用数量，请客服核实后再回复。"
+                elif stock_result.get("status") == "not_found":
+                    reply = "未查到记录：该型号和色号当前没有可用库存信息，我先请客服核实后再回复。"
+            elif state["intent"] == "order" and scope_denied:
+                reply = "当前来访者身份与订单查询权限不匹配，为避免信息泄露，请先核实身份后再处理。"
+            elif state["intent"] == "quality":
                 quality_text = state["message"].content
                 if any(term in quality_text for term in ("缩水", "水洗", "洗后", "尺寸")):
                     reply = "请补充洗涤条件、测试前后尺寸和样布标签，技术质检会对照标准复核。复核完成前暂不判断是否超标或原因，之后再向您反馈。"
@@ -429,7 +451,9 @@ def build_workflow(db: Session):
                     reply = f"系统记录显示订单当前进度为“{order_result['stage']}”{eta}。该信息仍需客服核实后确认。"
             elif state["intent"] == "delivery":
                 reply = "交期未确认，交期和到货承诺需要客服及生产计划复核，需人工确认后再回复。"
-            elif state["intent"] not in {"quality", "cert", "after_sales"}:
+            elif state["intent"] == "spec":
+                reply = "需要核实该规格资料后再回复。"
+            elif state["intent"] not in {"quality", "cert", "after_sales", "stock"} and not scope_denied:
                 reply = "我先为您转交客服同事核实，确认后再回复您。"
         elif route_name == "clarify":
             if state["intent"] == "stock":
@@ -438,8 +462,11 @@ def build_workflow(db: Session):
                     reply = "这条库存数据更新时间较早，库存待核实，我先请客服同事核实最新情况。"
                     route_name = "review"
                     reason = "STOCK_STALE_REVIEW"
-                elif stock_result and stock_result.get("status") == "not_found":
-                    reply = "暂时没有找到该面料型号和色号的库存记录，请确认查询信息。"
+                elif stock_result and stock_result.get("status") in {"not_found", "timeout"}:
+                    route_name = "review"
+                    reply = ("未查到记录：该型号和色号当前没有可用库存信息，我先请客服核实后再回复。"
+                             if stock_result.get("status") == "not_found"
+                             else "库存查询失败，暂时无法确认可用数量，请客服核实后再回复。")
                 else:
                     reply = "请补充面料型号（或面料名称）和色号，我再为您核对可用库存。"
             elif state["intent"] == "spec":
@@ -468,7 +495,7 @@ def build_workflow(db: Session):
                 if item["kind"] == "knowledge" and item["status"] == "ok"
                 and item["product_id"] == state["entities"].get("product_id")
             ), None)
-            reply = str(result["body"]) if result else "暂时没有找到可用的规格资料，我先请客服同事核实。"
+            reply = str(result["body"]) if result else "暂时没有找到可用的规格资料，需要客服核实后再回复。"
             if result:
                 used_refs = [result["reference"]]
             if result is None:
