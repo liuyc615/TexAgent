@@ -16,7 +16,7 @@ from sqlalchemy import create_engine, func, select
 from sqlalchemy.orm import Session
 
 from app.core.config import Settings, get_settings
-from app.db.models import AiRun, AuditLog, Contact, Conversation, DemoBatch, Message, Ticket, TicketDraft, TicketDraftVersion, TicketEvent, User
+from app.db.models import AiRun, AuditLog, Contact, ContactIdentity, Conversation, DemoBatch, Message, Ticket, TicketDraft, TicketDraftVersion, TicketEvent, User
 from app.db.session import get_db
 from app.main import app
 from app.services.deepseek import DeepSeekClient
@@ -670,6 +670,46 @@ class DeepSeekDatabaseTests(unittest.TestCase):
         audit = self.db.scalar(select(AuditLog).where(AuditLog.action_id == "send-reply-final"))
         self.assertEqual(audit.details["final_body"], "客服核对后的最终内容")
         self.assertEqual(audit.details["draft_version"], 2)
+
+    def test_new_customer_message_invalidates_old_reply_draft(self):
+        batch = self.batch()
+        batch_id = batch["batch_id"]
+        now = self.db.get(DemoBatch, batch_id).clock_now
+        identity = self.db.scalar(select(ContactIdentity).where(
+            ContactIdentity.batch_id == batch_id, ContactIdentity.channel == "web",
+            ContactIdentity.account == "WEB-DEMO", ContactIdentity.external_id == "web-C01",
+        ))
+        conversation_id, message_id, run_id = "CV-draft-stale", "MSG-draft-stale", "RUN-draft-stale"
+        self.db.add(Conversation(batch_id=batch_id, id=conversation_id, customer_id="C01", contact_id=identity.contact_id,
+                                 channel="web", channel_account="WEB-DEMO", status="pending_agent",
+                                 owner_mode="pending_takeover", current_message_version=1, last_message_at=now))
+        self.db.flush()
+        self.db.add(Message(batch_id=batch_id, id=message_id, conversation_id=conversation_id, channel="web",
+                            channel_account="WEB-DEMO", source_message_id="draft-stale-in", direction="inbound",
+                            status="received", content="旧问题", attachment_refs=[], created_at=now))
+        self.db.flush()
+        old_run = AiRun(batch_id=batch_id, id=run_id, trace_id="TR-draft-stale", conversation_id=conversation_id,
+                        message_id=message_id, intent="quality", additional_intents=[], entities={}, route="review",
+                        risk_level="high", required_queries=[], evidence_refs=[], staff_evidence_refs=[],
+                        state="waiting_review", reply_draft="基于旧消息的草稿", reply_draft_version=1,
+                        model_mode="mock", model_metadata={})
+        self.db.add(old_run)
+        self.db.commit()
+        prefix = f"/api/v1/batches/{batch_id}"
+        message = self.client.post(prefix + "/messages:ingest", json={
+            "conversation_id": conversation_id, "channel": "web", "channel_account": "WEB-DEMO",
+            "external_contact_id": "web-C01", "source_message_id": "draft-stale-follow-up",
+            "received_at": batch["clock_now"], "content": "客户补充了新的色号", "attachments": [],
+        })
+        self.assertEqual(message.status_code, 201, message.text)
+        self.assertEqual(old_run.state, "invalidated")
+        self.assertIsNone(self.client.get(prefix + f"/conversations/{conversation_id}/context").json()["reply_draft"])
+        rejected = self.client.post(prefix + f"/runs/{run_id}:send", json={
+            "action_id": "send-stale-draft", "confirm": True, "conversation_version": 2,
+            "expected_draft_version": 1, "body": "基于旧消息的草稿",
+        })
+        self.assertEqual(rejected.status_code, 409, rejected.text)
+        self.assertIn("DRAFT_INVALIDATED", rejected.text)
 
 
 if __name__ == "__main__":

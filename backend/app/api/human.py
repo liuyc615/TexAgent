@@ -208,6 +208,8 @@ def send_reply(batch_id: UUID, run_id: str, body: ActionConfirmRequest, actor: A
         raise HTTPException(409, detail={"code": "STALE_CONVERSATION", "message": "会话已更新，请刷新草稿"})
     if body.expected_draft_version is not None and run.reply_draft_version != body.expected_draft_version:
         raise HTTPException(409, detail={"code": "STALE_DRAFT", "message": "回复草稿已更新，请重新核对并确认"})
+    if run.state != "waiting_review" or not run.reply_draft:
+        raise HTTPException(409, detail={"code": "DRAFT_INVALIDATED", "message": "当前回复草稿已失效，请基于最新消息重新处理"})
     content = body.body or run.reply_draft
     if not content:
         raise HTTPException(409, detail={"code": "DRAFT_EMPTY", "message": "没有可发送的回复草稿"})
@@ -245,7 +247,7 @@ def save_reply_draft(batch_id: UUID, run_id: str, body: ReplyDraftSaveRequest,
         return {"run_id": run_id, "draft_version": run.reply_draft_version, "body": run.reply_draft, "duplicate": True}
     if run.reply_draft_version != body.expected_draft_version:
         raise HTTPException(409, {"code": "STALE_DRAFT", "message": "回复草稿版本已变化，请刷新后重试"})
-    if run.state not in {"waiting_review", "succeeded"} or not run.reply_draft:
+    if run.state != "waiting_review" or not run.reply_draft:
         raise HTTPException(409, {"code": "DRAFT_NOT_EDITABLE", "message": "当前草稿不可编辑"})
     run.reply_draft = body.body
     run.reply_draft_version += 1

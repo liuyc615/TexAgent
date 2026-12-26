@@ -223,7 +223,7 @@ async function loadConversation(remote) {
     route: run?.message_id === inbound?.message_id ? run.route : (remote.owner_mode === 'pending_takeover' ? 'review' : 'auto'),
     localActions: [], draftVersion: context.reply_draft?.draft_version || 1,
     draftMessageId: run?.message_id === inbound?.message_id ? run.message_id : null,
-    replyDraft: run?.message_id === inbound?.message_id && ['review', 'handoff', 'human_only'].includes(run?.route) ? (run.reply_draft || '') : '',
+    replyDraft: run?.message_id === inbound?.message_id && run?.state === 'waiting_review' && ['review', 'handoff', 'human_only'].includes(run?.route) ? (run.reply_draft || '') : '',
     ticketDraft: context.ticket_draft ? {
       id: context.ticket_draft.draft_id, draftVersion: context.ticket_draft.draft_version,
       version: context.ticket_draft.draft_version, title: context.ticket_draft.title,
@@ -351,6 +351,9 @@ async function sendCustomerMessage() {
     if (item.ticketDraft?.status === 'draft') item.ticketDraft = null
     customerInput.value = ''
     item.messageId = result.message_id
+    item.replyDraft = ''
+    item.runId = null
+    item.draftVersion = 1
     item.ownerMode = result.owner_mode
     item.currentMessageVersion = result.current_message_version
     if (result.ai_run) applyRun(item, result.ai_run)

@@ -142,7 +142,7 @@ def conversation_context(batch_id: UUID, conversation_id: str, actor: Actor = De
     return {"conversation_id": conv.id, "contact": ({"id": contact.id, "display_name": contact.display_name} if contact else None), "customer": ({"customer_id": customer.id, "name": customer.name, "tier": customer.tier} if customer else None),
         "orders": [{"order_id": o.id, "product_id": o.product_id, "product_name": p.name, "color_code": o.color_code, "quantity_m": o.quantity_m, "stage": o.stage, "estimated_date": o.estimated_date} for o, p in orders],
         "latest_run": visible_run(actor, latest_run) if latest_run else None,
-        "reply_draft": ({"body": latest_run.reply_draft, "run_id": latest_run.id, "draft_version": latest_run.reply_draft_version, "evidence_refs": latest_run.evidence_refs} if latest_run and latest_run.reply_draft else None),
+        "reply_draft": ({"body": latest_run.reply_draft, "run_id": latest_run.id, "draft_version": latest_run.reply_draft_version, "evidence_refs": latest_run.evidence_refs} if latest_run and latest_run.state == "waiting_review" and latest_run.reply_draft else None),
         "ticket_draft": ({"draft_id": draft.id, "status": draft.status,
             "draft_version": draft_version.version, "title": draft_version.title,
             "description": draft_version.description, "priority": draft_version.priority,
@@ -337,6 +337,12 @@ def ingest_message(batch_id: UUID, body: IngestMessageRequest, response: Respons
         conv = Conversation(batch_id=batch_id, id=f"CV-{uuid4().hex[:12]}", customer_id=customer_id, contact_id=contact_id, channel=body.channel, channel_account=body.channel_account, status="new", owner_mode="ai", current_message_version=0, last_message_at=body.received_at)
         db.add(conv)
         db.flush()
+    stale_runs = db.scalars(select(AiRun).where(
+        AiRun.batch_id == batch_id, AiRun.conversation_id == conv.id,
+        AiRun.state == "waiting_review", AiRun.reply_draft.is_not(None),
+    ).with_for_update()).all()
+    for stale_run in stale_runs:
+        stale_run.state = "invalidated"
     msg_id = f"MSG-{uuid4().hex[:12]}"
     conv.current_message_version += 1
     conv.last_message_at = body.received_at
