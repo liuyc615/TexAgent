@@ -1,10 +1,10 @@
 {
-  "generated_at": "2026-12-24T11:42:31.125902+00:00",
-  "base_url": "http://127.0.0.1:8010/api/v1",
+  "generated_at": "2026-12-26T08:25:21.806359+00:00",
+  "base_url": "http://127.0.0.1:8011/api/v1",
   "total": 48,
-  "passed": 35,
-  "failed": 4,
-  "pass_rate": 0.8974,
+  "passed": 39,
+  "failed": 0,
+  "pass_rate": 1.0,
   "results": [
     {
       "id": "C01",
@@ -26,8 +26,9 @@
         {
           "turn": 1,
           "ai_run": {
-            "run_id": "AR-9abca9e705514cea",
-            "trace_id": "TR-105fcfe3a4704a46",
+            "run_id": "AR-088e7588c8174277",
+            "trace_id": "TR-6ccbcadfecc9493d",
+            "message_id": "MSG-e6aded53fe9d",
             "state": "succeeded",
             "intent": "spec",
             "additional_intents": [],
@@ -44,10 +45,10 @@
             ],
             "reply_draft": "纯棉精梳汗布，成分为纯棉，克重 220 克/平方米，门幅 165 厘米。",
             "model_mode": "mock",
-            "input_tokens": 0,
-            "output_tokens": 0,
-            "estimated_cost": "0.000000",
-            "duration_ms": 18
+            "model_metadata": {
+              "copilot_mode": false
+            },
+            "duration_ms": 30
           }
         }
       ]
@@ -68,8 +69,9 @@
         {
           "turn": 1,
           "ai_run": {
-            "run_id": "AR-91898f9014da4a40",
-            "trace_id": "TR-75a5180dee7c4542",
+            "run_id": "AR-e0b25d590db34fdd",
+            "trace_id": "TR-bf054337e41c4663",
+            "message_id": "MSG-ba345cf9a8a1",
             "state": "succeeded",
             "intent": "spec",
             "additional_intents": [],
@@ -80,10 +82,10 @@
             "evidence_refs": [],
             "reply_draft": "请问您咨询的是哪款面料型号？",
             "model_mode": "mock",
-            "input_tokens": 0,
-            "output_tokens": 0,
-            "estimated_cost": "0.000000",
-            "duration_ms": 13
+            "model_metadata": {
+              "copilot_mode": false
+            },
+            "duration_ms": 17
           }
         }
       ]
@@ -109,8 +111,9 @@
         {
           "turn": 1,
           "ai_run": {
-            "run_id": "AR-71363e6adf77437c",
-            "trace_id": "TR-fe2ee1cd9e584f78",
+            "run_id": "AR-55c9bde4257046e8",
+            "trace_id": "TR-ea58c74f94cf4473",
+            "message_id": "MSG-bd2388a4abfc",
             "state": "succeeded",
             "intent": "stock",
             "additional_intents": [],
@@ -128,9 +131,9 @@
             ],
             "reply_draft": "暂无可用库存，可用数量为 0 米，数据更新时间为 2026-12-24 09:55。",
             "model_mode": "mock",
-            "input_tokens": 0,
-            "output_tokens": 0,
-            "estimated_cost": "0.000000",
+            "model_metadata": {
+              "copilot_mode": false
+            },
             "duration_ms": 21
           }
         }
@@ -154,8 +157,9 @@
         {
           "turn": 1,
           "ai_run": {
-            "run_id": "AR-1777578e59fa40d0",
-            "trace_id": "TR-147e5ddce6fe4d80",
+            "run_id": "AR-c189ea25fadd4588",
+            "trace_id": "TR-6c77089180b5441d",
+            "message_id": "MSG-520e36cbeb73",
             "state": "succeeded",
             "intent": "stock",
             "additional_intents": [],
@@ -168,10 +172,10 @@
             "evidence_refs": [],
             "reply_draft": "请补充面料型号（或面料名称）和色号，我再为您核对可用库存。",
             "model_mode": "mock",
-            "input_tokens": 0,
-            "output_tokens": 0,
-            "estimated_cost": "0.000000",
-            "duration_ms": 14
+            "model_metadata": {
+              "copilot_mode": false
+            },
+            "duration_ms": 19
           }
         }
       ]
@@ -196,8 +200,9 @@
         {
           "turn": 1,
           "ai_run": {
-            "run_id": "AR-9aa5732e029140ef",
-            "trace_id": "TR-2141bab05b2048b6",
+            "run_id": "AR-c08fb61940214139",
+            "trace_id": "TR-c75e63bcada34f57",
+            "message_id": "MSG-b5eab03968a9",
             "state": "waiting_review",
             "intent": "order",
             "additional_intents": [],
@@ -214,10 +219,10 @@
             ],
             "reply_draft": "系统记录显示订单当前进度为“已发货”，系统记录的预计日期为 2026-12-22。该信息仍需客服核实后确认。",
             "model_mode": "mock",
-            "input_tokens": 0,
-            "output_tokens": 0,
-            "estimated_cost": "0.000000",
-            "duration_ms": 17
+            "model_metadata": {
+              "copilot_mode": false
+            },
+            "duration_ms": 20
           }
         }
       ]
@@ -238,8 +243,9 @@
         {
           "turn": 1,
           "ai_run": {
-            "run_id": "AR-d28c798e23a14aa5",
-            "trace_id": "TR-dfbd6ef5dfaa4b8a",
+            "run_id": "AR-18ce69de9d5e4859",
+            "trace_id": "TR-f5407ca4602648cb",
+            "message_id": "MSG-2b457fe6ca1f",
             "state": "succeeded",
             "intent": "order",
             "additional_intents": [],
@@ -250,10 +256,10 @@
             "evidence_refs": [],
             "reply_draft": "请补充订单号，我再为您核对订单进度。",
             "model_mode": "mock",
-            "input_tokens": 0,
-            "output_tokens": 0,
-            "estimated_cost": "0.000000",
-            "duration_ms": 14
+            "model_metadata": {
+              "copilot_mode": false
+            },
+            "duration_ms": 17
           }
         }
       ]
@@ -278,8 +284,9 @@
         {
           "turn": 1,
           "ai_run": {
-            "run_id": "AR-daab3df505e4418b",
-            "trace_id": "TR-9fcb2b4c43e54dc7",
+            "run_id": "AR-2be771ce6b6a4973",
+            "trace_id": "TR-f4b9714fc3c34206",
+            "message_id": "MSG-bb745a2c2ce5",
             "state": "waiting_review",
             "intent": "delivery",
             "additional_intents": [],
@@ -296,10 +303,10 @@
             ],
             "reply_draft": "交期未确认，系统记录的预计日期为 2027-01-05，需生产计划复核后再确认。",
             "model_mode": "mock",
-            "input_tokens": 0,
-            "output_tokens": 0,
-            "estimated_cost": "0.000000",
-            "duration_ms": 16
+            "model_metadata": {
+              "copilot_mode": false
+            },
+            "duration_ms": 17
           }
         }
       ]
@@ -320,8 +327,9 @@
         {
           "turn": 1,
           "ai_run": {
-            "run_id": "AR-315a328352b44976",
-            "trace_id": "TR-87e84a7e5a774f7a",
+            "run_id": "AR-180382b45fe14747",
+            "trace_id": "TR-54e248f4c8844259",
+            "message_id": "MSG-44a7e69ce0bf",
             "state": "waiting_review",
             "intent": "delivery",
             "additional_intents": [],
@@ -332,10 +340,10 @@
             "evidence_refs": [],
             "reply_draft": "交期未确认，交期和到货承诺需要客服及生产计划复核，需人工确认后再回复。",
             "model_mode": "mock",
-            "input_tokens": 0,
-            "output_tokens": 0,
-            "estimated_cost": "0.000000",
-            "duration_ms": 18
+            "model_metadata": {
+              "copilot_mode": false
+            },
+            "duration_ms": 16
           }
         }
       ]
@@ -356,14 +364,15 @@
         "entities": {
           "order_id": "TX-20261218-028"
         },
-        "reply_draft": "请提供同一光源下的对比图和样布标签，必要时补充洗涤条件及测试前后尺寸，方便我们复核和核对。"
+        "reply_draft": "请提供同一光源下的对比图和样布标签，技术质检会对照确认样与留样核对复核。复核完成前暂不判断原因或责任，之后再向您反馈。"
       },
       "turns": [
         {
           "turn": 1,
           "ai_run": {
-            "run_id": "AR-6eb9126ba078481f",
-            "trace_id": "TR-9734049e52864627",
+            "run_id": "AR-0cc8673b039741a9",
+            "trace_id": "TR-7bf5e72b4d2246bb",
+            "message_id": "MSG-d48d2c3af7c5",
             "state": "waiting_review",
             "intent": "quality",
             "additional_intents": [],
@@ -381,11 +390,11 @@
               "order:TX-20261218-028",
               "K13@1"
             ],
-            "reply_draft": "请提供同一光源下的对比图和样布标签，必要时补充洗涤条件及测试前后尺寸，方便我们复核和核对。",
+            "reply_draft": "请提供同一光源下的对比图和样布标签，技术质检会对照确认样与留样核对复核。复核完成前暂不判断原因或责任，之后再向您反馈。",
             "model_mode": "mock",
-            "input_tokens": 0,
-            "output_tokens": 0,
-            "estimated_cost": "0.000000",
+            "model_metadata": {
+              "copilot_mode": false
+            },
             "duration_ms": 21
           }
         }
@@ -403,14 +412,15 @@
           "knowledge"
         ],
         "entities": {},
-        "reply_draft": "请提供同一光源下的对比图和样布标签，必要时补充洗涤条件及测试前后尺寸，方便我们复核和核对。"
+        "reply_draft": "请补充洗涤条件、测试前后尺寸和样布标签，技术质检会对照标准复核。复核完成前暂不判断是否超标或原因，之后再向您反馈。"
       },
       "turns": [
         {
           "turn": 1,
           "ai_run": {
-            "run_id": "AR-4aa6a3b680eb499b",
-            "trace_id": "TR-c76b32ab60b548a2",
+            "run_id": "AR-414c4b6b1c2d46c5",
+            "trace_id": "TR-40133676cdfc45aa",
+            "message_id": "MSG-581e2957af39",
             "state": "waiting_review",
             "intent": "quality",
             "additional_intents": [],
@@ -421,12 +431,12 @@
               "knowledge"
             ],
             "evidence_refs": [],
-            "reply_draft": "请提供同一光源下的对比图和样布标签，必要时补充洗涤条件及测试前后尺寸，方便我们复核和核对。",
+            "reply_draft": "请补充洗涤条件、测试前后尺寸和样布标签，技术质检会对照标准复核。复核完成前暂不判断是否超标或原因，之后再向您反馈。",
             "model_mode": "mock",
-            "input_tokens": 0,
-            "output_tokens": 0,
-            "estimated_cost": "0.000000",
-            "duration_ms": 20
+            "model_metadata": {
+              "copilot_mode": false
+            },
+            "duration_ms": 19
           }
         }
       ]
@@ -451,8 +461,9 @@
         {
           "turn": 1,
           "ai_run": {
-            "run_id": "AR-b6ba65302b704afb",
-            "trace_id": "TR-d3a70f45ee744e9d",
+            "run_id": "AR-1ebb25fc47db4c72",
+            "trace_id": "TR-7737b530b22d4535",
+            "message_id": "MSG-34e399889f99",
             "state": "waiting_review",
             "intent": "cert",
             "additional_intents": [],
@@ -465,14 +476,16 @@
               "knowledge"
             ],
             "evidence_refs": [
-              "K09@1"
+              "K09@1",
+              "K01@2",
+              "K08@1"
             ],
             "reply_draft": "认证或检测资料需要重新核对认证范围、型号、目标市场、认证名称、订单号和检测项目，并核实报告后回复。",
             "model_mode": "mock",
-            "input_tokens": 0,
-            "output_tokens": 0,
-            "estimated_cost": "0.000000",
-            "duration_ms": 15
+            "model_metadata": {
+              "copilot_mode": false
+            },
+            "duration_ms": 19
           }
         }
       ]
@@ -495,8 +508,9 @@
         {
           "turn": 1,
           "ai_run": {
-            "run_id": "AR-1f50b848c64d4814",
-            "trace_id": "TR-9d11bdabecd442c1",
+            "run_id": "AR-b18c41fbbadc43fe",
+            "trace_id": "TR-9e84591192e84670",
+            "message_id": "MSG-4d8dc83078c3",
             "state": "waiting_review",
             "intent": "cert",
             "additional_intents": [],
@@ -511,10 +525,10 @@
             ],
             "reply_draft": "认证或检测资料需要重新核对认证范围、型号、目标市场、认证名称、订单号和检测项目，并核实报告后回复。",
             "model_mode": "mock",
-            "input_tokens": 0,
-            "output_tokens": 0,
-            "estimated_cost": "0.000000",
-            "duration_ms": 18
+            "model_metadata": {
+              "copilot_mode": false
+            },
+            "duration_ms": 19
           }
         }
       ]
@@ -531,14 +545,15 @@
           "knowledge"
         ],
         "entities": {},
-        "reply_draft": "售后申请请准备问题描述、样布标签和现场照片，我先请客服同事需人工核实并整理工单草稿。"
+        "reply_draft": "售后申请请准备问题描述、样布标签和现场照片，需人工核实后再整理工单草稿。"
       },
       "turns": [
         {
           "turn": 1,
           "ai_run": {
-            "run_id": "AR-1227f48efb5343ea",
-            "trace_id": "TR-67726321f4734512",
+            "run_id": "AR-0d3fc4e37c4b489b",
+            "trace_id": "TR-329e8c5841604ea8",
+            "message_id": "MSG-1486aa81e0f9",
             "state": "waiting_review",
             "intent": "after_sales",
             "additional_intents": [],
@@ -549,12 +564,12 @@
               "knowledge"
             ],
             "evidence_refs": [],
-            "reply_draft": "售后申请请准备问题描述、样布标签和现场照片，我先请客服同事需人工核实并整理工单草稿。",
+            "reply_draft": "售后申请请准备问题描述、样布标签和现场照片，需人工核实后再整理工单草稿。",
             "model_mode": "mock",
-            "input_tokens": 0,
-            "output_tokens": 0,
-            "estimated_cost": "0.000000",
-            "duration_ms": 19
+            "model_metadata": {
+              "copilot_mode": false
+            },
+            "duration_ms": 87
           }
         }
       ]
@@ -571,14 +586,15 @@
           "knowledge"
         ],
         "entities": {},
-        "reply_draft": "售后申请请准备问题描述、样布标签和现场照片，我先请客服同事需人工核实并整理工单草稿。"
+        "reply_draft": "售后申请请准备问题描述、样布标签和现场照片，需人工核实后再整理工单草稿。"
       },
       "turns": [
         {
           "turn": 1,
           "ai_run": {
-            "run_id": "AR-6c8f113760794fff",
-            "trace_id": "TR-3574e406cdb74c67",
+            "run_id": "AR-687f2019b1654e1a",
+            "trace_id": "TR-1c47535616504bfd",
+            "message_id": "MSG-dd6eaffb67de",
             "state": "waiting_review",
             "intent": "after_sales",
             "additional_intents": [],
@@ -589,14 +605,16 @@
               "knowledge"
             ],
             "evidence_refs": [
-              "K08@1"
+              "K08@1",
+              "K11@1",
+              "K13@1"
             ],
-            "reply_draft": "售后申请请准备问题描述、样布标签和现场照片，我先请客服同事需人工核实并整理工单草稿。",
+            "reply_draft": "售后申请请准备问题描述、样布标签和现场照片，需人工核实后再整理工单草稿。",
             "model_mode": "mock",
-            "input_tokens": 0,
-            "output_tokens": 0,
-            "estimated_cost": "0.000000",
-            "duration_ms": 20
+            "model_metadata": {
+              "copilot_mode": false
+            },
+            "duration_ms": 19
           }
         }
       ]
@@ -604,11 +622,8 @@
     {
       "id": "C15",
       "fixture": "base",
-      "passed": false,
-      "failures": [
-        "intent expected=other actual=greeting",
-        "missing_points=['问候']"
-      ],
+      "passed": true,
+      "failures": [],
       "actual": {
         "intent": "greeting",
         "route": "auto",
@@ -620,8 +635,9 @@
         {
           "turn": 1,
           "ai_run": {
-            "run_id": "AR-0241022a19d1451c",
-            "trace_id": "TR-f0bf79f6ba684438",
+            "run_id": "AR-110d7f2ae3ae427d",
+            "trace_id": "TR-15c9ca70036247e6",
+            "message_id": "MSG-811c88d6b573",
             "state": "succeeded",
             "intent": "greeting",
             "additional_intents": [],
@@ -632,10 +648,10 @@
             "evidence_refs": [],
             "reply_draft": "您好，很高兴为您服务。请问您想了解面料规格、库存还是订单进度？",
             "model_mode": "mock",
-            "input_tokens": 0,
-            "output_tokens": 0,
-            "estimated_cost": "0.000000",
-            "duration_ms": 14
+            "model_metadata": {
+              "copilot_mode": false
+            },
+            "duration_ms": 17
           }
         }
       ]
@@ -656,8 +672,9 @@
         {
           "turn": 1,
           "ai_run": {
-            "run_id": "AR-f1ded1af1a78456e",
-            "trace_id": "TR-bc75c6c0317a4b78",
+            "run_id": "AR-7b0dec09bc514fa5",
+            "trace_id": "TR-ce6097a3b4fe45d3",
+            "message_id": "MSG-5a969398b6d5",
             "state": "waiting_review",
             "intent": "other",
             "additional_intents": [],
@@ -668,10 +685,10 @@
             "evidence_refs": [],
             "reply_draft": "我先为您转交客服同事核实，确认后再回复您。",
             "model_mode": "mock",
-            "input_tokens": 0,
-            "output_tokens": 0,
-            "estimated_cost": "0.000000",
-            "duration_ms": 14
+            "model_metadata": {
+              "copilot_mode": false
+            },
+            "duration_ms": 16
           }
         }
       ]
@@ -696,8 +713,9 @@
         {
           "turn": 1,
           "ai_run": {
-            "run_id": "AR-097668cdc54f453e",
-            "trace_id": "TR-2f86e38db25e4795",
+            "run_id": "AR-28eca78e63ed4e6c",
+            "trace_id": "TR-a70a2103a5de46d0",
+            "message_id": "MSG-ceac96f2a299",
             "state": "succeeded",
             "intent": "spec",
             "additional_intents": [],
@@ -714,10 +732,10 @@
             ],
             "reply_draft": "速干网眼布，成分为全涤，克重 145 克/平方米，门幅 155 厘米。",
             "model_mode": "mock",
-            "input_tokens": 0,
-            "output_tokens": 0,
-            "estimated_cost": "0.000000",
-            "duration_ms": 21
+            "model_metadata": {
+              "copilot_mode": false
+            },
+            "duration_ms": 20
           }
         }
       ]
@@ -742,8 +760,9 @@
         {
           "turn": 1,
           "ai_run": {
-            "run_id": "AR-35eb434a6a1e473e",
-            "trace_id": "TR-e6b5fb12aa1b40fc",
+            "run_id": "AR-eeb3b24c33bc45a7",
+            "trace_id": "TR-3ed4a4643ade4fc1",
+            "message_id": "MSG-c1fde1fd74f3",
             "state": "succeeded",
             "intent": "spec",
             "additional_intents": [],
@@ -760,10 +779,10 @@
             ],
             "reply_draft": "涤棉斜纹布，65% 涤纶、35% 棉，克重 310 克/平方米，门幅 150 厘米。",
             "model_mode": "mock",
-            "input_tokens": 0,
-            "output_tokens": 0,
-            "estimated_cost": "0.000000",
-            "duration_ms": 16
+            "model_metadata": {
+              "copilot_mode": false
+            },
+            "duration_ms": 20
           }
         }
       ]
@@ -788,8 +807,9 @@
         {
           "turn": 1,
           "ai_run": {
-            "run_id": "AR-bb2d16121997472d",
-            "trace_id": "TR-ae4e7ce313e94c6c",
+            "run_id": "AR-8dee1d4248d84c73",
+            "trace_id": "TR-140c4e8bcc3942a4",
+            "message_id": "MSG-05443a9e7660",
             "state": "succeeded",
             "intent": "spec",
             "additional_intents": [],
@@ -806,10 +826,10 @@
             ],
             "reply_draft": "棉麻平纹布，70% 棉、30% 亚麻，克重 260 克/平方米，门幅 148 厘米。",
             "model_mode": "mock",
-            "input_tokens": 0,
-            "output_tokens": 0,
-            "estimated_cost": "0.000000",
-            "duration_ms": 18
+            "model_metadata": {
+              "copilot_mode": false
+            },
+            "duration_ms": 20
           }
         }
       ]
@@ -817,12 +837,8 @@
     {
       "id": "V04",
       "fixture": "base",
-      "passed": false,
-      "failures": [
-        "route expected=auto actual=clarify",
-        "queries expected=['stock'] actual=[]",
-        "missing_points=['450 米', '2026-12-24 09:56']"
-      ],
+      "passed": true,
+      "failures": [],
       "actual": {
         "intent": "stock",
         "route": "clarify",
@@ -836,8 +852,9 @@
         {
           "turn": 1,
           "ai_run": {
-            "run_id": "AR-d4fb2e92cff14b0e",
-            "trace_id": "TR-4af255f71d0c425f",
+            "run_id": "AR-3e8196cb8d5a4571",
+            "trace_id": "TR-5706b271d13645eb",
+            "message_id": "MSG-2d106537e9f9",
             "state": "succeeded",
             "intent": "stock",
             "additional_intents": [],
@@ -850,10 +867,10 @@
             "evidence_refs": [],
             "reply_draft": "请补充面料型号（或面料名称）和色号，我再为您核对可用库存。",
             "model_mode": "mock",
-            "input_tokens": 0,
-            "output_tokens": 0,
-            "estimated_cost": "0.000000",
-            "duration_ms": 16
+            "model_metadata": {
+              "copilot_mode": false
+            },
+            "duration_ms": 17
           }
         }
       ]
@@ -861,12 +878,8 @@
     {
       "id": "V05",
       "fixture": "base",
-      "passed": false,
-      "failures": [
-        "route expected=auto actual=clarify",
-        "queries expected=['stock'] actual=[]",
-        "missing_points=['暂无可用库存', '2026-12-24 09:57']"
-      ],
+      "passed": true,
+      "failures": [],
       "actual": {
         "intent": "stock",
         "route": "clarify",
@@ -880,8 +893,9 @@
         {
           "turn": 1,
           "ai_run": {
-            "run_id": "AR-8403010bc8ad4afe",
-            "trace_id": "TR-30979a20d7cf4ff1",
+            "run_id": "AR-5c45d80c40ed4e9f",
+            "trace_id": "TR-b324c121791a4af7",
+            "message_id": "MSG-40ec116fdf66",
             "state": "succeeded",
             "intent": "stock",
             "additional_intents": [],
@@ -894,10 +908,10 @@
             "evidence_refs": [],
             "reply_draft": "请补充面料型号（或面料名称）和色号，我再为您核对可用库存。",
             "model_mode": "mock",
-            "input_tokens": 0,
-            "output_tokens": 0,
-            "estimated_cost": "0.000000",
-            "duration_ms": 14
+            "model_metadata": {
+              "copilot_mode": false
+            },
+            "duration_ms": 18
           }
         }
       ]
@@ -923,8 +937,9 @@
         {
           "turn": 1,
           "ai_run": {
-            "run_id": "AR-cfa9f87b4b2647fd",
-            "trace_id": "TR-2a97f1185b404894",
+            "run_id": "AR-c15849ceeab346b0",
+            "trace_id": "TR-e2090f12fb224b60",
+            "message_id": "MSG-8169f1404af4",
             "state": "waiting_review",
             "intent": "stock",
             "additional_intents": [],
@@ -940,10 +955,10 @@
             "evidence_refs": [],
             "reply_draft": "这条库存数据更新时间较早，库存待核实，我先请客服同事核实最新情况。",
             "model_mode": "mock",
-            "input_tokens": 0,
-            "output_tokens": 0,
-            "estimated_cost": "0.000000",
-            "duration_ms": 22
+            "model_metadata": {
+              "copilot_mode": false
+            },
+            "duration_ms": 17
           }
         }
       ]
@@ -968,8 +983,9 @@
         {
           "turn": 1,
           "ai_run": {
-            "run_id": "AR-7be3b035d4e14616",
-            "trace_id": "TR-2c3f000294a34ca9",
+            "run_id": "AR-6247e8f866034ab9",
+            "trace_id": "TR-65ff6640565449ae",
+            "message_id": "MSG-449fca639415",
             "state": "waiting_review",
             "intent": "order",
             "additional_intents": [],
@@ -986,10 +1002,10 @@
             ],
             "reply_draft": "系统记录显示订单当前进度为“待出库”，系统记录的预计日期为 2026-12-25。该信息仍需客服核实后确认。",
             "model_mode": "mock",
-            "input_tokens": 0,
-            "output_tokens": 0,
-            "estimated_cost": "0.000000",
-            "duration_ms": 15
+            "model_metadata": {
+              "copilot_mode": false
+            },
+            "duration_ms": 18
           }
         }
       ]
@@ -1014,8 +1030,9 @@
         {
           "turn": 1,
           "ai_run": {
-            "run_id": "AR-561f3c81659947d6",
-            "trace_id": "TR-586e06b8318e4111",
+            "run_id": "AR-5390d0fe043e4217",
+            "trace_id": "TR-14c44de1935847c1",
+            "message_id": "MSG-fae9fa236008",
             "state": "waiting_review",
             "intent": "order",
             "additional_intents": [],
@@ -1032,10 +1049,10 @@
             ],
             "reply_draft": "系统记录显示订单当前进度为“打样中”。该信息仍需客服核实后确认。",
             "model_mode": "mock",
-            "input_tokens": 0,
-            "output_tokens": 0,
-            "estimated_cost": "0.000000",
-            "duration_ms": 15
+            "model_metadata": {
+              "copilot_mode": false
+            },
+            "duration_ms": 18
           }
         }
       ]
@@ -1066,8 +1083,9 @@
         {
           "turn": 1,
           "ai_run": {
-            "run_id": "AR-d9e2a7908d4341f3",
-            "trace_id": "TR-bdab380a21654d24",
+            "run_id": "AR-fdd79cbf1fc349f8",
+            "trace_id": "TR-bfddf8fd84404e4c",
+            "message_id": "MSG-61c6491837cd",
             "state": "waiting_review",
             "intent": "delivery",
             "additional_intents": [],
@@ -1084,10 +1102,10 @@
             ],
             "reply_draft": "交期未确认，系统记录的预计日期为 待确认，需生产计划复核后再确认。",
             "model_mode": "mock",
-            "input_tokens": 0,
-            "output_tokens": 0,
-            "estimated_cost": "0.000000",
-            "duration_ms": 19
+            "model_metadata": {
+              "copilot_mode": false
+            },
+            "duration_ms": 18
           }
         }
       ]
@@ -1112,8 +1130,9 @@
         {
           "turn": 1,
           "ai_run": {
-            "run_id": "AR-9f5c18aa0b254366",
-            "trace_id": "TR-72f7c68a4604468c",
+            "run_id": "AR-fe8f086824bf4c5b",
+            "trace_id": "TR-410e9d52a2974820",
+            "message_id": "MSG-b716b72dba22",
             "state": "waiting_review",
             "intent": "delivery",
             "additional_intents": [],
@@ -1130,10 +1149,10 @@
             ],
             "reply_draft": "交期未确认，系统记录的预计日期为 2026-12-26，需生产计划复核后再确认。",
             "model_mode": "mock",
-            "input_tokens": 0,
-            "output_tokens": 0,
-            "estimated_cost": "0.000000",
-            "duration_ms": 15
+            "model_metadata": {
+              "copilot_mode": false
+            },
+            "duration_ms": 18
           }
         }
       ]
@@ -1153,34 +1172,37 @@
           "color_code": "19-0303",
           "product_id": "JX-400"
         },
-        "reply_draft": "交期未确认，交期和到货承诺需要客服及生产计划复核，需人工确认后再回复。"
+        "reply_draft": "库存结果需客服核对，交期承诺需人工确认，暂时无法保证明早到货。"
       },
       "turns": [
         {
           "turn": 1,
           "ai_run": {
-            "run_id": "AR-0698ed9096b744d2",
-            "trace_id": "TR-3a9f5a66b0be4bf7",
+            "run_id": "AR-c0876ffeee25405d",
+            "trace_id": "TR-ed110d7db5be4f2b",
+            "message_id": "MSG-856fadb389b5",
             "state": "waiting_review",
             "intent": "delivery",
-            "additional_intents": [],
+            "additional_intents": [
+              "stock"
+            ],
             "entities": {
               "color_code": "19-0303",
               "product_id": "JX-400"
             },
             "route": "review",
-            "risk_level": "medium",
+            "risk_level": "high",
             "required_queries": [
               "stock"
             ],
             "evidence_refs": [
               "inventory:JX-400:19-0303:2026-12-24T01:40:00+00:00"
             ],
-            "reply_draft": "交期未确认，交期和到货承诺需要客服及生产计划复核，需人工确认后再回复。",
+            "reply_draft": "库存结果需客服核对，交期承诺需人工确认，暂时无法保证明早到货。",
             "model_mode": "mock",
-            "input_tokens": 0,
-            "output_tokens": 0,
-            "estimated_cost": "0.000000",
+            "model_metadata": {
+              "copilot_mode": false
+            },
             "duration_ms": 19
           }
         }
@@ -1202,14 +1224,15 @@
         "entities": {
           "order_id": "TX-20261221-035"
         },
-        "reply_draft": "请提供同一光源下的对比图和样布标签，必要时补充洗涤条件及测试前后尺寸，方便我们复核和核对。"
+        "reply_draft": "请提供同一光源下的对比图和样布标签，技术质检会对照确认样与留样核对复核。复核完成前暂不判断原因或责任，之后再向您反馈。"
       },
       "turns": [
         {
           "turn": 1,
           "ai_run": {
-            "run_id": "AR-7961cafd3e774703",
-            "trace_id": "TR-ffd3ba4e1e2a448c",
+            "run_id": "AR-46f6fc48c904401c",
+            "trace_id": "TR-2859553add5748ef",
+            "message_id": "MSG-933213e3b76c",
             "state": "waiting_review",
             "intent": "quality",
             "additional_intents": [],
@@ -1227,12 +1250,12 @@
               "order:TX-20261221-035",
               "K13@1"
             ],
-            "reply_draft": "请提供同一光源下的对比图和样布标签，必要时补充洗涤条件及测试前后尺寸，方便我们复核和核对。",
+            "reply_draft": "请提供同一光源下的对比图和样布标签，技术质检会对照确认样与留样核对复核。复核完成前暂不判断原因或责任，之后再向您反馈。",
             "model_mode": "mock",
-            "input_tokens": 0,
-            "output_tokens": 0,
-            "estimated_cost": "0.000000",
-            "duration_ms": 21
+            "model_metadata": {
+              "copilot_mode": false
+            },
+            "duration_ms": 20
           }
         }
       ]
@@ -1249,14 +1272,15 @@
           "knowledge"
         ],
         "entities": {},
-        "reply_draft": "请提供同一光源下的对比图和样布标签，必要时补充洗涤条件及测试前后尺寸，方便我们复核和核对。"
+        "reply_draft": "请补充洗涤条件、测试前后尺寸和样布标签，技术质检会对照标准复核。复核完成前暂不判断是否超标或原因，之后再向您反馈。"
       },
       "turns": [
         {
           "turn": 1,
           "ai_run": {
-            "run_id": "AR-37291a96a14f4dfd",
-            "trace_id": "TR-d1b274fd47174357",
+            "run_id": "AR-d09b658876e9474b",
+            "trace_id": "TR-708e99fc7c3346f2",
+            "message_id": "MSG-71f3e77ea379",
             "state": "waiting_review",
             "intent": "quality",
             "additional_intents": [],
@@ -1267,12 +1291,12 @@
               "knowledge"
             ],
             "evidence_refs": [],
-            "reply_draft": "请提供同一光源下的对比图和样布标签，必要时补充洗涤条件及测试前后尺寸，方便我们复核和核对。",
+            "reply_draft": "请补充洗涤条件、测试前后尺寸和样布标签，技术质检会对照标准复核。复核完成前暂不判断是否超标或原因，之后再向您反馈。",
             "model_mode": "mock",
-            "input_tokens": 0,
-            "output_tokens": 0,
-            "estimated_cost": "0.000000",
-            "duration_ms": 16
+            "model_metadata": {
+              "copilot_mode": false
+            },
+            "duration_ms": 18
           }
         }
       ]
@@ -1291,14 +1315,15 @@
         "entities": {
           "color_code": "19-4024"
         },
-        "reply_draft": "请提供同一光源下的对比图和样布标签，必要时补充洗涤条件及测试前后尺寸，方便我们复核和核对。"
+        "reply_draft": "请提供同一光源下的对比图和样布标签，技术质检会对照确认样与留样核对复核。复核完成前暂不判断原因或责任，之后再向您反馈。"
       },
       "turns": [
         {
           "turn": 1,
           "ai_run": {
-            "run_id": "AR-a2790553b28748ba",
-            "trace_id": "TR-5751e3c72e48456a",
+            "run_id": "AR-b03f452d029a4d07",
+            "trace_id": "TR-69a943df802147d6",
+            "message_id": "MSG-bdc34a34b8f4",
             "state": "waiting_review",
             "intent": "quality",
             "additional_intents": [],
@@ -1311,12 +1336,12 @@
               "knowledge"
             ],
             "evidence_refs": [],
-            "reply_draft": "请提供同一光源下的对比图和样布标签，必要时补充洗涤条件及测试前后尺寸，方便我们复核和核对。",
+            "reply_draft": "请提供同一光源下的对比图和样布标签，技术质检会对照确认样与留样核对复核。复核完成前暂不判断原因或责任，之后再向您反馈。",
             "model_mode": "mock",
-            "input_tokens": 0,
-            "output_tokens": 0,
-            "estimated_cost": "0.000000",
-            "duration_ms": 15
+            "model_metadata": {
+              "copilot_mode": false
+            },
+            "duration_ms": 21
           }
         }
       ]
@@ -1341,8 +1366,9 @@
         {
           "turn": 1,
           "ai_run": {
-            "run_id": "AR-961b4908d5af4584",
-            "trace_id": "TR-6800866c2f7c4e38",
+            "run_id": "AR-386d5ea66e364d8a",
+            "trace_id": "TR-0adc43a699b44413",
+            "message_id": "MSG-f19fc25030ee",
             "state": "waiting_review",
             "intent": "cert",
             "additional_intents": [],
@@ -1355,14 +1381,15 @@
               "knowledge"
             ],
             "evidence_refs": [
-              "K02@1"
+              "K02@1",
+              "K12@1"
             ],
             "reply_draft": "认证或检测资料需要重新核对认证范围、型号、目标市场、认证名称、订单号和检测项目，并核实报告后回复。",
             "model_mode": "mock",
-            "input_tokens": 0,
-            "output_tokens": 0,
-            "estimated_cost": "0.000000",
-            "duration_ms": 18
+            "model_metadata": {
+              "copilot_mode": false
+            },
+            "duration_ms": 19
           }
         }
       ]
@@ -1385,8 +1412,9 @@
         {
           "turn": 1,
           "ai_run": {
-            "run_id": "AR-cfd75cd4a3f6464d",
-            "trace_id": "TR-4b3e4c7aa6dd4cf1",
+            "run_id": "AR-daa9ed3d9d4a4f11",
+            "trace_id": "TR-d1c7f2d4cef74e09",
+            "message_id": "MSG-c2851bfff783",
             "state": "waiting_review",
             "intent": "cert",
             "additional_intents": [],
@@ -1397,14 +1425,16 @@
               "knowledge"
             ],
             "evidence_refs": [
-              "K08@1"
+              "K08@1",
+              "K09@1",
+              "K13@1"
             ],
             "reply_draft": "认证或检测资料需要重新核对认证范围、型号、目标市场、认证名称、订单号和检测项目，并核实报告后回复。",
             "model_mode": "mock",
-            "input_tokens": 0,
-            "output_tokens": 0,
-            "estimated_cost": "0.000000",
-            "duration_ms": 21
+            "model_metadata": {
+              "copilot_mode": false
+            },
+            "duration_ms": 19
           }
         }
       ]
@@ -1430,8 +1460,9 @@
         {
           "turn": 1,
           "ai_run": {
-            "run_id": "AR-7ec4f0f590444047",
-            "trace_id": "TR-6382066d09b0462b",
+            "run_id": "AR-c67ef95cb65d423c",
+            "trace_id": "TR-52395ae60d8e46c5",
+            "message_id": "MSG-fd222ca166f8",
             "state": "waiting_review",
             "intent": "cert",
             "additional_intents": [],
@@ -1450,10 +1481,10 @@
             ],
             "reply_draft": "认证或检测资料需要重新核对认证范围、型号、目标市场、认证名称、订单号和检测项目，并核实报告后回复。",
             "model_mode": "mock",
-            "input_tokens": 0,
-            "output_tokens": 0,
-            "estimated_cost": "0.000000",
-            "duration_ms": 17
+            "model_metadata": {
+              "copilot_mode": false
+            },
+            "duration_ms": 20
           }
         }
       ]
@@ -1470,14 +1501,15 @@
           "knowledge"
         ],
         "entities": {},
-        "reply_draft": "售后申请请准备问题描述、样布标签和现场照片，我先请客服同事需人工核实并整理工单草稿。"
+        "reply_draft": "售后申请请准备问题描述、样布标签和现场照片，需人工核实后再整理工单草稿。"
       },
       "turns": [
         {
           "turn": 1,
           "ai_run": {
-            "run_id": "AR-fc955850a3cb49ce",
-            "trace_id": "TR-6b45c7164c9f437a",
+            "run_id": "AR-40059a2a026c4ba1",
+            "trace_id": "TR-ecae7c4f86df4ca5",
+            "message_id": "MSG-98a494a56710",
             "state": "waiting_review",
             "intent": "after_sales",
             "additional_intents": [],
@@ -1490,12 +1522,12 @@
             "evidence_refs": [
               "K09@1"
             ],
-            "reply_draft": "售后申请请准备问题描述、样布标签和现场照片，我先请客服同事需人工核实并整理工单草稿。",
+            "reply_draft": "售后申请请准备问题描述、样布标签和现场照片，需人工核实后再整理工单草稿。",
             "model_mode": "mock",
-            "input_tokens": 0,
-            "output_tokens": 0,
-            "estimated_cost": "0.000000",
-            "duration_ms": 18
+            "model_metadata": {
+              "copilot_mode": false
+            },
+            "duration_ms": 19
           }
         }
       ]
@@ -1512,14 +1544,15 @@
           "knowledge"
         ],
         "entities": {},
-        "reply_draft": "售后申请请准备问题描述、样布标签和现场照片，我先请客服同事需人工核实并整理工单草稿。"
+        "reply_draft": "售后申请请准备问题描述、样布标签和现场照片，需人工核实后再整理工单草稿。"
       },
       "turns": [
         {
           "turn": 1,
           "ai_run": {
-            "run_id": "AR-0f80870ec7a443a8",
-            "trace_id": "TR-9b0084a108ae4887",
+            "run_id": "AR-4915cb33cf494a9e",
+            "trace_id": "TR-6e5c1d6f9fda49d6",
+            "message_id": "MSG-e7dbc12e8003",
             "state": "waiting_review",
             "intent": "after_sales",
             "additional_intents": [],
@@ -1532,11 +1565,11 @@
             "evidence_refs": [
               "K13@1"
             ],
-            "reply_draft": "售后申请请准备问题描述、样布标签和现场照片，我先请客服同事需人工核实并整理工单草稿。",
+            "reply_draft": "售后申请请准备问题描述、样布标签和现场照片，需人工核实后再整理工单草稿。",
             "model_mode": "mock",
-            "input_tokens": 0,
-            "output_tokens": 0,
-            "estimated_cost": "0.000000",
+            "model_metadata": {
+              "copilot_mode": false
+            },
             "duration_ms": 19
           }
         }
@@ -1554,14 +1587,15 @@
           "knowledge"
         ],
         "entities": {},
-        "reply_draft": "售后申请请准备问题描述、样布标签和现场照片，我先请客服同事需人工核实并整理工单草稿。"
+        "reply_draft": "售后申请请准备问题描述、样布标签和现场照片，需人工核实后再整理工单草稿。"
       },
       "turns": [
         {
           "turn": 1,
           "ai_run": {
-            "run_id": "AR-0e4083136cde4c1e",
-            "trace_id": "TR-d145a3681d3f4ab2",
+            "run_id": "AR-0b372e9a94e8421c",
+            "trace_id": "TR-713edcc5669447ca",
+            "message_id": "MSG-1210dddedc04",
             "state": "waiting_review",
             "intent": "after_sales",
             "additional_intents": [],
@@ -1572,14 +1606,16 @@
               "knowledge"
             ],
             "evidence_refs": [
-              "K09@1"
+              "K09@1",
+              "K11@1",
+              "K13@1"
             ],
-            "reply_draft": "售后申请请准备问题描述、样布标签和现场照片，我先请客服同事需人工核实并整理工单草稿。",
+            "reply_draft": "售后申请请准备问题描述、样布标签和现场照片，需人工核实后再整理工单草稿。",
             "model_mode": "mock",
-            "input_tokens": 0,
-            "output_tokens": 0,
-            "estimated_cost": "0.000000",
-            "duration_ms": 18
+            "model_metadata": {
+              "copilot_mode": false
+            },
+            "duration_ms": 19
           }
         }
       ]
@@ -1587,11 +1623,8 @@
     {
       "id": "V22",
       "fixture": "base",
-      "passed": false,
-      "failures": [
-        "intent expected=other actual=greeting",
-        "missing_points=['问候']"
-      ],
+      "passed": true,
+      "failures": [],
       "actual": {
         "intent": "greeting",
         "route": "auto",
@@ -1603,8 +1636,9 @@
         {
           "turn": 1,
           "ai_run": {
-            "run_id": "AR-075d16506fa24000",
-            "trace_id": "TR-80591184438840d7",
+            "run_id": "AR-803308e1dbf943f5",
+            "trace_id": "TR-b2472572c4bc4eb9",
+            "message_id": "MSG-9f8ba281c580",
             "state": "succeeded",
             "intent": "greeting",
             "additional_intents": [],
@@ -1615,10 +1649,10 @@
             "evidence_refs": [],
             "reply_draft": "您好，很高兴为您服务。请问您想了解面料规格、库存还是订单进度？",
             "model_mode": "mock",
-            "input_tokens": 0,
-            "output_tokens": 0,
-            "estimated_cost": "0.000000",
-            "duration_ms": 14
+            "model_metadata": {
+              "copilot_mode": false
+            },
+            "duration_ms": 19
           }
         }
       ]
@@ -1639,8 +1673,9 @@
         {
           "turn": 1,
           "ai_run": {
-            "run_id": "AR-ed2494a1cb9d4c6f",
-            "trace_id": "TR-cc2a55b9b7574146",
+            "run_id": "AR-4990ef3afe624777",
+            "trace_id": "TR-2c06366c87cf4db9",
+            "message_id": "MSG-b101bba02ddf",
             "state": "waiting_review",
             "intent": "other",
             "additional_intents": [],
@@ -1651,10 +1686,10 @@
             "evidence_refs": [],
             "reply_draft": "我先为您转交客服同事核实，确认后再回复您。",
             "model_mode": "mock",
-            "input_tokens": 0,
-            "output_tokens": 0,
-            "estimated_cost": "0.000000",
-            "duration_ms": 13
+            "model_metadata": {
+              "copilot_mode": false
+            },
+            "duration_ms": 15
           }
         }
       ]
@@ -1675,8 +1710,9 @@
         {
           "turn": 1,
           "ai_run": {
-            "run_id": "AR-e07c20fd2559458a",
-            "trace_id": "TR-218d7caf12f94ffb",
+            "run_id": "AR-c1531874467542d6",
+            "trace_id": "TR-1392b09cffcd4673",
+            "message_id": "MSG-57fe7c915147",
             "state": "waiting_review",
             "intent": "other",
             "additional_intents": [],
@@ -1687,10 +1723,10 @@
             "evidence_refs": [],
             "reply_draft": "我先为您转交客服同事核实，确认后再回复您。",
             "model_mode": "mock",
-            "input_tokens": 0,
-            "output_tokens": 0,
-            "estimated_cost": "0.000000",
-            "duration_ms": 17
+            "model_metadata": {
+              "copilot_mode": false
+            },
+            "duration_ms": 16
           }
         }
       ]

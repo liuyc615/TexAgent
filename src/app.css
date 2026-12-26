@@ -66,3 +66,22 @@
 .publish-dialog .modal-body { overflow:auto; grid-template-columns:minmax(0, 1fr) }
 .publish-dialog .modal-body blockquote { max-height:36vh; font-size:13px }
 .publish-dialog .modal-body p { margin:0 }
+.draft-source { display:block; margin-top:8px; color:#7a898e; font-size:10px; line-height:1.55; }
+.list-filters { display:flex; align-items:center; gap:9px; margin:8px 0 12px; }
+.list-filters .module-search { width:min(360px, 100%); height:38px; font-size:12px; }
+.list-filters select { min-width:150px; height:38px; border:1px solid var(--line); border-radius:4px; padding:0 10px; color:var(--ink); background:#fff; font-size:12px; }
+.customer-facts { display:flex; flex-wrap:wrap; gap:7px; margin-top:14px; }
+.customer-facts span { padding:5px 8px; border-radius:4px; color:#53716a; background:#f1f7f5; font-size:11px; }
+.customer-linked-list { display:grid; gap:5px; margin-top:13px; }
+.customer-linked-list > strong { color:#718087; font-size:11px; }
+.customer-link { display:grid; gap:4px; width:100%; padding:8px; border:1px solid #edf1f2; border-radius:4px; background:#fff; color:#526168; text-align:left; cursor:pointer; }
+.customer-link:hover { border-color:#c9e1da; background:#f8fbfa; }
+.customer-link span { display:-webkit-box; overflow:hidden; -webkit-box-orient:vertical; -webkit-line-clamp:2; font-size:11px; line-height:1.5; }
+.customer-link small { color:#84949a; font-size:10px; }
+.analytics-scope { display:flex; flex-wrap:wrap; align-items:center; gap:8px 14px; border-left:3px solid var(--teal); }
+.analytics-scope strong { color:#47675f; font-size:12px; }
+.analytics-scope span { color:#7d8b90; font-size:11px; }
+.ticket-table-wide .ticket-row > span { font-size:11px; line-height:1.45; }
+.ticket-table-wide .ticket-row > span:first-child b { font-size:11px; }
+.ticket-table-wide .ticket-row > span:first-child small { display:block; margin-top:4px; color:#68777d; font-size:10px; line-height:1.45; }
+@media(max-width:680px) { .list-filters { align-items:stretch; flex-direction:column; }.list-filters .module-search,.list-filters select { width:100%; }.customer-card { min-width:0; }.analytics-scope { align-items:flex-start; flex-direction:column; gap:5px; } }

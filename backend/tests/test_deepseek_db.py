@@ -398,6 +398,8 @@ class DeepSeekDatabaseTests(unittest.TestCase):
         self.assertLessEqual(metrics["auto_reply_rate"], 1)
         self.assertLessEqual(metrics["human_takeover_rate"], 1)
         self.assertLessEqual(metrics["auto_reply_rate"] + metrics["human_takeover_rate"], 1)
+        self.assertEqual(metrics["auto_reply_rate"], round(metrics["auto_reply_conversation_count"] / metrics["ai_processed_conversation_count"], 4))
+        self.assertEqual(metrics["human_takeover_rate"], round(metrics["human_takeover_conversation_count"] / metrics["ai_processed_conversation_count"], 4))
 
     def test_confirmed_send_is_audited_and_role_restricted(self):
         batch = self.batch()

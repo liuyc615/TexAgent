@@ -97,6 +97,8 @@ def overview(
             "auto_reply_rate": round(auto_count / ai_session_count, 4) if ai_session_count else 0,
             "human_takeover_rate": round(human_count / ai_session_count, 4) if ai_session_count else 0,
             "ai_processed_conversation_count": ai_session_count,
+            "auto_reply_conversation_count": auto_count,
+            "human_takeover_conversation_count": human_count,
             "tickets_created": ticket_count,
             **cost,
         },

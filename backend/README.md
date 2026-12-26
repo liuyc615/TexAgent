@@ -44,7 +44,7 @@ DEEPSEEK_MODEL=deepseek-flash
 DEEPSEEK_ENABLE_UNDERSTANDING=false
 ```
 
-数据库需在 `backend` 目录执行 `uv run alembic upgrade head` 升级至 `20261225_0011`。配置查询接口为 `GET /api/v1/ai/config`，只返回脱敏状态，不验证真实网络连通性，也不产生模型费用。
+数据库需在 `backend` 目录执行 `uv run alembic upgrade head` 升级至当前迁移头 `20261226_0012`。配置查询接口为 `GET /api/v1/ai/config`，只返回脱敏状态，不验证真实网络连通性，也不产生模型费用。
 
 默认只在回复生成节点调用模型，生成草稿及其失败回退都要求客服确认。问候、库存与澄清继续按规则处理，人工或待接管会话跳过模型。客服接管后默认进入 `human_copilot`，AI 只生成内部辅助建议，不自动发送、不查询库存、不创建工单。客服可通过 copilot 接口关闭辅助，切换到 `human`，此时客户消息只记录并等待客服处理。业务批次仍使用 `mode=mock` 和合成数据。模型切换后须提交新消息，旧消息继续复用已有 Run。
 
@@ -110,7 +110,7 @@ RERANKER_TIMEOUT_MS=3000
 uv run python -m app.services.eval_runner --eval-file ..\设计\样例\eval.jsonl --output ..\设计\样例\eval-report.json
 ```
 
-执行器通过入站消息接口逐条运行样例，检查意图、路由、查询列表、实体、回复必备内容和禁止声明。需要跨轮状态或专用故障夹具的样例会标记为 `unsupported`，不会混入通过率。`purpose=evaluation` 批次不导入预置会话，避免人工接管状态污染评测。最新结果为 39 条可执行样例通过 35 条，基础夹具通过率 89.74%。评测报告只反映当前 Mock 规则能力，不代表真实大模型效果。
+执行器通过入站消息接口逐条运行样例，检查意图、路由、查询列表、实体、回复必备内容和禁止声明。需要跨轮状态或专用故障夹具的样例会标记为 `unsupported`，不会混入通过率。`purpose=evaluation` 批次不导入预置会话，避免人工接管状态污染评测。2026-12-26 最新 Mock 报告中 39 条可执行样例全部通过，另有 9 条因执行器不支持跨轮或专用夹具而标记为 `unsupported`。评测报告只反映当前 Mock 规则能力，不代表真实大模型效果。
 
 ## P4 人工流程接口
 

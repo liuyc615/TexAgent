@@ -265,6 +265,46 @@ class WorkflowTests(unittest.TestCase):
         self.assertEqual(result["route"], "review")
         self.assertEqual(result["llm_calls"][0]["error_code"], "RULE_POLICY_PRIORITY")
 
+    def test_quality_fallback_keeps_color_review_context(self):
+        result = self.execute(
+            "JX-220 色号 19-4024 样布偏紫，请转技术质检复核。",
+            configuration=settings(deepseek_enable_understanding=True),
+            predicted_intent=intent("quality"), body="保证这是染色问题。", refs=[],
+        )
+        self.assertEqual(result["intent"], "quality")
+        self.assertIn("确认样与留样", result["reply_draft"])
+        self.assertNotIn("同时提出多个问题", result["reply_draft"])
+
+    def test_quality_draft_requests_evidence_for_color_and_shrinkage(self):
+        configuration = Settings(_env_file=None, ai_mode="mock")
+        for text, required in (
+            ("这单的样布有色差，你们负责吗？", ("同一光源", "对比图", "复核")),
+            ("我水洗完感觉缩水了，是不是不合格？", ("洗涤条件", "测试前后尺寸", "复核")),
+        ):
+            with self.subTest(text=text):
+                result = self.execute(text, configuration=configuration)
+                for phrase in required:
+                    self.assertIn(phrase, result["reply_draft"])
+                self.assertEqual(result["route"], "review")
+
+    def test_mixed_delivery_and_after_sales_keep_actionable_review_context(self):
+        configuration = Settings(_env_file=None, ai_mode="mock")
+        delivery = self.execute(
+            "JX-400 的 19-0303 能保证明早到吗？顺便查下还有几米。",
+            configuration=configuration,
+        )
+        self.assertIn("需人工确认", delivery["reply_draft"])
+        self.assertIn("stock", delivery["required_queries"])
+        self.assertNotIn("同时提出了多个问题", delivery["reply_draft"])
+
+        after_sales = self.execute(
+            "我想换掉这批面料，请问要拍什么？",
+            configuration=configuration,
+        )
+        self.assertEqual(after_sales["additional_intents"], [])
+        self.assertIn("照片", after_sales["reply_draft"])
+        self.assertIn("样布标签", after_sales["reply_draft"])
+
     def test_low_confidence_uses_rules(self):
         result = self.execute(configuration=settings(deepseek_enable_understanding=True), predicted_intent=intent("greeting", confidence=0.2))
         self.assertEqual(result["intent"], "spec")
