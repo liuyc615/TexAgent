@@ -628,6 +628,27 @@ def run_message(db: Session, batch: DemoBatch, message: Message, conversation: C
     }
     result = build_workflow(db).invoke(state)
     route_name = result["route"]
+    policy = batch.policy
+    policy_reason = None
+    if route_name in {"auto", "clarify"}:
+        if policy.get("auto_paused"):
+            policy_reason = "AUTO_PAUSED"
+        elif policy.get("suggest_only"):
+            policy_reason = "SUGGEST_ONLY"
+        elif result["intent"] not in policy.get("auto_intents", []):
+            policy_reason = "INTENT_NOT_ENABLED"
+    if policy_reason:
+        route_name = "review"
+        result["route"] = route_name
+        result["risk_level"] = "medium"
+        result["trace_events"].append({
+            "sequence_no": len(result["trace_events"]) + 1,
+            "node": "policy_check", "status": "succeeded",
+            "input_summary": {"route": "auto", "intent": result["intent"]},
+            "output_summary": {"route": "review", "reason_code": policy_reason,
+                               "auto_send": False},
+            "duration_ms": 0,
+        })
     needs_review = route_name in {"review", "handoff", "human_only"}
     usage_summary = summarize_calls(result.get("llm_calls", []))
     run = AiRun(

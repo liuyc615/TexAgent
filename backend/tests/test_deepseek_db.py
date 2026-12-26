@@ -417,6 +417,21 @@ class DeepSeekDatabaseTests(unittest.TestCase):
         self.assertIn("K07@3", str(manager_trace))
         self.assertIn("K07@3", str(agent_trace))
 
+    def test_manager_pause_blocks_new_automatic_reply_without_retroactive_send(self):
+        batch = self.batch()
+        prefix = f"/api/v1/batches/{batch['batch_id']}"
+        paused = self.manager.post(prefix + "/workspace", json={
+            "action_id": str(uuid4()), "expected_version": 1, "auto_paused": True,
+        })
+        self.assertEqual(paused.status_code, 200, paused.text)
+        result = self.ingest(batch, text="您好，第一次来咨询。")
+        self.assertEqual(result["ai_run"]["route"], "review")
+        timeline = self.client.get(prefix + f"/conversations/{result['conversation_id']}/messages").json()
+        self.assertFalse(any(item["direction"] == "outbound" for item in timeline["items"]))
+        trace = self.manager.get(prefix + f"/traces/{result['ai_run']['trace_id']}").json()
+        policy_event = next(event for event in trace["events"] if event["node"] == "policy_check")
+        self.assertEqual(policy_event["output"]["reason_code"], "AUTO_PAUSED")
+
     def test_selected_frontend_conversation_is_respected(self):
         batch = self.batch(purpose="demo")
         response = self.ingest(batch, text="JX-220 色号 19-4024 还有多少库存？", conversation_id="V02", channel="wecom")

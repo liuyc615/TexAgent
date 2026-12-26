@@ -707,6 +707,13 @@ refreshBackendState()
             <small>本批次时间只能向前推进，库存、知识有效期和工单提醒会同步更新。</small>
             <button class="button button-secondary" :disabled="workspaceBusy">推进模拟时钟</button>
           </form>
+          <form v-if="can('config:write')" class="modal-body" @submit.prevent="updateWorkspace({auto_paused: policy.auto_paused, suggest_only: policy.suggest_only})">
+            <h2>自动回复控制</h2>
+            <label><input v-model="policy.auto_paused" type="checkbox" /> 暂停自动回复</label>
+            <label><input v-model="policy.suggest_only" type="checkbox" /> 只生成草稿建议</label>
+            <small>保存前生成的旧草稿不会补发。恢复后只影响新的客户消息。</small>
+            <button class="button button-secondary" :disabled="workspaceBusy">保存自动回复策略</button>
+          </form>
           <div class="panel-header"><h2>个人信息</h2><span class="status-chip info">{{ me.demo ? '演示账号' : '密码登录' }}</span></div>
           <div class="settings-grid">
             <div><small>用户名</small><strong>{{ me.username }}</strong></div>

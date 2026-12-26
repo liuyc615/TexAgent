@@ -10,6 +10,7 @@ export function sourceLocation({ locator: loc }) {
 const nodeLabels = {
   ingest: '接收消息', understand: '意图识别', route: '查询路由', query: '业务查询',
   risk_check: '风险检查', compose: '生成回复', mock_send: '模拟渠道发送',
+  policy_check: '自动回复策略检查',
   stock_query: '可用库存查询', knowledge_search: '知识检索', order_query: '订单查询',
   order_scope_check: '订单归属校验', owner_check: '人工接管检查',
   human_review: '等待客服审核', human_takeover: '客服接管',
@@ -44,6 +45,8 @@ const reasons = {
   MODEL_REVIEW: '模型草稿须人工审核',
   IMPORTED_KNOWLEDGE_REVIEW: '导入的知识需要客服复核', DEGRADED: '检索降级，需人工复核',
   NO_EVIDENCE: '未找到适用的知识依据',
+  AUTO_PAUSED: '管理层已暂停自动回复', SUGGEST_ONLY: '当前仅生成建议，不自动发送',
+  INTENT_NOT_ENABLED: '该意图未启用自动回复',
 }
 const risks = { low: '低风险', medium: '中风险', high: '高风险' }
 const join = (values) => values.filter(Boolean).join(' · ')
