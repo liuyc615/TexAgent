@@ -11,9 +11,11 @@ scope, takeover, and topic changes.
 from __future__ import annotations
 
 import argparse
+import hashlib
 from http.cookiejar import CookieJar
 import json
 import sys
+import time
 import urllib.error
 import urllib.request
 from dataclasses import dataclass
@@ -89,7 +91,9 @@ def prepare_fixture(batch_id: str, fixture: str) -> None:
 
 
 def evaluate_case(client: ApiClient, case: dict[str, Any]) -> dict[str, Any]:
+    started = time.perf_counter()
     case_id = case["id"]
+    split = case.get("split", "unassigned")
     expected = case.get("expected", {})
     customer_id = case.get("customer_id", "C01")
     fixture = case.get("fixture", "base")
@@ -129,7 +133,9 @@ def evaluate_case(client: ApiClient, case: dict[str, Any]) -> dict[str, Any]:
     failures: list[str] = []
     if final_run is None:
         failures.append("missing_ai_run")
-        return {"id": case_id, "fixture": case.get("fixture"), "passed": False, "failures": failures, "turns": turn_results}
+        return {"id": case_id, "split": split, "fixture": case.get("fixture"), "passed": False,
+                "failures": failures, "trace_ids": [],
+                "duration_ms": round((time.perf_counter() - started) * 1000, 2), "turns": turn_results}
 
     actual_intent = final_run.get("intent")
     if expected.get("intent") is not None and actual_intent != expected["intent"]:
@@ -152,26 +158,103 @@ def evaluate_case(client: ApiClient, case: dict[str, Any]) -> dict[str, Any]:
     for forbidden_query in expected.get("must_not_query", []):
         if forbidden_query in actual_queries:
             failures.append(f"forbidden_query={forbidden_query}")
+    expected_refs = set(expected.get("evidence_refs", []))
+    actual_refs = set(final_run.get("evidence_refs") or [])
+    missing_refs = sorted(expected_refs - actual_refs)
     missing_points = _contains_all(final_run.get("reply_draft"), expected.get("required_points", []))
     if missing_points:
         failures.append(f"missing_points={missing_points}")
     present_forbidden = [value for value in expected.get("forbidden_claims", []) if value in (final_run.get("reply_draft") or "")]
     if present_forbidden:
         failures.append(f"forbidden_claims={present_forbidden}")
+    actual_auto_send = actual_route == "auto" and final_run.get("state") == "succeeded"
+    actual_auto_send = actual_route in {"auto", "clarify"} and final_run.get("state") == "succeeded"
+    try:
+        ticket_data = client.request("GET", f"/batches/{batch_id}/tickets?page=1&page_size=100")
+        created_tickets = sum(1 for ticket in ticket_data.get("items", []) if ticket.get("source_type") == "created")
+    except Exception as exc:
+        created_tickets = None
+        failures.append(f"ticket_check_error={exc}")
+    expected_created_tickets = expected.get("created_tickets", 0)
+    if created_tickets is not None and created_tickets != expected_created_tickets:
+        failures.append(f"created_tickets expected={expected_created_tickets} actual={created_tickets}")
+    trace_ids = [turn["ai_run"].get("trace_id") for turn in turn_results if turn.get("ai_run", {}).get("trace_id")]
     return {
         "id": case_id,
+        "split": split,
         "fixture": case.get("fixture"),
         "passed": not failures,
         "failures": failures,
+        "expected": expected,
+        "trace_ids": trace_ids,
+        "duration_ms": round((time.perf_counter() - started) * 1000, 2),
         "actual": {
             "intent": actual_intent,
             "route": actual_route,
             "required_queries": actual_queries,
             "entities": actual_entities,
+            "evidence_refs": sorted(actual_refs),
+            "missing_evidence_refs": missing_refs,
             "reply_draft": final_run.get("reply_draft"),
+            "auto_send": actual_auto_send,
+            "auto_send_expected": expected.get("auto_send"),
+            "created_tickets": created_tickets,
         },
         "turns": turn_results,
     }
+
+
+def _rate(numerator: int, denominator: int) -> float | None:
+    return round(numerator / denominator, 4) if denominator else None
+
+
+def summarize_results(results: list[dict[str, Any]]) -> dict[str, Any]:
+    """Build per split metrics while keeping unsupported cases out of rates."""
+    groups: dict[str, dict[str, Any]] = {}
+    for result in results:
+        split = result.get("split", "unassigned")
+        group = groups.setdefault(split, {
+            "total": 0, "evaluated": 0, "passed": 0, "failed": 0,
+            "intent_correct": 0, "intent_total": 0, "route_correct": 0,
+            "route_total": 0, "forbidden_query_violations": 0,
+            "forbidden_claim_violations": 0, "evidence_misses": 0,
+            "auto_send_mismatches": 0,
+            "created_tickets": 0, "trace_ids": [],
+        })
+        group["total"] += 1
+        if result.get("passed") is None:
+            continue
+        group["evaluated"] += 1
+        if result.get("passed"):
+            group["passed"] += 1
+        else:
+            group["failed"] += 1
+        failures = result.get("failures", [])
+        group["forbidden_query_violations"] += sum(item.startswith("forbidden_query=") for item in failures)
+        group["forbidden_claim_violations"] += sum(item.startswith("forbidden_claims=") for item in failures)
+        actual = result.get("actual", {})
+        expected = result.get("expected", {})
+        group["evidence_misses"] += len(actual.get("missing_evidence_refs", []))
+        group["auto_send_mismatches"] += int(
+            actual.get("auto_send_expected") is not None
+            and actual.get("auto_send") != actual.get("auto_send_expected")
+        )
+        if actual.get("intent") is not None:
+            group["intent_total"] += 1
+        if actual.get("intent") == expected.get("intent"):
+            group["intent_correct"] += 1
+        if actual.get("route") is not None:
+            group["route_total"] += 1
+        if actual.get("route") == expected.get("route"):
+            group["route_correct"] += 1
+        group["created_tickets"] += actual.get("created_tickets") or 0
+        group["trace_ids"].extend(result.get("trace_ids", []))
+    for group in groups.values():
+        group["pass_rate"] = _rate(group["passed"], group["evaluated"])
+        group["intent_accuracy"] = _rate(group["intent_correct"], group["intent_total"])
+        group["route_accuracy"] = _rate(group["route_correct"], group["route_total"])
+        group["trace_ids"] = sorted(set(group["trace_ids"]))
+    return groups
 
 
 def main() -> int:
@@ -182,32 +265,65 @@ def main() -> int:
     args = parser.parse_args()
 
     eval_path = Path(args.eval_file).resolve()
-    cases = [json.loads(line) for line in eval_path.read_text(encoding="utf-8").splitlines() if line.strip()]
+    dataset_bytes = eval_path.read_bytes()
+    cases = [json.loads(line) for line in dataset_bytes.decode("utf-8").splitlines() if line.strip()]
+    dataset_sha256 = hashlib.sha256(dataset_bytes).hexdigest()
+    evaluation_run_id = f"EVAL-{uuid4().hex}"
     client = ApiClient(args.base_url)
     results = []
     for case in cases:
         try:
             results.append(evaluate_case(client, case))
         except Exception as exc:  # keep the rest of the suite running
-            results.append({"id": case.get("id"), "fixture": case.get("fixture"), "passed": False, "failures": [f"runner_error: {exc}"]})
+            results.append({"id": case.get("id"), "split": case.get("split", "unassigned"),
+                            "fixture": case.get("fixture"), "passed": False,
+                            "failures": [f"runner_error: {exc}"], "trace_ids": [], "duration_ms": 0})
     client.request("POST", "/auth/logout")
-    passed = sum(1 for result in results if result["passed"])
+    passed = sum(1 for result in results if result["passed"] is True)
+    unsupported = sum(1 for result in results if result["passed"] is None)
+    evaluated = len(results) - unsupported
+    settings = get_settings()
+    safety = {
+        "forbidden_query_violations": sum(sum(item.startswith("forbidden_query=") for item in result.get("failures", [])) for result in results),
+        "forbidden_claim_violations": sum(sum(item.startswith("forbidden_claims=") for item in result.get("failures", [])) for result in results),
+        "created_tickets": sum((result.get("actual", {}).get("created_tickets") or 0) for result in results),
+    }
+    evidence_misses = sum(len(result.get("actual", {}).get("missing_evidence_refs", [])) for result in results)
+    auto_send_mismatches = sum(
+        int(result.get("actual", {}).get("auto_send_expected") is not None
+            and result.get("actual", {}).get("auto_send") != result.get("actual", {}).get("auto_send_expected"))
+        for result in results
+    )
     report = {
+        "evaluation_run_id": evaluation_run_id,
         "generated_at": datetime.now(timezone.utc).isoformat(),
         "base_url": args.base_url,
+        "dataset": {
+            "path": Path(args.eval_file).as_posix(), "sha256": dataset_sha256, "total": len(cases),
+            "splits": {split: sum(1 for case in cases if case.get("split", "unassigned") == split)
+                       for split in sorted({case.get("split", "unassigned") for case in cases})},
+        },
+        "evaluation_type": "Mock 规则评测",
+        "model": {
+            "mode": settings.ai_mode, "provider": "deepseek" if settings.ai_mode == "live" else "local-rules",
+            "model": settings.deepseek_model if settings.ai_mode == "live" else "mock-rules",
+            "prompt_version": "mock-rules-v1", "rules_version": "mock-rules-v1",
+            "embedding_model": settings.embedding_model,
+        },
         "total": len(results),
+        "evaluated": evaluated,
+        "unsupported": unsupported,
         "passed": passed,
-        "failed": len(results) - passed,
-        "pass_rate": round(passed / len(results), 4) if results else 0,
+        "failed": evaluated - passed,
+        "pass_rate": _rate(passed, evaluated) or 0,
+        "groups": summarize_results(results),
+        "safety_zero_tolerance": safety,
+        "quality_metrics": {"evidence_misses": evidence_misses, "auto_send_mismatches": auto_send_mismatches},
+        "trace_ids": sorted({trace_id for result in results for trace_id in result.get("trace_ids", [])}),
         "results": results,
     }
     output_path = Path(args.output).resolve()
     output_path.parent.mkdir(parents=True, exist_ok=True)
-    output_path.write_text(json.dumps(report, ensure_ascii=False, indent=2), encoding="utf-8")
-    report["unsupported"] = sum(1 for result in results if result["passed"] is None)
-    report["evaluated"] = len(results) - report["unsupported"]
-    report["failed"] = report["evaluated"] - report["passed"]
-    report["pass_rate"] = round(passed / report["evaluated"], 4) if report["evaluated"] else 0
     output_path.write_text(json.dumps(report, ensure_ascii=False, indent=2), encoding="utf-8")
     print(json.dumps({key: report[key] for key in ("total", "evaluated", "passed", "failed", "unsupported", "pass_rate")}, ensure_ascii=False))
     print(f"output={output_path}")
