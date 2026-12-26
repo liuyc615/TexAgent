@@ -711,6 +711,42 @@ class DeepSeekDatabaseTests(unittest.TestCase):
         self.assertEqual(rejected.status_code, 409, rejected.text)
         self.assertIn("DRAFT_INVALIDATED", rejected.text)
 
+    def test_ticket_priority_change_is_versioned_and_keeps_sla_deadline(self):
+        from datetime import datetime, timedelta
+
+        batch = self.batch()
+        batch_id = batch["batch_id"]
+        now = self.db.get(DemoBatch, batch_id).clock_now
+        identity = self.db.scalar(select(ContactIdentity).where(
+            ContactIdentity.batch_id == batch_id, ContactIdentity.channel == "web",
+            ContactIdentity.account == "WEB-DEMO", ContactIdentity.external_id == "web-C01",
+        ))
+        conversation_id, message_id, ticket_id = "CV-priority", "MSG-priority", "TK-priority"
+        self.db.add(Conversation(batch_id=batch_id, id=conversation_id, customer_id="C01", contact_id=identity.contact_id,
+                                 channel="web", channel_account="WEB-DEMO", status="agent_processing",
+                                 owner_mode="human", assignee_id="CS-01", current_message_version=1, last_message_at=now))
+        self.db.flush()
+        self.db.add(Message(batch_id=batch_id, id=message_id, conversation_id=conversation_id, channel="web",
+                            channel_account="WEB-DEMO", source_message_id="priority-source", direction="inbound",
+                            status="received", content="工单优先级核对", attachment_refs=[], created_at=now))
+        self.db.flush()
+        due_at = now + timedelta(hours=8)
+        self.db.add(Ticket(batch_id=batch_id, id=ticket_id, conversation_id=conversation_id, message_id=message_id,
+                           customer_id="C01", contact_id=identity.contact_id, channel="web", customer_text="工单优先级核对",
+                           title="优先级核对", description="测试处理", agent_id="CS-01", priority="normal",
+                           status="pending", assigned_to=None, row_version=1, sla_due_at=due_at,
+                           created_at=now, source_type="created"))
+        self.db.commit()
+        response = self.client.post(f"/api/v1/batches/{batch_id}/tickets/{ticket_id}:transition", json={
+            "action_id": "priority-change-1", "expected_version": 1, "action": "set_priority", "priority": "urgent",
+        })
+        self.assertEqual(response.status_code, 200, response.text)
+        self.assertEqual(response.json()["priority"], "urgent")
+        refreshed = self.client.get(f"/api/v1/batches/{batch_id}/tickets/{ticket_id}").json()
+        self.assertEqual(refreshed["row_version"], 2)
+        self.assertEqual(datetime.fromisoformat(refreshed["sla_due_at"].replace("Z", "+00:00")), due_at)
+        self.assertEqual(refreshed["events"][-1]["details"]["previous_priority"], "normal")
+
 
 if __name__ == "__main__":
     unittest.main()

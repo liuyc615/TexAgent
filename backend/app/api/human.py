@@ -562,6 +562,10 @@ def transition_ticket(batch_id: UUID, ticket_id: str, body: TicketTransitionRequ
         return {"ticket_id": ticket.id, "status": ticket.status, "row_version": ticket.row_version, "duplicate": True}
     if body.action == "close" and actor.user.role != "agent":
         raise HTTPException(403, {"code": "CLOSE_FORBIDDEN", "message": "只有负责客服可以关闭工单"})
+    if body.action == "set_priority" and actor.user.role != "agent":
+        raise HTTPException(403, {"code": "PRIORITY_CHANGE_FORBIDDEN", "message": "只有客服可以调整工单优先级"})
+    if body.action == "set_priority" and body.priority is None:
+        raise HTTPException(422, {"code": "PRIORITY_REQUIRED", "message": "调整优先级时必须提供新值"})
     if body.action == "close" and (not body.note or not body.evidence_refs):
         raise HTTPException(409, {"code": "CLOSURE_EVIDENCE_REQUIRED", "message": "关闭工单需要处理结论和反馈依据"})
     if ticket.row_version != body.expected_version:
@@ -574,22 +578,27 @@ def transition_ticket(batch_id: UUID, ticket_id: str, body: TicketTransitionRequ
         "customer_confirm": {"awaiting_customer": "resolved"},
         "customer_object": {"awaiting_customer": "in_progress"},
         "close": {"resolved": "closed"},
+        "set_priority": {status: status for status in ("pending", "assigned", "in_progress", "awaiting_customer", "resolved", "closed")},
         "note": {"pending": "pending", "assigned": "assigned", "in_progress": "in_progress", "awaiting_customer": "awaiting_customer", "resolved": "resolved", "closed": "closed"},
     }
     next_status = transitions[body.action].get(ticket.status)
     if next_status is None:
         raise HTTPException(409, detail={"code": "INVALID_TICKET_TRANSITION", "message": f"工单当前状态不能执行{body.action}"})
     previous_status = ticket.status
+    previous_priority = ticket.priority
+    if body.action == "set_priority":
+        ticket.priority = body.priority
     ticket.status = next_status
     ticket.row_version += 1
     record = db.scalar(select(IdempotencyRecord).where(IdempotencyRecord.operation == _operation(actor, "transition_ticket"), IdempotencyRecord.key == body.action_id))
     if record:
         record.resource_id = ticket.id
     _ticket_event(db, ticket, actor, f"ticket_{body.action}", from_status=previous_status,
-                  to_status=next_status, note=body.note, evidence_refs=body.evidence_refs)
-    _audit(db, batch_id=batch_id, action_id=body.action_id, actor=actor, action_type=f"ticket_{body.action}", resource_type="ticket", resource_id=ticket.id, result="succeeded", details={"note": body.note, "evidence_refs": body.evidence_refs, "from_status": previous_status, "to_status": next_status})
+                  to_status=next_status, note=body.note, evidence_refs=body.evidence_refs,
+                  details={"previous_priority": previous_priority, "priority": ticket.priority} if body.action == "set_priority" else None)
+    _audit(db, batch_id=batch_id, action_id=body.action_id, actor=actor, action_type=f"ticket_{body.action}", resource_type="ticket", resource_id=ticket.id, result="succeeded", details={"note": body.note, "evidence_refs": body.evidence_refs, "from_status": previous_status, "to_status": next_status, "previous_priority": previous_priority, "priority": ticket.priority})
     db.commit()
-    return {"ticket_id": ticket.id, "status": ticket.status, "row_version": ticket.row_version, "duplicate": False}
+    return {"ticket_id": ticket.id, "status": ticket.status, "priority": ticket.priority, "row_version": ticket.row_version, "duplicate": False}
 
 
 @router.post("/batches/{batch_id}/tickets/{ticket_id}:knowledge-candidate", status_code=201, summary="从已解决工单创建知识候选")

@@ -226,7 +226,8 @@ class ReplyDraftSaveRequest(StrictRequest):
 class TicketTransitionRequest(StrictRequest):
     action_id: str = Field(min_length=1, max_length=100)
     expected_version: int = Field(ge=1)
-    action: Literal["accept", "note", "request_confirmation", "customer_confirm", "customer_object", "return_to_progress", "resolve", "close"]
+    action: Literal["accept", "note", "request_confirmation", "customer_confirm", "customer_object", "return_to_progress", "resolve", "close", "set_priority"]
+    priority: Literal["low", "normal", "high", "urgent"] | None = None
     note: str | None = Field(default=None, min_length=1, max_length=5000)
     evidence_refs: list[str] = Field(default_factory=list, max_length=20)
 

@@ -1,7 +1,7 @@
 {
   "openapi": "3.1.0",
   "info": {
-    "title": "TexAgent API",
+    "title": "TexAgentApi",
     "description": "AI-generated demo data only. Mock mode is enabled by default.",
     "version": "0.1.0"
   },
@@ -5011,9 +5011,27 @@
               "customer_object",
               "return_to_progress",
               "resolve",
-              "close"
+              "close",
+              "set_priority"
             ],
             "title": "Action"
+          },
+          "priority": {
+            "anyOf": [
+              {
+                "type": "string",
+                "enum": [
+                  "low",
+                  "normal",
+                  "high",
+                  "urgent"
+                ]
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Priority"
           },
           "note": {
             "anyOf": [
