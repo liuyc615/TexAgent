@@ -1,7 +1,7 @@
 {
   "openapi": "3.1.0",
   "info": {
-    "title": "TexAgentApi",
+    "title": "TexAgent API",
     "description": "AI-generated demo data only. Mock mode is enabled by default.",
     "version": "0.1.0"
   },
@@ -2287,6 +2287,75 @@
         }
       }
     },
+    "/api/v1/batches/{batch_id}/runs/{run_id}/draft": {
+      "put": {
+        "tags": [
+          "Human workflow"
+        ],
+        "summary": "保存客服编辑后的回复草稿",
+        "operationId": "save_reply_draft_api_v1_batches__batch_id__runs__run_id__draft_put",
+        "security": [
+          {
+            "Session": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "batch_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "title": "Batch Id"
+            }
+          },
+          {
+            "name": "run_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Run Id"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ReplyDraftSaveRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "additionalProperties": true,
+                  "title": "Response Save Reply Draft Api V1 Batches  Batch Id  Runs  Run Id  Draft Put"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/batches/{batch_id}/conversations/{conversation_id}/messages:send": {
       "post": {
         "tags": [
@@ -3381,6 +3450,18 @@
               }
             ],
             "title": "Body"
+          },
+          "expected_draft_version": {
+            "anyOf": [
+              {
+                "type": "integer",
+                "minimum": 1.0
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Expected Draft Version"
           }
         },
         "additionalProperties": false,
@@ -4435,6 +4516,41 @@
           "options"
         ],
         "title": "PreviewRequest"
+      },
+      "ReplyDraftSaveRequest": {
+        "properties": {
+          "action_id": {
+            "type": "string",
+            "maxLength": 100,
+            "minLength": 1,
+            "title": "Action Id"
+          },
+          "expected_draft_version": {
+            "type": "integer",
+            "minimum": 1.0,
+            "title": "Expected Draft Version"
+          },
+          "conversation_version": {
+            "type": "integer",
+            "minimum": 0.0,
+            "title": "Conversation Version"
+          },
+          "body": {
+            "type": "string",
+            "maxLength": 10000,
+            "minLength": 1,
+            "title": "Body"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "action_id",
+          "expected_draft_version",
+          "conversation_version",
+          "body"
+        ],
+        "title": "ReplyDraftSaveRequest"
       },
       "SavedDraft": {
         "properties": {

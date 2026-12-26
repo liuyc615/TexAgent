@@ -770,6 +770,7 @@ def run_response(run: AiRun) -> dict:
         "evidence_refs": run.evidence_refs,
         "staff_evidence_refs": run.staff_evidence_refs,
         "reply_draft": run.reply_draft,
+        "draft_version": run.reply_draft_version,
         "model_mode": run.model_mode,
         "model_metadata": run.model_metadata,
         "input_tokens": run.input_tokens,

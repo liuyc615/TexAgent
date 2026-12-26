@@ -213,6 +213,14 @@ class ActionConfirmRequest(StrictRequest):
     confirm: bool = True
     conversation_version: int | None = Field(default=None, ge=0)
     body: str | None = Field(default=None, min_length=1, max_length=10000)
+    expected_draft_version: int | None = Field(default=None, ge=1)
+
+
+class ReplyDraftSaveRequest(StrictRequest):
+    action_id: str = Field(min_length=1, max_length=100)
+    expected_draft_version: int = Field(ge=1)
+    conversation_version: int = Field(ge=0)
+    body: str = Field(min_length=1, max_length=10000)
 
 
 class TicketTransitionRequest(StrictRequest):

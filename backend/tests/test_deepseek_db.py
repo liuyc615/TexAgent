@@ -16,7 +16,7 @@ from sqlalchemy import create_engine, func, select
 from sqlalchemy.orm import Session
 
 from app.core.config import Settings, get_settings
-from app.db.models import AiRun, AuditLog, DemoBatch, Message, Ticket, TicketDraft, TicketDraftVersion, TicketEvent, User
+from app.db.models import AiRun, AuditLog, Contact, Conversation, DemoBatch, Message, Ticket, TicketDraft, TicketDraftVersion, TicketEvent, User
 from app.db.session import get_db
 from app.main import app
 from app.services.deepseek import DeepSeekClient
@@ -633,6 +633,43 @@ class DeepSeekDatabaseTests(unittest.TestCase):
         next_message = self.ingest(batch, text="又来咨询库存", source="after-close")
         self.assertNotEqual(next_message["conversation_id"], first["conversation_id"])
         self.assertEqual(self.client.get(prefix + f"/conversations/{first['conversation_id']}").json()["status"], "closed")
+
+    def test_reply_draft_save_refresh_and_final_send_audit(self):
+        batch = self.batch()
+        batch_id = batch["batch_id"]
+        now = self.db.get(DemoBatch, batch_id).clock_now
+        contact_id = self.db.scalar(select(Contact.id).where(Contact.batch_id == batch_id, Contact.customer_id == "C01"))
+        conversation_id, message_id, run_id = "CV-reply-save", "MSG-reply-save", "RUN-reply-save"
+        self.db.add(Conversation(batch_id=batch_id, id=conversation_id, customer_id="C01", contact_id=contact_id,
+                                 channel="web", channel_account="WEB-DEMO", status="pending_agent",
+                                 owner_mode="pending_takeover", current_message_version=1, last_message_at=now))
+        self.db.flush()
+        self.db.add(Message(batch_id=batch_id, id=message_id, conversation_id=conversation_id, channel="web",
+                            channel_account="WEB-DEMO", source_message_id="reply-save-in", direction="inbound",
+                            status="received", content="询问规格", attachment_refs=[], created_at=now))
+        self.db.flush()
+        self.db.add(AiRun(batch_id=batch_id, id=run_id, trace_id="TR-reply-save", conversation_id=conversation_id,
+                          message_id=message_id, intent="spec", additional_intents=[], entities={}, route="review",
+                          risk_level="low", required_queries=[], evidence_refs=[], staff_evidence_refs=[],
+                          state="waiting_review", reply_draft="初始草稿", reply_draft_version=1,
+                          model_mode="mock", model_metadata={}))
+        self.db.commit()
+        prefix = f"/api/v1/batches/{batch_id}"
+        saved = self.client.put(prefix + f"/runs/{run_id}/draft", json={
+            "action_id": "save-reply-1", "expected_draft_version": 1, "conversation_version": 1,
+            "body": "客服核对后的最终内容",
+        })
+        self.assertEqual(saved.status_code, 200, saved.text)
+        self.assertEqual(saved.json()["draft_version"], 2)
+        self.assertEqual(self.client.get(prefix + f"/conversations/{conversation_id}/context").json()["reply_draft"]["body"], "客服核对后的最终内容")
+        sent = self.client.post(prefix + f"/runs/{run_id}:send", json={
+            "action_id": "send-reply-final", "confirm": True, "conversation_version": 1,
+            "expected_draft_version": 2, "body": "客服核对后的最终内容",
+        })
+        self.assertEqual(sent.status_code, 202, sent.text)
+        audit = self.db.scalar(select(AuditLog).where(AuditLog.action_id == "send-reply-final"))
+        self.assertEqual(audit.details["final_body"], "客服核对后的最终内容")
+        self.assertEqual(audit.details["draft_version"], 2)
 
 
 if __name__ == "__main__":

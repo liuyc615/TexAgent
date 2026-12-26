@@ -525,6 +525,7 @@ class AiRun(Base):
     staff_evidence_refs: Mapped[list[str]] = mapped_column(JSONB, nullable=False, server_default="[]")
     state: Mapped[str] = mapped_column(String, nullable=False)
     reply_draft: Mapped[str | None] = mapped_column(Text)
+    reply_draft_version: Mapped[int] = mapped_column(Integer, nullable=False, server_default="1")
     prompt_version: Mapped[str] = mapped_column(String, nullable=False, server_default="mock-rules-v1")
     model_mode: Mapped[str] = mapped_column(String, nullable=False, server_default="mock")
     model_metadata: Mapped[dict[str, object]] = mapped_column(JSONB, nullable=False, server_default="{}")
