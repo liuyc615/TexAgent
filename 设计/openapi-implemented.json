@@ -1942,6 +1942,75 @@
         }
       }
     },
+    "/api/v1/batches/{batch_id}/conversations/{conversation_id}:close": {
+      "post": {
+        "tags": [
+          "Human workflow"
+        ],
+        "summary": "结束当前会话",
+        "operationId": "close_conversation_api_v1_batches__batch_id__conversations__conversation_id__close_post",
+        "security": [
+          {
+            "Session": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "batch_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "title": "Batch Id"
+            }
+          },
+          {
+            "name": "conversation_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Conversation Id"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/EndConversationRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "additionalProperties": true,
+                  "title": "Response Close Conversation Api V1 Batches  Batch Id  Conversations  Conversation Id  Close Post"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/batches/{batch_id}/conversations/{conversation_id}/takeover": {
       "post": {
         "tags": [
@@ -3525,6 +3594,35 @@
         ],
         "title": "DemoLogin"
       },
+      "EndConversationRequest": {
+        "properties": {
+          "action_id": {
+            "type": "string",
+            "maxLength": 100,
+            "minLength": 1,
+            "title": "Action Id"
+          },
+          "expected_version": {
+            "type": "integer",
+            "minimum": 0.0,
+            "title": "Expected Version"
+          },
+          "reason": {
+            "type": "string",
+            "maxLength": 200,
+            "minLength": 1,
+            "title": "Reason"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "action_id",
+          "expected_version",
+          "reason"
+        ],
+        "title": "EndConversationRequest"
+      },
       "HTTPValidationError": {
         "properties": {
           "detail": {
@@ -4793,6 +4891,8 @@
               "accept",
               "note",
               "request_confirmation",
+              "customer_confirm",
+              "customer_object",
               "return_to_progress",
               "resolve",
               "close"

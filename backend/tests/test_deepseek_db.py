@@ -614,6 +614,25 @@ class DeepSeekDatabaseTests(unittest.TestCase):
         self.assertEqual(audit["total"], 1)
         self.assertEqual(audit["items"][0]["action_type"], "send_reply")
         self.assertEqual(self.db.scalar(select(func.count()).select_from(AuditLog).where(AuditLog.batch_id == batch["batch_id"])), 1)
+    def test_closed_conversation_gets_new_linked_conversation_on_next_message(self):
+        batch = self.batch()
+        first = self.ingest(batch, text="您好，第一次来咨询。", source="before-close")
+        prefix = f"/api/v1/batches/{batch['batch_id']}"
+        body = {"action_id": str(uuid4()), "expected_version": first["current_message_version"],
+                "reason": "问题处理完成"}
+        closed = self.client.post(prefix + f"/conversations/{first['conversation_id']}:close", json=body)
+        self.assertEqual(closed.status_code, 200, closed.text)
+        replay = self.client.post(prefix + f"/conversations/{first['conversation_id']}:close", json=body)
+        self.assertTrue(replay.json()["duplicate"])
+        rejected = self.client.post(prefix + "/messages:ingest", json={
+            "conversation_id": first["conversation_id"], "channel": "web", "channel_account": "WEB-DEMO",
+            "external_contact_id": "web-C01", "source_message_id": "explicit-closed",
+            "received_at": batch["clock_now"], "content": "旧会话不能继续接收", "attachments": [],
+        })
+        self.assertEqual(rejected.status_code, 409, rejected.text)
+        next_message = self.ingest(batch, text="又来咨询库存", source="after-close")
+        self.assertNotEqual(next_message["conversation_id"], first["conversation_id"])
+        self.assertEqual(self.client.get(prefix + f"/conversations/{first['conversation_id']}").json()["status"], "closed")
 
 
 if __name__ == "__main__":

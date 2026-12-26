@@ -46,6 +46,12 @@ export const backendApi = {
       body: JSON.stringify({ action_id: actionId, expected_version: expectedVersion, enabled: true }),
     })
   },
+  async closeConversation(conversationId, actionId, expectedVersion, reason) {
+    const batchId = this.ensureBatch()
+    return request(`/batches/${batchId}/conversations/${encodeURIComponent(conversationId)}:close`, {
+      method: 'POST', body: JSON.stringify({ action_id: actionId, expected_version: expectedVersion, reason }),
+    })
+  },
   async runForMessage(messageId) {
     const batchId = this.ensureBatch()
     return request(`/batches/${batchId}/messages/${messageId}/runs`, { method: 'POST' })

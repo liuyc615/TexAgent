@@ -17,12 +17,37 @@ from app.db.session import get_db
 from app.dependencies.auth import Actor, current_actor, require
 from app.services.authorization import conversation_for, ticket_for_update, ticket_filter
 from app.schemas import (
-    WorkspaceChange, DeliveryReceiptRequest, ActionConfirmRequest, CopilotToggleRequest, TakeoverRequest, TicketAssignRequest,
+    WorkspaceChange, DeliveryReceiptRequest, EndConversationRequest, ActionConfirmRequest, CopilotToggleRequest, TakeoverRequest, TicketAssignRequest,
     TicketConfirmRequest, TicketDraftConfirmRequest, TicketDraftCreateRequest,
     TicketDraftVersionRequest, TicketKnowledgeCandidateRequest, TicketTransitionRequest,
 )
 
 router = APIRouter(tags=["Human workflow"])
+
+
+@router.post("/batches/{batch_id}/conversations/{conversation_id}:close", summary="结束当前会话")
+def close_conversation(batch_id: UUID, conversation_id: str, body: EndConversationRequest,
+                       actor: Actor = Depends(require("conversation:takeover")), db: Session = Depends(get_db)) -> dict:
+    conversation = conversation_for(db, actor, conversation_id, lock=True)
+    payload = {"conversation_id": conversation_id, **body.model_dump()}
+    existing = _action(actor, db, "close_conversation", body.action_id, payload)
+    if existing and existing.resource_id == conversation.id:
+        return {"conversation_id": conversation.id, "status": conversation.status, "duplicate": True}
+    if conversation.current_message_version != body.expected_version:
+        raise HTTPException(409, {"code": "CONVERSATION_VERSION_CONFLICT", "message": "会话已有新消息，请刷新后重试"})
+    if conversation.status == "closed":
+        raise HTTPException(409, {"code": "CONVERSATION_CLOSED", "message": "会话已经结束"})
+    conversation.status = "closed"
+    record = db.scalar(select(IdempotencyRecord).where(
+        IdempotencyRecord.operation == _operation(actor, "close_conversation"),
+        IdempotencyRecord.key == body.action_id,
+    ))
+    record.resource_id = conversation.id
+    _audit(db, batch_id=batch_id, action_id=body.action_id, actor=actor, action_type="close_conversation",
+           resource_type="conversation", resource_id=conversation.id, result="succeeded",
+           details={"reason": body.reason, "expected_version": body.expected_version})
+    db.commit()
+    return {"conversation_id": conversation.id, "status": conversation.status, "duplicate": False}
 
 
 def _operation(actor: Actor, name: str) -> str:

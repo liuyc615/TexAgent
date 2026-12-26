@@ -196,6 +196,12 @@ class TakeoverRequest(StrictRequest):
     reason: str = Field(min_length=1, max_length=100)
 
 
+class EndConversationRequest(StrictRequest):
+    action_id: str = Field(min_length=1, max_length=100)
+    expected_version: int = Field(ge=0)
+    reason: str = Field(min_length=1, max_length=200)
+
+
 class CopilotToggleRequest(StrictRequest):
     action_id: str = Field(min_length=1, max_length=100)
     expected_version: int = Field(ge=0)
