@@ -114,11 +114,11 @@ export const backendApi = {
   async getTicket(ticketId) {
     return request(`/batches/${this.ensureBatch()}/tickets/${encodeURIComponent(ticketId)}`)
   },
-  async assignTicket(ticketId, actionId, assigneeId, role) {
+  async assignTicket(ticketId, actionId, assigneeId, role, expectedVersion) {
     const batchId = this.ensureBatch()
     return request(`/batches/${batchId}/tickets/${ticketId}:assign`, {
       method: 'POST',
-      body: JSON.stringify({ action_id: actionId, assignee_id: assigneeId, role }),
+      body: JSON.stringify({ action_id: actionId, assignee_id: assigneeId, role, expected_version: expectedVersion }),
     })
   },
   async transitionTicket(ticketId, actionId, expectedVersion, action, note = '') {

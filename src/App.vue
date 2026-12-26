@@ -249,11 +249,7 @@ async function refreshBackendState() {
     newTickets.length = historyTickets.length = 0
     for (const remote of tickets.items) {
       const target = remote.source_type === 'created' ? newTickets : historyTickets
-      let details = {}
-      if (remote.source_type === 'created') {
-        try { details = await backendApi.getTicket(remote.ticket_id) } catch { /* List data remains usable if details fail to load. */ }
-      }
-      const ticket = { ...remote, ...details, id: remote.ticket_id, note: remote.description }
+      const ticket = { ...remote, id: remote.ticket_id, note: remote.description }
       target.push(ticket)
       const conversation = items.find((item) => item.id === remote.conversation_id)
       if (conversation && remote.source_type === 'created') {
@@ -334,6 +330,7 @@ async function sendCustomerMessage() {
     item.messages.push({ id: result.message_id, direction: 'inbound', sender: item.name, text, time: stampNow() })
     item.preview = text
     item.time = stampNow()
+    if (item.ticketDraft?.status === 'draft') item.ticketDraft = null
     customerInput.value = ''
     item.messageId = result.message_id
     item.ownerMode = result.owner_mode
@@ -457,12 +454,15 @@ async function saveTicketDraft() {
 async function confirmTicket() {
   if (!isAgent.value) return toast('只有客服可以确认创建工单')
   const item = current.value
-  if (!item.ticketDraft || item.ticketDraft.status !== 'draft') return
+  if (!item.ticketDraft || item.ticketDraft.status !== 'draft' || item.ticketDraft.busy) return
+  item.ticketDraft.busy = true
   let backendTicket = null
   try {
     if (!item.ticketDraft.id) throw new Error('工单草稿尚未同步到服务端，请重新保存')
-    backendTicket = await backendApi.confirmTicketDraft(item.ticketDraft.id, `TICKET-CONFIRM-${crypto.randomUUID()}`, item.ticketDraft.draftVersion)
+    if (!item.ticketDraft.actionId) item.ticketDraft.actionId = `TICKET-CONFIRM-${crypto.randomUUID()}`
+    backendTicket = await backendApi.confirmTicketDraft(item.ticketDraft.id, item.ticketDraft.actionId, item.ticketDraft.draftVersion)
   } catch (error) {
+    item.ticketDraft.busy = false
     toast(`后端建单未完成：${error.message}`)
     return
   }
@@ -470,8 +470,9 @@ async function confirmTicket() {
   try { Object.assign(ticket, await backendApi.getTicket(ticket.id)) } catch { /* The creation response is sufficient for the list. */ }
   item.ownerMode = 'human'
   item.assigneeId = me.user_id
-  if (backendOverview.value) backendOverview.value.metrics.tickets_created += 1
-  item.ticketDraft.status = 'confirmed'; item.ticket = ticket; newTickets.unshift(ticket)
+  if (backendOverview.value && !backendTicket.duplicate) backendOverview.value.metrics.tickets_created += 1
+  item.ticketDraft.status = 'confirmed'; item.ticket = ticket
+  if (!newTickets.some(row => row.id === ticket.id)) newTickets.unshift(ticket)
   addTrace(item, 'ticket_confirmed', 'succeeded', `客服确认创建工单 ${ticket.id}，已记录 created 事件，未自动分派或发送消息`)
   toast(`工单 ${ticket.id} 已创建，当前待分派`)
 }
@@ -505,7 +506,7 @@ async function confirmAssign() {
   if (!ticket) return
   const role = template.users.find((user) => user.id === assignTo.value)?.role
   try {
-    const result = await backendApi.assignTicket(ticket.id, assignActionId.value, assignTo.value, role)
+    const result = await backendApi.assignTicket(ticket.id, assignActionId.value, assignTo.value, role, ticket.row_version)
     ticket.row_version = result.row_version || ticket.row_version
     Object.assign(ticket, await backendApi.getTicket(ticket.id))
   } catch (error) {

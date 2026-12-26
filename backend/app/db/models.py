@@ -387,6 +387,7 @@ class TicketDraft(Base):
         ForeignKeyConstraint(["batch_id", "customer_id"], ["customers.batch_id", "customers.id"]),
         ForeignKeyConstraint(["batch_id", "contact_id"], ["contacts.batch_id", "contacts.id"]),
         ForeignKeyConstraint(["batch_id", "order_id"], ["orders.batch_id", "orders.id"]),
+        ForeignKeyConstraint(["batch_id", "confirmed_ticket_id"], ["tickets.batch_id", "tickets.id"], name="fk_ticket_drafts_confirmed_ticket"),
         CheckConstraint("status IN ('draft', 'confirmed', 'cancelled')", name="ck_ticket_drafts_status"),
         Index("ix_ticket_drafts_batch_conversation_status", "batch_id", "conversation_id", "status"),
     )
@@ -398,6 +399,7 @@ class TicketDraft(Base):
     customer_id: Mapped[str] = mapped_column(String, nullable=False)
     contact_id: Mapped[str] = mapped_column(String, nullable=False)
     order_id: Mapped[str | None] = mapped_column(String)
+    confirmed_ticket_id: Mapped[str | None] = mapped_column(String)
     status: Mapped[str] = mapped_column(String, nullable=False, server_default="draft")
     current_version: Mapped[int] = mapped_column(Integer, nullable=False, server_default="1")
     created_by: Mapped[str] = mapped_column(String, nullable=False)

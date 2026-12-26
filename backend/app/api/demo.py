@@ -148,7 +148,7 @@ def conversation_context(batch_id: UUID, conversation_id: str, actor: Actor = De
             "description": draft_version.description, "priority": draft_version.priority,
             "order_id": draft_version.order_id, "evidence_refs": draft_version.evidence_refs,
             "conversation_version": draft_version.conversation_version}
-            if draft and draft_version else None)}
+            if draft and draft_version and draft_version.conversation_version == conv.current_message_version else None)}
 
 
 @router.get("/batches/{batch_id}/inventory/available", summary="查询唯一匹配产品的可用库存")

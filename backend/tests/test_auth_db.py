@@ -169,10 +169,10 @@ class AuthTests(unittest.TestCase):
         tickets = self.prefix + "/tickets"
         path = tickets + "/" + created.json()["ticket_id"]
         self.assertEqual(agent.post(path + ":assign", json={
-            "action_id": str(uuid4()), "assignee_id": quality_id, "role": "sales",
+            "action_id": str(uuid4()), "assignee_id": quality_id, "role": "sales", "expected_version": 1,
         }).status_code, 422)
         assigned = agent.post(path + ":assign", json={
-            "action_id": str(uuid4()), "assignee_id": quality_id, "role": "quality",
+            "action_id": str(uuid4()), "assignee_id": quality_id, "role": "quality", "expected_version": 1,
         })
         self.assertEqual(assigned.status_code, 200, assigned.text)
         self.assertEqual(quality.get(tickets).json()["total"], 1)

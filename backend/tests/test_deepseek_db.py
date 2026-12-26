@@ -246,6 +246,9 @@ class DeepSeekDatabaseTests(unittest.TestCase):
         })
         self.assertEqual(edited.status_code, 201, edited.text)
         self.assertEqual(edited.json()["draft_version"], 2)
+        replayed_edit = self.client.post(edited.request.url, json=json.loads(edited.request.content))
+        self.assertTrue(replayed_edit.json()["duplicate"])
+        self.assertEqual(replayed_edit.json()["draft_version"], 2)
         stale_edit = self.client.post(prefix + f"/ticket-drafts/{draft['draft_id']}/versions", json={
             "action_id": str(uuid4()), "base_version": 1, "category": "quality",
             "title": "过期编辑", "description": "不应保存。", "priority": "normal",
@@ -270,7 +273,13 @@ class DeepSeekDatabaseTests(unittest.TestCase):
         duplicate = self.client.post(prefix + f"/ticket-drafts/{fresh_payload['draft_id']}:confirm", json=confirm_body)
         self.assertEqual(duplicate.status_code, 200, duplicate.text)
         self.assertTrue(duplicate.json()["duplicate"])
-        self.assertEqual(self.db.scalar(select(func.count()).select_from(Ticket).where(Ticket.batch_id == batch["batch_id"], Ticket.id == ticket_id)), 1)
+        replayed_with_new_action = self.client.post(prefix + f"/ticket-drafts/{fresh_payload['draft_id']}:confirm", json={
+            "action_id": str(uuid4()), "draft_version": fresh_payload["draft_version"], "confirm": True,
+        })
+        self.assertEqual(replayed_with_new_action.status_code, 200, replayed_with_new_action.text)
+        self.assertEqual(replayed_with_new_action.json()["ticket_id"], ticket_id)
+        self.assertTrue(replayed_with_new_action.json()["duplicate"])
+        self.assertEqual(self.db.scalar(select(func.count()).select_from(Ticket).where(Ticket.batch_id == batch["batch_id"])), 1)
 
         detail = self.client.get(prefix + f"/tickets/{ticket_id}")
         self.assertEqual(detail.status_code, 200, detail.text)
@@ -285,7 +294,7 @@ class DeepSeekDatabaseTests(unittest.TestCase):
         targets = self.client.get(prefix + "/assignees").json()["items"]
         quality = next(row for row in targets if row["role"] == "quality")
         assigned = self.client.post(prefix + f"/tickets/{ticket_id}:assign", json={
-            "action_id": str(uuid4()), "assignee_id": quality["id"], "role": "quality",
+            "action_id": str(uuid4()), "assignee_id": quality["id"], "role": "quality", "expected_version": 1,
         })
         self.assertEqual(assigned.status_code, 200, assigned.text)
         accepted = self.client.post(prefix + f"/tickets/{ticket_id}:transition", json={

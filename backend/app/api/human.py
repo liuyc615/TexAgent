@@ -29,6 +29,10 @@ def _operation(actor: Actor, name: str) -> str:
     return f"{name}:{actor.batch.id}:{actor.account.id}"
 
 
+def _ticket_sla_hours(priority: str) -> int:
+    return 4 if priority in {"high", "urgent"} else 24
+
+
 def _action(actor: Actor, db: Session, operation: str, action_id: str, payload: dict[str, object]) -> IdempotencyRecord | None:
     operation = _operation(actor, operation)
     request_hash = hashlib.sha256(json.dumps(payload, ensure_ascii=False, sort_keys=True).encode()).hexdigest()
@@ -248,7 +252,7 @@ def create_ticket_draft(batch_id: UUID, body: TicketDraftCreateRequest, actor: A
         draft = db.get(TicketDraft, (batch_id, existing.resource_id))
         version = db.scalar(select(TicketDraftVersion).where(
             TicketDraftVersion.batch_id == batch_id, TicketDraftVersion.draft_id == draft.id,
-            TicketDraftVersion.version == draft.current_version,
+            TicketDraftVersion.version == 1,
         )) if draft else None
         if draft and version:
             return _draft_response(draft, version) | {"duplicate": True}
@@ -298,6 +302,13 @@ def create_ticket_draft_version(batch_id: UUID, draft_id: str, body: TicketDraft
     if not draft:
         raise HTTPException(404, detail={"code": "TICKET_DRAFT_NOT_FOUND", "message": "工单草稿不存在"})
     conversation = conversation_for(db, actor, draft.conversation_id, lock=True)
+    db.refresh(draft, with_for_update=True)
+    payload = body.model_dump()
+    existing = _action(actor, db, "create_ticket_draft_version", body.action_id, payload | {"draft_id": draft_id})
+    if existing and existing.resource_id != "pending":
+        version = db.get(TicketDraftVersion, (batch_id, existing.resource_id))
+        if version:
+            return _draft_response(draft, version) | {"duplicate": True}
     if draft.status != "draft":
         raise HTTPException(409, detail={"code": "DRAFT_ALREADY_CONFIRMED", "message": "已确认的工单草稿不能继续编辑"})
     if body.base_version != draft.current_version or conversation.current_message_version != db.scalar(select(TicketDraftVersion.conversation_version).where(
@@ -309,12 +320,6 @@ def create_ticket_draft_version(batch_id: UUID, draft_id: str, body: TicketDraft
         order = db.get(CustomerOrder, (batch_id, body.order_id))
         if not order or order.customer_id != conversation.customer_id:
             raise HTTPException(404, detail={"code": "ORDER_UNAVAILABLE", "message": "当前客户没有可关联的订单"})
-    payload = body.model_dump()
-    existing = _action(actor, db, "create_ticket_draft_version", body.action_id, payload | {"draft_id": draft_id})
-    if existing and existing.resource_id != "pending":
-        version = db.get(TicketDraftVersion, (batch_id, existing.resource_id))
-        if version:
-            return _draft_response(draft, version) | {"duplicate": True}
     next_version = draft.current_version + 1
     version = TicketDraftVersion(
         batch_id=batch_id, id=f"TDV-{uuid4().hex[:12]}", draft_id=draft.id, version=next_version,
@@ -322,6 +327,7 @@ def create_ticket_draft_version(batch_id: UUID, draft_id: str, body: TicketDraft
         priority=body.priority, order_id=body.order_id, evidence_refs=body.evidence_refs,
         conversation_version=conversation.current_message_version, created_by=actor.user.id,
     )
+    draft.updated_at = func.now()
     draft.current_version = next_version
     draft.order_id = body.order_id
     db.add(version)
@@ -344,8 +350,30 @@ def confirm_ticket_draft(batch_id: UUID, draft_id: str, body: TicketDraftConfirm
     if not draft:
         raise HTTPException(404, detail={"code": "TICKET_DRAFT_NOT_FOUND", "message": "工单草稿不存在"})
     conversation = conversation_for(db, actor, draft.conversation_id, lock=True)
+    db.refresh(draft, with_for_update=True)
     if not body.confirm:
         raise HTTPException(400, detail={"code": "CONFIRM_REQUIRED", "message": "建单前必须明确确认"})
+    payload = body.model_dump() | {"draft_id": draft_id}
+    existing = _action(actor, db, "confirm_ticket_draft", body.action_id, payload)
+    if existing and existing.resource_id != "pending":
+        response.status_code = status.HTTP_200_OK
+        ticket = db.get(Ticket, (batch_id, existing.resource_id))
+        if ticket:
+            return {"ticket_id": ticket.id, "status": ticket.status, "priority": ticket.priority, "assignee_id": ticket.assigned_to, "row_version": ticket.row_version, "sla_due_at": ticket.sla_due_at, "created_action_id": body.action_id, "duplicate": True}
+    if body.draft_version != draft.current_version:
+        raise HTTPException(409, {"code": "STALE_DRAFT", "message": "草稿版本已变化"})
+    if draft.status == "confirmed" and draft.confirmed_ticket_id:
+        ticket = db.get(Ticket, (batch_id, draft.confirmed_ticket_id))
+        if ticket:
+            record = db.scalar(select(IdempotencyRecord).where(
+                IdempotencyRecord.operation == _operation(actor, "confirm_ticket_draft"),
+                IdempotencyRecord.key == body.action_id))
+            record.resource_id = ticket.id
+            db.commit()
+            response.status_code = status.HTTP_200_OK
+            return {"ticket_id": ticket.id, "status": ticket.status, "priority": ticket.priority, "assignee_id": ticket.assigned_to, "row_version": ticket.row_version, "sla_due_at": ticket.sla_due_at, "created_action_id": body.action_id, "duplicate": True}
+    if draft.status != "draft":
+        raise HTTPException(409, detail={"code": "DRAFT_NOT_EDITABLE", "message": "工单草稿不可继续确认"})
     version = db.get(TicketDraftVersion, (batch_id, f"{draft_id}-v{body.draft_version}"))
     if version is None:
         version = db.scalar(select(TicketDraftVersion).where(
@@ -354,13 +382,6 @@ def confirm_ticket_draft(batch_id: UUID, draft_id: str, body: TicketDraftConfirm
         ))
     if not version or draft.current_version != body.draft_version or conversation.current_message_version != version.conversation_version:
         raise HTTPException(409, detail={"code": "STALE_DRAFT", "message": "工单草稿或会话已更新，请刷新后确认"})
-    payload = body.model_dump() | {"draft_id": draft_id}
-    existing = _action(actor, db, "confirm_ticket_draft", body.action_id, payload)
-    if existing and existing.resource_id != "pending":
-        response.status_code = status.HTTP_200_OK
-        ticket = db.get(Ticket, (batch_id, existing.resource_id))
-        if ticket:
-            return {"ticket_id": ticket.id, "status": ticket.status, "priority": ticket.priority, "assignee_id": ticket.assigned_to, "row_version": ticket.row_version, "sla_due_at": ticket.sla_due_at, "created_action_id": body.action_id, "duplicate": True}
     latest_message = db.scalar(select(Message).where(
         Message.batch_id == batch_id, Message.conversation_id == conversation.id,
         Message.direction == "inbound",
@@ -371,11 +392,14 @@ def confirm_ticket_draft(batch_id: UUID, draft_id: str, body: TicketDraftConfirm
         contact_id=draft.contact_id, order_id=version.order_id, channel=conversation.channel,
         customer_text=latest_message.content if latest_message else "", title=version.title,
         description=version.description, agent_id=actor.user.id, priority=version.priority,
-        status="pending", assigned_to=None, sla_due_at=actor.batch.initial_time + timedelta(hours=24),
+        status="pending", assigned_to=None,
+        sla_due_at=actor.batch.initial_time + timedelta(hours=_ticket_sla_hours(version.priority)),
         created_at=actor.batch.initial_time, source_type="created",
     )
     db.add(ticket)
+    db.flush()
     draft.status = "confirmed"
+    draft.confirmed_ticket_id = ticket.id
     conversation.owner_mode = "human"
     conversation.assignee_id = actor.user.id
     conversation.status = "agent_processing"
@@ -421,7 +445,7 @@ def confirm_ticket(batch_id: UUID, conversation_id: str, body: TicketConfirmRequ
             if body.order_id:
                 raise HTTPException(404, {"code": "ORDER_UNAVAILABLE", "message": "当前客户没有可关联的订单"})
             order_id = None
-    ticket = Ticket(batch_id=batch_id, id=f"TK-{uuid4().hex[:10].upper()}", conversation_id=conversation.id, message_id=latest_message.id if latest_message else "", customer_id=conversation.customer_id, contact_id=conversation.contact_id, order_id=order_id, channel=conversation.channel, customer_text=body.customer_text or (latest_message.content if latest_message else ""), title=body.title, description=body.description, agent_id=actor.user.id, priority=body.priority, status="pending", assigned_to=None, sla_due_at=batch.initial_time + timedelta(hours=24), created_at=batch.initial_time, source_type="created")
+    ticket = Ticket(batch_id=batch_id, id=f"TK-{uuid4().hex[:10].upper()}", conversation_id=conversation.id, message_id=latest_message.id if latest_message else "", customer_id=conversation.customer_id, contact_id=conversation.contact_id, order_id=order_id, channel=conversation.channel, customer_text=body.customer_text or (latest_message.content if latest_message else ""), title=body.title, description=body.description, agent_id=actor.user.id, priority=body.priority, status="pending", assigned_to=None, sla_due_at=batch.initial_time + timedelta(hours=_ticket_sla_hours(body.priority)), created_at=batch.initial_time, source_type="created")
     db.add(ticket)
     conversation.owner_mode = "human"
     conversation.assignee_id = actor.user.id
@@ -449,6 +473,10 @@ def assign_ticket(batch_id: UUID, ticket_id: str, body: TicketAssignRequest, act
     existing = _action(actor, db, "assign_ticket", body.action_id, payload)
     if existing and existing.resource_id != "pending":
         return {"ticket_id": ticket.id, "status": ticket.status, "assignee_id": ticket.assigned_to, "row_version": ticket.row_version, "role": body.role, "duplicate": True}
+    if ticket.row_version != body.expected_version:
+        raise HTTPException(409, detail={"code": "TICKET_VERSION_CONFLICT", "message": "工单已更新，请刷新后重试"})
+    if ticket.status not in {"pending", "assigned"}:
+        raise HTTPException(409, detail={"code": "INVALID_TICKET_TRANSITION", "message": "只能分派待处理或已分派的工单"})
     ticket.assigned_to = body.assignee_id
     ticket.status = "assigned"
     ticket.row_version += 1

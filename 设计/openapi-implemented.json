@@ -4239,6 +4239,11 @@
             "minLength": 1,
             "title": "Action Id"
           },
+          "expected_version": {
+            "type": "integer",
+            "minimum": 1.0,
+            "title": "Expected Version"
+          },
           "assignee_id": {
             "type": "string",
             "maxLength": 100,
@@ -4259,6 +4264,7 @@
         "type": "object",
         "required": [
           "action_id",
+          "expected_version",
           "assignee_id",
           "role"
         ],

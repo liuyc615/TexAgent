@@ -263,5 +263,6 @@ class TicketDraftConfirmRequest(StrictRequest):
 
 class TicketAssignRequest(StrictRequest):
     action_id: str = Field(min_length=1, max_length=100)
+    expected_version: int = Field(ge=1)
     assignee_id: str = Field(min_length=1, max_length=100)
     role: Literal["quality", "sales", "planner"]
