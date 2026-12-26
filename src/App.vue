@@ -103,6 +103,14 @@ async function publishDraft() {
   }
   finally { publishing.value = false }
 }
+async function disableKnowledge(doc) {
+  if (!isManager.value) return toast('只有管理层可以停用知识版本')
+  try {
+    await backendApi.disableKnowledge(doc.id, doc.version)
+    await refreshBackendState()
+    toast(`已停用 ${doc.id}@${doc.version}，后续检索不会引用该版本`)
+  } catch (error) { toast(`停用知识未完成：${error.message}`) }
+}
 const toastText = ref('')
 const showToast = ref(false)
 const modal = ref('')
@@ -628,7 +636,7 @@ refreshBackendState()
                 <div><span class="scenario-pill">{{ doc.id }}@{{ doc.version }}</span><span class="status-chip success">已发布</span></div>
                 <h3>{{ doc.title }}</h3>
                 <p tabindex="0">{{ doc.body }}</p>
-                <small>{{ doc.visibility === 'internal' ? '内部可见' : '公开知识' }} · {{ doc.imported ? '文件导入' : 'AI 生成示例' }}</small>
+                <div class="knowledge-card-actions"><small>{{ doc.visibility === 'internal' ? '内部可见' : '公开知识' }} · {{ doc.imported ? '文件导入' : 'AI 生成示例' }}</small><button v-if="isManager" class="button button-secondary" @click="disableKnowledge(doc)">停用版本</button></div>
               </article>
             </div>
             <p v-if="backendReady && !publishedKnowledge.length" class="empty-note">没有符合条件的已发布知识。</p>

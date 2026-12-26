@@ -438,6 +438,15 @@ class AuthTests(unittest.TestCase):
         self.assertEqual(self.admin.post(path).status_code, 409)
         logs = self.admin.get(self.prefix + "/audit-logs?resource_type=knowledge").json()
         self.assertEqual(logs["items"][0]["action_type"], "knowledge_published")
+        versions = self.admin.get(self.prefix + f"/knowledge/documents/{doc['id']}/versions")
+        self.assertEqual(versions.status_code, 200, versions.text)
+        self.assertEqual(versions.json()["items"][0]["status"], "published")
+        disabled = self.admin.post(self.prefix + f"/knowledge/documents/{doc['id']}/versions/{doc['version']}:disable")
+        self.assertEqual(disabled.status_code, 200, disabled.text)
+        self.assertEqual(disabled.json()["status"], "disabled")
+        history = self.admin.get(self.prefix + f"/knowledge/documents/{doc['id']}/versions").json()["items"]
+        self.assertEqual(history[0]["status"], "disabled")
+        self.assertEqual(self.admin.post(self.prefix + f"/knowledge/documents/{doc['id']}/versions/{doc['version']}:disable").status_code, 409)
 
     def test_assignee_list_and_evaluation_membership(self):
         client = self.client()

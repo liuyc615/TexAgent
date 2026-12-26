@@ -18,6 +18,10 @@ export const backendApi = {
     }
     return result
   },
+  async disableKnowledge(documentId, version) {
+    const batchId = this.ensureBatch()
+    return request(`/batches/${batchId}/knowledge/documents/${encodeURIComponent(documentId)}/versions/${version}:disable`, { method: 'POST' })
+  },
   async getAssignees() {
     return request('/batches/' + this.ensureBatch() + '/assignees')
   },

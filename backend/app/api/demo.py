@@ -212,7 +212,12 @@ def knowledge_documents(batch_id: UUID, page: int = 1, page_size: int = 20, acto
 
 @router.get("/batches/{batch_id}/knowledge/documents/{document_id}/versions", summary="查询知识文档版本")
 def knowledge_versions(batch_id: UUID, document_id: str, actor: Actor = Depends(require("knowledge:read")), db: Session = Depends(get_db)) -> dict:
-    rows = db.scalars(select(KnowledgeVersion).where(KnowledgeVersion.batch_id == batch_id, KnowledgeVersion.document_id == document_id, knowledge_filter(actor)).order_by(KnowledgeVersion.version.desc())).all()
+    stmt = select(KnowledgeVersion).where(
+        KnowledgeVersion.batch_id == batch_id, KnowledgeVersion.document_id == document_id,
+    )
+    if actor.user.role != "manager":
+        stmt = stmt.where(knowledge_filter(actor))
+    rows = db.scalars(stmt.order_by(KnowledgeVersion.version.desc())).all()
     return {"items": [{"version": r.version, "status": r.status, "visibility": r.visibility, "valid_from": r.valid_from, "valid_to": r.valid_to, "body": r.body} for r in rows]}
 
 
@@ -418,5 +423,24 @@ def publish(batch_id: UUID, document_id: str, version: int, actor: Actor = Depen
     row.status = "published"
     record(db, actor, "knowledge_published", "knowledge", row.id,
            {"visibility": row.visibility, "replaced_versions": replaced})
+    db.commit()
+    return {"document_id": document_id, "version": version, "status": row.status}
+
+
+@router.post("/batches/{batch_id}/knowledge/documents/{document_id}/versions/{version}:disable", summary="停用知识版本")
+def disable_knowledge_version(batch_id: UUID, document_id: str, version: int,
+                              actor: Actor = Depends(require("knowledge:publish")),
+                              db: Session = Depends(get_db)) -> dict:
+    row = db.scalar(select(KnowledgeVersion).where(
+        KnowledgeVersion.batch_id == batch_id, KnowledgeVersion.document_id == document_id,
+        KnowledgeVersion.version == version,
+    ).with_for_update())
+    if not row:
+        raise HTTPException(404, {"code": "NOT_FOUND", "message": "未找到该知识版本"})
+    if row.status != "published":
+        raise HTTPException(409, {"code": "INVALID_VERSION", "message": "只能停用已发布的知识版本"})
+    row.status = "disabled"
+    record(db, actor, "knowledge_disabled", "knowledge", row.id,
+           {"visibility": row.visibility, "version": row.version})
     db.commit()
     return {"document_id": document_id, "version": version, "status": row.status}
