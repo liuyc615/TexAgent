@@ -162,6 +162,7 @@ def search(
 ) -> SearchResult:
     """The caller authorizes the batch and scope. Each call searches one visibility only."""
     result = SearchResult(settings.knowledge_top_k if top_k is None else top_k)
+    clock = getattr(batch, "clock_now", batch.initial_time)
     # Keep the full version body off the wire for documents with many chunks.
     stmt = select(
         KnowledgeVersion, KnowledgeDocument, KnowledgeChunk,
@@ -180,8 +181,8 @@ def search(
     ).where(
         KnowledgeChunk.color_code.is_(None) | (KnowledgeChunk.color_code == color_code),
         KnowledgeVersion.batch_id == batch.id, KnowledgeVersion.status == "published",
-        KnowledgeVersion.visibility == scope, KnowledgeVersion.valid_from <= batch.initial_time,
-        KnowledgeVersion.valid_to.is_(None) | (KnowledgeVersion.valid_to >= batch.initial_time),
+        KnowledgeVersion.visibility == scope, KnowledgeVersion.valid_from <= clock,
+        KnowledgeVersion.valid_to.is_(None) | (KnowledgeVersion.valid_to >= clock),
         KnowledgeVersion.product_id.is_(None) | (KnowledgeVersion.product_id == product_id),
     ).order_by(
         KnowledgeVersion.product_id.is_(None), KnowledgeDocument.id, KnowledgeVersion.version.desc(),

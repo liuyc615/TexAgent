@@ -47,6 +47,22 @@ const activeView = computed({
 const currentRole = ref(me.role)
 const selectedId = ref('V03')
 const searchText = ref('')
+const notices = ref([])
+const workspaceBusy = ref(false)
+const advanceMinutes = ref(30)
+const policy = reactive({})
+async function updateWorkspace(changes) {
+  if (workspaceBusy.value) return
+  workspaceBusy.value = true
+  try {
+    await submit('/batches/' + me.batch_id + '/workspace', {
+      ...changes, action_id: crypto.randomUUID(), expected_version: policy.version,
+    })
+    await refreshBackendState()
+    toast('演示设置已更新')
+  } catch (error) { toast(error.message) }
+  finally { workspaceBusy.value = false }
+}
 const ticketSearch = ref('')
 const ticketStatusFilter = ref('all')
 const customerSearch = ref('')
@@ -237,13 +253,15 @@ async function refreshBackendState() {
     ])
     const items = await Promise.all((queue?.items || []).map(loadConversation))
     Object.assign(template, batch)
+    Object.assign(policy, batch.workspace)
+    notices.value = (await request('/batches/' + me.batch_id + '/notifications')).items
     template.knowledge = knowledge.items.map((doc) => ({ ...doc, id: doc.document_id }))
     template.users = assignees?.items || []
     knowledgeDrafts.value = drafts?.items || []
     template.customers = [...new Map(items.filter((i) => i.customer).map((i) => [i.customer.id, i.customer])).values()]
     template.orders = [...new Map(items.flatMap((i) => i.orders).map((o) => [o.id, o])).values()]
     conversations.splice(0, conversations.length, ...items)
-    simulatedNow.value = Math.max(Date.parse(batch.initial_time), ...items.map((i) => Date.parse(i.time)))
+    simulatedNow.value = Math.max(Date.parse(batch.clock_now), ...items.map((i) => Date.parse(i.time)))
     backendOverview.value = overview
     backendAIConfig.value = config
     newTickets.length = historyTickets.length = 0
@@ -548,7 +566,7 @@ refreshBackendState()
     </aside>
 
     <main class="app-main">
-      <header class="topbar"><div class="breadcrumb"><span>工作台</span><span>›</span><strong>{{ currentLabel }}</strong></div><div class="topbar-actions"><label v-if="activeView === 'inbox'" class="global-search"><span>⌕</span><input v-model="searchText" placeholder="搜索当前模拟数据" /></label><span class="mode-chip">模拟数据</span><div class="profile-control" @keydown.esc="profileMenu = false">
+      <header class="topbar"><div class="breadcrumb"><span>工作台</span><span>›</span><strong>{{ currentLabel }}</strong></div><div class="topbar-actions"><label v-if="activeView === 'inbox'" class="global-search"><span>⌕</span><input v-model="searchText" placeholder="搜索当前模拟数据" /></label><button class="mode-chip" @click="activeView = 'tickets'">工单提醒 {{ notices.length }}</button><div class="profile-control" @keydown.esc="profileMenu = false">
           <button class="button button-secondary" :aria-expanded="profileMenu" @click="profileMenu = !profileMenu">{{ me.display_name }} ⌄</button>
           <div v-if="profileMenu" class="account-menu">
             <strong>{{ me.display_name }}</strong><small>{{ roles[me.role] }} · {{ me.scope }}</small>
@@ -628,7 +646,14 @@ refreshBackendState()
           <section class="metrics-grid"><article class="metric-card"><div class="metric-top"><span>演示会话</span></div><div class="metric-value">{{ conversations.length }}</div><div class="metric-foot">本批次固定场景</div></article><article class="metric-card"><div class="metric-top"><span>自动回复</span></div><div class="metric-value">{{ autoReplyCount }}</div><div class="metric-foot">成功写入 Mock 对话</div></article><article class="metric-card"><div class="metric-top"><span>人工接管</span></div><div class="metric-value">{{ takeoverCount }}</div><div class="metric-foot">客服明确接管</div></article><article class="metric-card"><div class="metric-top"><span>本轮新建工单</span></div><div class="metric-value">{{ createdTicketCount }}</div><div class="metric-foot">须客服确认创建</div></article></section>
           <section class="panel module-card"><div class="panel-header"><div><h2>本批次演示路径</h2><span class="subtle-text">不代表企业实际经营数据</span></div></div><div class="module-list"><button v-for="item in conversations" :key="item.id" class="module-row" @click="selectConversation(item.id); activeView = 'inbox'"><span class="scenario-pill">{{ item.scenarioId }}</span><span>{{ item.preview }}</span><span class="status-chip" :class="item.route === 'review' ? 'warning' : 'success'">{{ item.route === 'review' ? '客服审核' : 'Mock 回复' }}</span></button></div></section>
         </template>
-        <template v-else-if="activeView === 'tickets'"><section class="panel module-card"><div class="panel-header"><div><h2>工单列表</h2><span class="subtle-text">{{ isAgent || isManager ? '正式工单只在客服确认后创建' : '只显示分派给本人的工单' }} · {{ visibleTickets.length }} 条</span></div><button class="button button-primary" v-if="isAgent && current" @click="activeView = 'inbox'; openTicketDraft()">从当前会话创建草稿</button></div><div class="list-filters"><input v-model="ticketSearch" class="module-search" type="search" aria-label="搜索工单" placeholder="搜索工单号、标题、客户或负责人" /><select v-model="ticketStatusFilter" aria-label="按工单状态筛选"><option value="all">全部状态</option><option value="pending">待处理</option><option value="assigned">已分派</option><option value="in_progress">处理中</option><option value="awaiting_customer">等待客户</option><option value="resolved">已解决</option><option value="closed">已关闭</option></select></div><div class="ticket-table ticket-table-wide"><div class="ticket-row ticket-head"><span>工单</span><span>客户</span><span>负责人</span><span>状态</span><span>来源</span><span>操作</span></div><div v-for="ticket in visibleTickets" :key="ticket.id" class="ticket-row"><span><b>{{ ticket.id }}</b><button v-if="['resolved','closed'].includes(ticket.status)" class="text-button primary" @click="openCandidate(ticket)">提交知识候选</button><small>{{ ticket.title }}</small><small v-if="ticket.description">{{ ticket.description }}</small></span><span>{{ template.customers.find((item) => item.id === ticket.customer_id)?.name || ticket.customer_id }}</span><span>{{ ticketAssignee(ticket.assigned_to || ticket.assignee_id) }}</span><span><span class="status-chip" :class="ticket.status === 'closed' || ticket.status === 'resolved' ? 'success' : 'warning'">{{ ticketStatus(ticket.status) }}</span></span><span>AI 生成 / Mock</span><span><button v-if="!isAgent && !isManager && ticket.status === 'assigned'" class="text-button primary" @click="processTicket(ticket, 'accept')">接受工单</button><button v-else-if="!isManager && ['in_progress', 'awaiting_customer'].includes(ticket.status)" class="text-button primary" @click="processTicket(ticket, 'resolve')">标记解决</button><button v-else-if="isAgent && ticket.status === 'resolved'" class="text-button primary" @click="processTicket(ticket, 'close')">关闭工单</button><button v-else-if="ticket.status === 'pending' && isAgent" class="text-button primary" @click="openAssign(ticket)">分派</button><span v-else class="subtle-text">—</span></span></div><div v-if="visibleTickets.length === 0" class="empty-note">没有匹配的工单，请更换搜索词或状态筛选。</div></div></section></template>
+        <template v-else-if="activeView === 'tickets'">
+          <details v-if="notices.length" class="panel module-card">
+            <summary>工单提醒 · {{ notices.length }} 条</summary>
+            <button v-for="notice in notices" :key="notice.id" class="module-row" @click="ticketSearch = notice.ticket_id; ticketStatusFilter = 'all'">
+              <span>{{ formatDate(notice.at) }}</span><strong>{{ notice.title || notice.ticket_id }}</strong>
+              <span>{{ { sla_due: '已到期', sla_warning: '距到期 30 分钟', ticket_note: '新增处理记录' }[notice.kind] }}</span>
+            </button>
+          </details><section class="panel module-card"><div class="panel-header"><div><h2>工单列表</h2><span class="subtle-text">{{ isAgent || isManager ? '正式工单只在客服确认后创建' : '只显示分派给本人的工单' }} · {{ visibleTickets.length }} 条</span></div><button class="button button-primary" v-if="isAgent && current" @click="activeView = 'inbox'; openTicketDraft()">从当前会话创建草稿</button></div><div class="list-filters"><input v-model="ticketSearch" class="module-search" type="search" aria-label="搜索工单" placeholder="搜索工单号、标题、客户或负责人" /><select v-model="ticketStatusFilter" aria-label="按工单状态筛选"><option value="all">全部状态</option><option value="pending">待处理</option><option value="assigned">已分派</option><option value="in_progress">处理中</option><option value="awaiting_customer">等待客户</option><option value="resolved">已解决</option><option value="closed">已关闭</option></select></div><div class="ticket-table ticket-table-wide"><div class="ticket-row ticket-head"><span>工单</span><span>客户</span><span>负责人</span><span>状态</span><span>来源</span><span>操作</span></div><div v-for="ticket in visibleTickets" :key="ticket.id" class="ticket-row"><span><b>{{ ticket.id }}</b><button v-if="['resolved','closed'].includes(ticket.status)" class="text-button primary" @click="openCandidate(ticket)">提交知识候选</button><small>{{ ticket.title }}</small><small>{{ ticket.priority }} · {{ formatDate(ticket.sla_due_at) }} 截止</small><small v-if="ticket.description">{{ ticket.description }}</small></span><span>{{ template.customers.find((item) => item.id === ticket.customer_id)?.name || ticket.customer_id }}</span><span>{{ ticketAssignee(ticket.assigned_to || ticket.assignee_id) }}</span><span><span class="status-chip" :class="ticket.status === 'closed' || ticket.status === 'resolved' ? 'success' : 'warning'">{{ ticketStatus(ticket.status) }}</span></span><span>AI 生成 / Mock</span><span><button v-if="!isAgent && !isManager && ticket.status === 'assigned'" class="text-button primary" @click="processTicket(ticket, 'accept')">接受工单</button><button v-else-if="!isManager && ['in_progress', 'awaiting_customer'].includes(ticket.status)" class="text-button primary" @click="processTicket(ticket, 'resolve')">标记解决</button><button v-else-if="isAgent && ticket.status === 'resolved'" class="text-button primary" @click="processTicket(ticket, 'close')">关闭工单</button><button v-else-if="ticket.status === 'pending' && isAgent" class="text-button primary" @click="openAssign(ticket)">分派</button><span v-else class="subtle-text">—</span></span></div><div v-if="visibleTickets.length === 0" class="empty-note">没有匹配的工单，请更换搜索词或状态筛选。</div></div></section></template>
         <template v-else-if="activeView === 'knowledge'">
           <KnowledgeImport v-if="can('knowledge:publish')" :batch-id="me.batch_id" :documents="template.knowledge"
             :drafts="knowledgeDrafts" @saved="savedDrafts" />
@@ -668,6 +693,20 @@ refreshBackendState()
         <template v-else-if="activeView === 'ai'"><section class="panel module-card"><div class="panel-header"><div><h2>AI 模型与演示策略</h2><span class="subtle-text">由服务端统一执行</span></div><span class="mode-chip">{{ modelStatusLabel }}</span></div><div class="config-list"><div class="config-row"><span><strong>后端模型配置</strong><small>{{ modelStatusLabel }}。{{ backendAIConfig?.configured ? '已配置密钥，尚未验证云端连通性。' : '默认使用 Mock 规则，可在后端 .env 中启用 DeepSeek。' }}</small></span></div><div class="config-row"><span><strong>DeepSeek 回复草稿</strong><small>首版自由生成内容需要客服审核。库存回复保持固定数量和更新时间。</small></span><span class="status-chip warning">确认后发送</span></div><div class="config-row"><span><strong>质量、交期、售后和赔付类</strong><small>固定进入客服审核，不允许自动发送</small></span><span class="status-chip warning">人工审核</span></div></div><p class="module-disclaimer">当前页面仅供查看。模型配置由服务端管理。</p></section></template>
         <UserAdmin v-else-if="activeView === 'users' && me.system_access" />
         <section v-else-if="activeView === 'settings'" class="panel module-card">
+          <h2>模拟渠道与权限</h2>
+          <p>网页、企业微信均写入模拟收件箱 · {{ me.scope }}</p>
+          <p>北京时间 {{ formatDate(template.clock_now || template.initial_time) }} · 策略 v{{ policy.version }}</p>
+          <form v-if="can('config:write')" class="modal-body" @submit.prevent="updateWorkspace({high_hours: policy.high_hours, normal_hours: policy.normal_hours})">
+            <h2>新工单 SLA</h2>
+            <label>高优先级及紧急（小时）<input v-model.number="policy.high_hours" type="number" min="1" max="720" required /></label>
+            <label>普通及低优先级（小时）<input v-model.number="policy.normal_hours" type="number" min="1" max="720" required /></label>
+            <button class="button button-primary" :disabled="workspaceBusy">保存时限</button>
+          </form>
+          <form v-if="can('config:write')" class="modal-body" @submit.prevent="updateWorkspace({advance_minutes: advanceMinutes})">
+            <label>推进时间（分钟）<input v-model.number="advanceMinutes" type="number" min="1" max="43200" required /></label>
+            <small>本批次时间只能向前推进，库存、知识有效期和工单提醒会同步更新。</small>
+            <button class="button button-secondary" :disabled="workspaceBusy">推进模拟时钟</button>
+          </form>
           <div class="panel-header"><h2>个人信息</h2><span class="status-chip info">{{ me.demo ? '演示账号' : '密码登录' }}</span></div>
           <div class="settings-grid">
             <div><small>用户名</small><strong>{{ me.username }}</strong></div>

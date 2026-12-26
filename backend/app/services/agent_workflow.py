@@ -311,7 +311,7 @@ def build_workflow(db: Session):
                     result: dict[str, object] = {"kind": "stock", "status": "not_found"}
                 elif batch.configuration.get("evaluation_fault") == "stock_timeout":
                     result = {"kind": "stock", "status": "timeout"}
-                elif row.updated_at < batch.initial_time - timedelta(minutes=max_age):
+                elif row.updated_at < batch.clock_now - timedelta(minutes=max_age):
                     result = {"kind": "stock", "status": "stale"}
                 else:
                     updated_at = row.updated_at.astimezone(ZoneInfo(batch.timezone))

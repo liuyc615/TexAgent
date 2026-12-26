@@ -50,6 +50,18 @@ class DemoBatch(Base):
     configuration: Mapped[dict[str, object]] = mapped_column(JSONB, nullable=False, server_default="{}")
 
 
+    @property
+    def clock_now(self):
+        value = (self.configuration or {}).get("clock_now")
+        return datetime.fromisoformat(value) if value else self.initial_time
+
+    @property
+    def policy(self):
+        return {"normal_hours": 24, "high_hours": 4, "auto_paused": False,
+                "suggest_only": False, "auto_intents": ["stock", "spec", "greeting", "order"],
+                "version": 1, **(self.configuration or {}).get("workspace", {})}
+
+
 class User(Base):
     __tablename__ = "users"
     __table_args__ = (

@@ -179,7 +179,7 @@ def available_inventory(batch_id: UUID, product_id: str | None = None, color_cod
         raise HTTPException(409, detail={"code": "INVENTORY_AMBIGUOUS", "message": "匹配到多个产品或色号，请补充查询条件"})
     row = matches[0]
     max_age = int(batch.configuration.get("policy", {}).get("stock_max_age_minutes", 30))
-    now = batch.initial_time
+    now = batch.clock_now
     if row.updated_at < now - timedelta(minutes=max_age):
         raise HTTPException(409, detail={"code": "INVENTORY_STALE", "message": "库存数据已超过有效时间"})
     return {"available_quantity": row.available_quantity, "updated_at": row.updated_at}
@@ -383,7 +383,7 @@ def knowledge_drafts(batch_id: UUID, actor: Actor = Depends(require("knowledge:p
     ).outerjoin(KnowledgeChunk, (KnowledgeChunk.batch_id == KnowledgeVersion.batch_id)
                 & (KnowledgeChunk.version_id == KnowledgeVersion.id) & (KnowledgeChunk.ordinal == 0))
     .where(KnowledgeVersion.batch_id == batch_id, KnowledgeVersion.status == "draft",
-            KnowledgeVersion.valid_to.is_(None) | (KnowledgeVersion.valid_to >= actor.batch.initial_time)))
+            KnowledgeVersion.valid_to.is_(None) | (KnowledgeVersion.valid_to >= actor.batch.clock_now)))
     return {"items": [{"id": doc.id, "title": doc.title, "body": version.body, "version": version.version,
                        "visibility": version.visibility, "product_id": version.product_id,
                        "category": version.category, "source_type": version.source_type,
@@ -400,8 +400,8 @@ def publish(batch_id: UUID, document_id: str, version: int, actor: Actor = Depen
     ).with_for_update())
     if not row:
         raise HTTPException(404, {"code": "NOT_FOUND", "message": "未找到该知识版本"})
-    if (row.status != "draft" or row.valid_from > actor.batch.initial_time
-            or (row.valid_to and row.valid_to < actor.batch.initial_time)):
+    if (row.status != "draft" or row.valid_from > actor.batch.clock_now
+            or (row.valid_to and row.valid_to < actor.batch.clock_now)):
         raise HTTPException(409, {"code": "INVALID_VERSION", "message": "只能发布有效期内的草稿"})
     if row.source_type == "ticket" and visibility == "public":
         raise HTTPException(409, {"code":"INTERNAL_ONLY", "message":"工单经验仅供内部参考"})

@@ -48,7 +48,7 @@ def ticket_for_update(db: Session, actor: Actor, ticket_id: str) -> Ticket:
 
 
 def knowledge_filter(actor: Actor):
-    clock = actor.batch.initial_time
+    clock = actor.batch.clock_now
     visible = (
         (KnowledgeVersion.status == "published") & (KnowledgeVersion.valid_from <= clock)
         & (KnowledgeVersion.valid_to.is_(None) | (KnowledgeVersion.valid_to >= clock))

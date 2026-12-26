@@ -6,7 +6,7 @@ PERMISSIONS = {
         "conversation:takeover", "message:send", "ticket:create", "ticket:assign",
         "ticket:process", "message:ingest", "run:execute", "inventory:read",
     },
-    "manager": WORKSPACE | {"cost:read", "audit:read", "config:read", "knowledge:publish"},
+    "manager": WORKSPACE | {"config:write", "cost:read", "audit:read", "config:read", "knowledge:publish"},
     "quality": COLLABORATOR,
     "sales": COLLABORATOR,
     "planner": COLLABORATOR,

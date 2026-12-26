@@ -189,6 +189,30 @@ class AuthTests(unittest.TestCase):
         self.assertEqual(self.admin.post(path + ":transition", json=action).status_code, 403)
         self.assertEqual(quality.post(path + ":transition", json=action).status_code, 200)
 
+    def test_sla_once(self):
+        from datetime import datetime
+        _, agent = self.member("agent")
+        path = self.prefix + "/workspace"
+        data = {"action_id": "advance", "expected_version": 1, "advance_minutes": 2}
+        self.assertEqual(agent.post(path, json=data).status_code, 403)
+        start = datetime.fromisoformat(self.admin.post(path, json=data).json()["clock_now"])
+        ticket = agent.post(self.prefix + "/conversations/V03/tickets:confirm", json={
+            "action_id": "high", "confirm": True, "priority": "high"}).json()
+        due = datetime.fromisoformat(ticket["sla_due_at"])
+        self.assertEqual(due - start, timedelta(hours=4))
+        for version, minutes in [(2, 210), (3, 30)]:
+            change = dict(data, action_id=str(version), expected_version=version, advance_minutes=minutes, high_hours=8)
+            self.assertEqual(self.admin.post(path, json=change).status_code, 200)
+            self.assertTrue(self.admin.post(path, json=change).json()["duplicate"])
+            self.assertEqual(len(agent.get(self.prefix + "/notifications").json()["items"]), version-1)
+        detail = agent.get(self.prefix + "/tickets/" + ticket["ticket_id"]).json()
+        self.assertEqual(detail["status"], "pending")
+        self.assertEqual(datetime.fromisoformat(detail["sla_due_at"]), due)
+        self.assertEqual([e["event_type"] for e in detail["events"]], ["created", "sla_warning", "sla_due"])
+        new = agent.post(self.prefix + "/conversations/V03/tickets:confirm", json={
+            "action_id": "second", "confirm": True, "priority": "high"}).json()
+        self.assertEqual(datetime.fromisoformat(new["sla_due_at"]) - due, timedelta(hours=8))
+
     def test_candidate_requires_redaction_and_review(self):
         from app.db.models import Ticket
         _, agent = self.member("agent")

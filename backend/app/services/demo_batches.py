@@ -358,7 +358,7 @@ def batch_response(batch: DemoBatch) -> dict[str, Any]:
         "purpose": batch.purpose,
         "initial_time": batch.initial_time,
         "timezone": batch.timezone,
-        "clock_now": batch.initial_time,
+        "clock_now": batch.clock_now, "workspace": batch.policy,
         "synthetic": batch.is_synthetic,
         "status": batch.status,
     }

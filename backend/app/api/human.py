@@ -17,7 +17,7 @@ from app.db.session import get_db
 from app.dependencies.auth import Actor, current_actor, require
 from app.services.authorization import conversation_for, ticket_for_update, ticket_filter
 from app.schemas import (
-    ActionConfirmRequest, CopilotToggleRequest, TakeoverRequest, TicketAssignRequest,
+    WorkspaceChange, ActionConfirmRequest, CopilotToggleRequest, TakeoverRequest, TicketAssignRequest,
     TicketConfirmRequest, TicketDraftConfirmRequest, TicketDraftCreateRequest,
     TicketDraftVersionRequest, TicketKnowledgeCandidateRequest, TicketTransitionRequest,
 )
@@ -29,8 +29,8 @@ def _operation(actor: Actor, name: str) -> str:
     return f"{name}:{actor.batch.id}:{actor.account.id}"
 
 
-def _ticket_sla_hours(priority: str) -> int:
-    return 4 if priority in {"high", "urgent"} else 24
+def _ticket_sla_hours(batch, priority: str) -> int:
+    return batch.policy["high_hours" if priority in {"high", "urgent"} else "normal_hours"]
 
 
 def _action(actor: Actor, db: Session, operation: str, action_id: str, payload: dict[str, object]) -> IdempotencyRecord | None:
@@ -66,7 +66,7 @@ def _audit(
         action_type=action_type,
         resource_type=resource_type,
         resource_id=resource_id,
-        result=result,
+        result=result, created_at=actor.batch.clock_now,
         details=details or {},
     ))
 
@@ -75,14 +75,14 @@ def _ticket_event(
     db: Session, ticket: Ticket, actor: Actor, event_type: str, *,
     from_status: str | None = None, to_status: str | None = None,
     note: str | None = None, evidence_refs: list[str] | None = None,
-    details: dict[str, object] | None = None,
+    details: dict[str, object] | None = None, created_at=None,
 ) -> TicketEvent:
     last = db.scalar(select(func.max(TicketEvent.sequence_no)).where(
         TicketEvent.batch_id == ticket.batch_id, TicketEvent.ticket_id == ticket.id,
     )) or 0
     event = TicketEvent(
         batch_id=ticket.batch_id, id=f"TE-{uuid4().hex[:12]}", ticket_id=ticket.id,
-        sequence_no=last + 1, event_type=event_type, from_status=from_status,
+        created_at=created_at or actor.batch.clock_now, sequence_no=last + 1, event_type=event_type, from_status=from_status,
         to_status=to_status, actor_id=actor.user.id, actor_role=actor.user.role,
         note=note, evidence_refs=evidence_refs or [], details=details or {},
     )
@@ -185,7 +185,7 @@ def send_reply(batch_id: UUID, run_id: str, body: ActionConfirmRequest, actor: A
     if not content:
         raise HTTPException(409, detail={"code": "DRAFT_EMPTY", "message": "没有可发送的回复草稿"})
     latest_message = db.scalar(select(Message).where(Message.batch_id == batch_id, Message.conversation_id == conversation.id).order_by(Message.created_at.desc()).limit(1))
-    message_created_at = latest_message.created_at + timedelta(microseconds=1) if latest_message else batch.initial_time
+    message_created_at = latest_message.created_at + timedelta(microseconds=1) if latest_message else batch.clock_now
     message_id = f"MSG-{uuid4().hex[:12]}"
     db.add(Message(batch_id=batch_id, id=message_id, conversation_id=conversation.id, channel=conversation.channel, channel_account=conversation.channel_account, source_message_id=body.action_id, direction="outbound", status="sent", content=content, attachment_refs=[], created_at=message_created_at))
     # A reviewed one-off reply returns a pending review conversation to AI.
@@ -220,7 +220,7 @@ def send_human_message(batch_id: UUID, conversation_id: str, body: ActionConfirm
     if existing and existing.resource_id != "pending":
         return {"outbound_message_id": existing.resource_id, "outbound_status": "sent", "owner_mode": conversation.owner_mode, "duplicate": True, "current_message_version": conversation.current_message_version}
     latest_message = db.scalar(select(Message).where(Message.batch_id == batch_id, Message.conversation_id == conversation.id).order_by(Message.created_at.desc()).limit(1))
-    message_created_at = latest_message.created_at + timedelta(microseconds=1) if latest_message else batch.initial_time
+    message_created_at = latest_message.created_at + timedelta(microseconds=1) if latest_message else batch.clock_now
     message_id = f"MSG-{uuid4().hex[:12]}"
     db.add(Message(batch_id=batch_id, id=message_id, conversation_id=conversation.id, channel=conversation.channel, channel_account=conversation.channel_account, source_message_id=body.action_id, direction="outbound", status="sent", content=body.body, attachment_refs=[], created_at=message_created_at))
     conversation.status = "waiting_customer"
@@ -386,6 +386,7 @@ def confirm_ticket_draft(batch_id: UUID, draft_id: str, body: TicketDraftConfirm
         Message.batch_id == batch_id, Message.conversation_id == conversation.id,
         Message.direction == "inbound",
     ).order_by(Message.created_at.desc()).limit(1))
+    db.refresh(actor.batch, with_for_update={"read": True})
     ticket = Ticket(
         batch_id=batch_id, id=f"TK-{uuid4().hex[:10].upper()}", conversation_id=conversation.id,
         message_id=latest_message.id if latest_message else draft.message_id, customer_id=draft.customer_id,
@@ -393,8 +394,8 @@ def confirm_ticket_draft(batch_id: UUID, draft_id: str, body: TicketDraftConfirm
         customer_text=latest_message.content if latest_message else "", title=version.title,
         description=version.description, agent_id=actor.user.id, priority=version.priority,
         status="pending", assigned_to=None,
-        sla_due_at=actor.batch.initial_time + timedelta(hours=_ticket_sla_hours(version.priority)),
-        created_at=actor.batch.initial_time, source_type="created",
+        sla_due_at=actor.batch.clock_now + timedelta(hours=_ticket_sla_hours(actor.batch, version.priority)),
+        created_at=actor.batch.clock_now, source_type="created",
     )
     db.add(ticket)
     db.flush()
@@ -445,7 +446,8 @@ def confirm_ticket(batch_id: UUID, conversation_id: str, body: TicketConfirmRequ
             if body.order_id:
                 raise HTTPException(404, {"code": "ORDER_UNAVAILABLE", "message": "当前客户没有可关联的订单"})
             order_id = None
-    ticket = Ticket(batch_id=batch_id, id=f"TK-{uuid4().hex[:10].upper()}", conversation_id=conversation.id, message_id=latest_message.id if latest_message else "", customer_id=conversation.customer_id, contact_id=conversation.contact_id, order_id=order_id, channel=conversation.channel, customer_text=body.customer_text or (latest_message.content if latest_message else ""), title=body.title, description=body.description, agent_id=actor.user.id, priority=body.priority, status="pending", assigned_to=None, sla_due_at=batch.initial_time + timedelta(hours=_ticket_sla_hours(body.priority)), created_at=batch.initial_time, source_type="created")
+    db.refresh(actor.batch, with_for_update={"read": True})
+    ticket = Ticket(batch_id=batch_id, id=f"TK-{uuid4().hex[:10].upper()}", conversation_id=conversation.id, message_id=latest_message.id if latest_message else "", customer_id=conversation.customer_id, contact_id=conversation.contact_id, order_id=order_id, channel=conversation.channel, customer_text=body.customer_text or (latest_message.content if latest_message else ""), title=body.title, description=body.description, agent_id=actor.user.id, priority=body.priority, status="pending", assigned_to=None, sla_due_at=batch.clock_now + timedelta(hours=_ticket_sla_hours(batch, body.priority)), created_at=batch.clock_now, source_type="created")
     db.add(ticket)
     conversation.owner_mode = "human"
     conversation.assignee_id = actor.user.id
@@ -562,7 +564,7 @@ def create_ticket_knowledge_candidate(batch_id: UUID, ticket_id: str, body: Tick
     db.flush()
     version = KnowledgeVersion(
         batch_id=batch_id, id=f"{document_id}@1", document_id=document_id, version=1,
-        product_id=None, visibility="internal", status="draft", valid_from=actor.batch.initial_time,
+        product_id=None, visibility="internal", status="draft", valid_from=actor.batch.clock_now,
         valid_to=None, body=body_text, category="case", source_type="ticket",
         source_ticket_id=ticket.id,
     )
@@ -579,3 +581,55 @@ def create_ticket_knowledge_candidate(batch_id: UUID, ticket_id: str, body: Tick
            details={"ticket_id": ticket.id, "status": "draft"})
     db.commit()
     return {"document_id": document_id, "version": 1, "status": "draft", "source_ticket_id": ticket.id, "duplicate": False}
+
+
+@router.post("/batches/{batch_id}/workspace", summary="修改演示策略或推进模拟时间")
+def update_workspace(batch_id: UUID, body: WorkspaceChange, actor: Actor = Depends(require("config:write")),
+                     db: Session = Depends(get_db)) -> dict:
+    batch = actor.batch
+    db.refresh(batch, with_for_update=True)
+    previous = batch.policy
+    if _action(actor, db, "workspace", body.action_id, body.model_dump()):
+        return {"workspace": previous, "clock_now": batch.clock_now, "duplicate": True}
+    if previous["version"] != body.expected_version:
+        raise HTTPException(409, {"code": "POLICY_CHANGED", "message": "设置已更新，请刷新后重试"})
+    changes = body.model_dump(exclude_none=True, exclude={"expected_version", "action_id", "advance_minutes"})
+    policy = {**previous, **changes, "version": body.expected_version + 1}
+    before = batch.clock_now
+    now = before + timedelta(minutes=body.advance_minutes)
+    batch.configuration = {**batch.configuration, "workspace": policy, "clock_now": now.isoformat()}
+    if now > before:
+        tickets = db.scalars(select(Ticket).where(
+            Ticket.batch_id == batch_id, Ticket.source_type == "created",
+            Ticket.status.not_in(["resolved", "closed"]), Ticket.sla_due_at > before,
+            Ticket.sla_due_at <= now + timedelta(minutes=30),
+        ).order_by(Ticket.id).with_for_update())
+        for ticket in tickets:
+            for kind, minutes in (("sla_warning", 30), ("sla_due", 0)):
+                at = ticket.sla_due_at - timedelta(minutes=minutes)
+                if before < at <= now:
+                    _ticket_event(db, ticket, actor, kind, created_at=at,
+                                  details={"assignee_id": ticket.assigned_to, "agent_id": ticket.agent_id})
+                    db.flush()
+    record = db.scalar(select(IdempotencyRecord).where(
+        IdempotencyRecord.operation == _operation(actor, "workspace"), IdempotencyRecord.key == body.action_id))
+    record.resource_id = str(policy["version"])
+    _audit(db, batch_id=batch_id, action_id=body.action_id, actor=actor, action_type="workspace",
+           resource_type="batch", resource_id=str(batch_id), result="succeeded",
+           details={"previous": previous, "new": policy, "minutes": body.advance_minutes})
+    db.commit()
+    return {"workspace": policy, "clock_now": now, "duplicate": False}
+
+
+@router.get("/batches/{batch_id}/notifications", summary="授权范围内的工单提醒")
+def notifications(batch_id: UUID, actor: Actor = Depends(require("ticket:read")), db: Session = Depends(get_db)):
+    query = select(TicketEvent, Ticket).join(Ticket, (Ticket.batch_id == TicketEvent.batch_id)
+        & (Ticket.id == TicketEvent.ticket_id)).where(
+        Ticket.batch_id == batch_id, ticket_filter(actor),
+        TicketEvent.event_type.in_(["sla_warning", "sla_due", "ticket_note"]),
+    )
+    if actor.user.role not in {"agent", "manager"}:
+        query = query.where(TicketEvent.details["assignee_id"].astext == actor.user.id)
+    return {"items": [{"id": event.id, "ticket_id": ticket.id, "title": ticket.title,
+                       "kind": event.event_type, "at": event.created_at, "status": ticket.status}
+                      for event, ticket in db.execute(query.order_by(TicketEvent.created_at.desc()).limit(100))]}

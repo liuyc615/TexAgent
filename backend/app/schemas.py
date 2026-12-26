@@ -266,3 +266,14 @@ class TicketAssignRequest(StrictRequest):
     expected_version: int = Field(ge=1)
     assignee_id: str = Field(min_length=1, max_length=100)
     role: Literal["quality", "sales", "planner"]
+
+
+class WorkspaceChange(StrictRequest):
+    action_id: str = Field(min_length=1, max_length=100)
+    expected_version: int = Field(ge=1)
+    advance_minutes: int = Field(default=0, ge=0, le=43200)
+    high_hours: int | None = Field(default=None, ge=1, le=720)
+    normal_hours: int | None = Field(default=None, ge=1, le=720)
+    suggest_only: bool | None = None
+    auto_paused: bool | None = None
+    auto_intents: list[Literal["stock", "spec", "greeting", "order"]] | None = None
