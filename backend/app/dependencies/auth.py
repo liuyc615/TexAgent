@@ -1,0 +1,80 @@
+from dataclasses import dataclass
+from uuid import UUID
+
+from fastapi import Depends, HTTPException, Request
+from fastapi.security import APIKeyCookie
+from sqlalchemy import select
+from sqlalchemy.orm import Session
+
+from app.core.permissions import permissions
+from app.core.security import COOKIE, check_write, demo_enabled, digest, now
+from app.db.models import Account, DemoBatch, LoginSession, Membership, User
+from app.db.session import get_db
+
+
+@dataclass(frozen=True)
+class Actor:
+    account: Account
+    user: User
+    batch: DemoBatch
+    session: LoginSession
+
+    @property
+    def grants(self) -> set[str]:
+        return permissions(self.user.role, self.user.system_access)
+
+    def require(self, permission: str) -> None:
+        if permission not in self.grants:
+            raise HTTPException(403, {"code": "FORBIDDEN", "message": "当前账号没有此操作权限"})
+
+
+def unauthorized() -> HTTPException:
+    return HTTPException(401, {"code": "UNAUTHENTICATED", "message": "请重新登录"})
+
+
+def identity(db: Session, account: Account, session: LoginSession, batch_id: UUID | None = None) -> Actor:
+    query = (
+        select(User, DemoBatch)
+        .join(Membership, (User.batch_id == Membership.batch_id) & (User.id == Membership.user_id))
+        .join(DemoBatch, User.batch_id == DemoBatch.id)
+        .where(Membership.account_id == account.id, User.active, DemoBatch.status == "active")
+    )
+    if batch_id is None:
+        query = query.where(DemoBatch.purpose == "demo").order_by(DemoBatch.created_at.asc())
+    else:
+        query = query.where(DemoBatch.id == batch_id)
+    row = db.execute(query.limit(1)).first()
+    if not row:
+        if batch_id is None:
+            raise unauthorized()
+        raise HTTPException(403, {"code": "BATCH_FORBIDDEN", "message": "无权访问此批次"})
+    return Actor(account, row[0], row[1], session)
+
+
+session_cookie = APIKeyCookie(name=COOKIE, scheme_name="Session", auto_error=False)
+
+
+def current_actor(request: Request, db: Session = Depends(get_db),
+                  token: str | None = Depends(session_cookie)) -> Actor:
+    if not token:
+        raise unauthorized()
+    session = db.get(LoginSession, digest(token))
+    if not session or session.revoked_at or session.expires_at <= now():
+        raise unauthorized()
+    account = db.get(Account, session.account_id)
+    if not account or not account.active or (not account.password_hash and not demo_enabled(request)):
+        raise unauthorized()
+    check_write(request, session.csrf_token)
+    raw = request.path_params.get("batch_id")
+    try:
+        batch_id = UUID(str(raw)) if raw else None
+    except ValueError:
+        raise HTTPException(422, {"code": "INVALID_BATCH", "message": "批次格式错误"}) from None
+    return identity(db, account, session, batch_id)
+
+
+def require(permission: str):
+    def authorized(actor: Actor = Depends(current_actor)) -> Actor:
+        actor.require(permission)
+        return actor
+    return authorized

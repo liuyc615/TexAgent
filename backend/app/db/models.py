@@ -1,4 +1,5 @@
 from datetime import date, datetime
+from decimal import Decimal
 from uuid import UUID, uuid4
 
 from sqlalchemy import (
@@ -6,9 +7,11 @@ from sqlalchemy import (
     CheckConstraint,
     Date,
     DateTime,
+    ForeignKey,
     ForeignKeyConstraint,
     Index,
     Integer,
+    LargeBinary,
     Numeric,
     String,
     Text,
@@ -74,6 +77,41 @@ class User(Base):
         DateTime(timezone=True), nullable=False, server_default=func.now()
     )
     row_version: Mapped[int] = mapped_column(Integer, nullable=False, server_default="1")
+
+
+class Account(Base):
+    __tablename__ = "accounts"
+
+    id: Mapped[UUID] = mapped_column(PGUUID, primary_key=True, default=uuid4)
+    username: Mapped[str] = mapped_column(String(64), unique=True)
+    # Demo identities have no password and can only use the local demo endpoint.
+    password_hash: Mapped[str | None] = mapped_column(String)
+    active: Mapped[bool] = mapped_column(Boolean, server_default=text("true"))
+    last_login_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    failures: Mapped[int] = mapped_column(Integer, server_default="0")
+    locked_until: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+
+
+class Membership(Base):
+    __tablename__ = "account_memberships"
+    __table_args__ = (
+        ForeignKeyConstraint(["batch_id", "user_id"], ["users.batch_id", "users.id"], ondelete="CASCADE"),
+        UniqueConstraint("batch_id", "user_id"),
+    )
+
+    account_id: Mapped[UUID] = mapped_column(ForeignKey("accounts.id", ondelete="CASCADE"), primary_key=True)
+    batch_id: Mapped[UUID] = mapped_column(PGUUID, primary_key=True)
+    user_id: Mapped[str] = mapped_column(String)
+
+
+class LoginSession(Base):
+    __tablename__ = "sessions"
+
+    token_hash: Mapped[str] = mapped_column(String(64), primary_key=True)
+    account_id: Mapped[UUID] = mapped_column(ForeignKey("accounts.id", ondelete="CASCADE"), index=True)
+    csrf_token: Mapped[str] = mapped_column(String(64))
+    expires_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), index=True)
+    revoked_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
 
 
 class Customer(Base):
@@ -207,13 +245,62 @@ class KnowledgeVersion(Base):
     embedding_model: Mapped[str | None] = mapped_column(String)
 
 
+class KnowledgeImport(Base):
+    __tablename__ = "knowledge_imports"
+    __table_args__ = (
+        ForeignKeyConstraint(["batch_id"], ["demo_batches.id"], ondelete="CASCADE"),
+        UniqueConstraint("batch_id", "created_by", "action_id", name="uq_import_action"),
+        Index("ix_import_hash", "batch_id", "file_sha256"),
+    )
+
+    batch_id: Mapped[UUID] = mapped_column(PGUUID(as_uuid=True), primary_key=True)
+    id: Mapped[str] = mapped_column(String, primary_key=True)
+    action_id: Mapped[str] = mapped_column(String)
+    created_by: Mapped[str] = mapped_column(String)
+    original_name: Mapped[str] = mapped_column(String)
+    original: Mapped[bytes] = mapped_column(LargeBinary, deferred=True)
+    file_sha256: Mapped[str] = mapped_column(String(64))
+    request_hash: Mapped[str] = mapped_column(String(64))
+    preview_hash: Mapped[str] = mapped_column(String(64))
+    manifest: Mapped[dict] = mapped_column(JSONB)
+    status: Mapped[str] = mapped_column(String)
+    confirmation: Mapped[dict | None] = mapped_column(JSONB)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+
+
+class KnowledgeChunk(Base):
+    __tablename__ = "knowledge_chunks"
+    __table_args__ = (
+        ForeignKeyConstraint(["batch_id", "version_id"],
+                             ["knowledge_versions.batch_id", "knowledge_versions.id"], ondelete="CASCADE"),
+        ForeignKeyConstraint(["batch_id", "import_id"],
+                             ["knowledge_imports.batch_id", "knowledge_imports.id"], ondelete="CASCADE"),
+        UniqueConstraint("batch_id", "version_id", "ordinal", name="uq_chunk_ordinal"),
+        CheckConstraint("ordinal >= 0 AND start_char >= 0 AND end_char > start_char", name="ck_chunk_span"),
+    )
+
+    batch_id: Mapped[UUID] = mapped_column(PGUUID(as_uuid=True), primary_key=True)
+    id: Mapped[str] = mapped_column(String, primary_key=True)
+    version_id: Mapped[str] = mapped_column(String)
+    import_id: Mapped[str] = mapped_column(String)
+    ordinal: Mapped[int] = mapped_column(Integer)
+    section_path: Mapped[str] = mapped_column(Text)
+    color_code: Mapped[str | None] = mapped_column(String)
+    start_char: Mapped[int] = mapped_column(Integer)
+    end_char: Mapped[int] = mapped_column(Integer)
+    text: Mapped[str] = mapped_column(Text)
+    source_spans: Mapped[list] = mapped_column(JSONB)
+    embedding: Mapped[list[float] | None] = mapped_column(Vector(512))
+    embedding_model: Mapped[str | None] = mapped_column(String)
+
+
 class Conversation(Base):
     __tablename__ = "conversations"
     __table_args__ = (
         ForeignKeyConstraint(["batch_id", "customer_id"], ["customers.batch_id", "customers.id"]),
         ForeignKeyConstraint(["batch_id", "contact_id"], ["contacts.batch_id", "contacts.id"]),
         CheckConstraint("status IN ('new', 'ai_processing', 'pending_agent', 'agent_processing', 'waiting_customer', 'closed')", name="ck_conversations_status"),
-        CheckConstraint("owner_mode IN ('ai', 'pending_takeover', 'human')", name="ck_conversations_owner_mode"),
+        CheckConstraint("owner_mode IN ('ai', 'pending_takeover', 'human_copilot', 'human')", name="ck_conversations_owner_mode"),
         Index("ix_conversations_batch_status_owner_last", "batch_id", "status", "owner_mode", "last_message_at"),
     )
 
@@ -227,6 +314,7 @@ class Conversation(Base):
     owner_mode: Mapped[str] = mapped_column(String, nullable=False, server_default="ai")
     assignee_id: Mapped[str | None] = mapped_column(String)
     current_message_version: Mapped[int] = mapped_column(Integer, nullable=False, server_default="0")
+    pending_context: Mapped[dict[str, object]] = mapped_column(JSONB, nullable=False, server_default="{}")
     last_message_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, server_default=func.now())
 
@@ -275,10 +363,13 @@ class Ticket(Base):
     order_id: Mapped[str | None] = mapped_column(String)
     channel: Mapped[str] = mapped_column(String, nullable=False)
     customer_text: Mapped[str] = mapped_column(Text, nullable=False)
+    title: Mapped[str | None] = mapped_column(String)
+    description: Mapped[str | None] = mapped_column(Text)
     agent_id: Mapped[str] = mapped_column(String, nullable=False)
     priority: Mapped[str] = mapped_column(String, nullable=False)
     status: Mapped[str] = mapped_column(String, nullable=False)
     assigned_to: Mapped[str | None] = mapped_column(String)
+    row_version: Mapped[int] = mapped_column(Integer, nullable=False, server_default="1")
     sla_due_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
     source_type: Mapped[str] = mapped_column(String, nullable=False, server_default="fixture")
@@ -347,7 +438,9 @@ class AiRun(Base):
     model_metadata: Mapped[dict[str, object]] = mapped_column(JSONB, nullable=False, server_default="{}")
     input_tokens: Mapped[int] = mapped_column(Integer, nullable=False, server_default="0")
     output_tokens: Mapped[int] = mapped_column(Integer, nullable=False, server_default="0")
+    # Legacy USD field retained without reinterpreting historical rows.
     estimated_cost: Mapped[float] = mapped_column(Numeric(12, 6), nullable=False, server_default="0")
+    estimated_cost_cny: Mapped[Decimal | None] = mapped_column(Numeric(18, 12))
     duration_ms: Mapped[int] = mapped_column(Integer, nullable=False, server_default="0")
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, server_default=func.now())
 

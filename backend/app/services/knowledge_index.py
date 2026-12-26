@@ -1,12 +1,25 @@
 import argparse
+import math
 from uuid import UUID
 
 from sqlalchemy import select
 
 from app.core.config import get_settings
-from app.db.models import DemoBatch, KnowledgeDocument, KnowledgeVersion
+from app.db.models import DemoBatch, KnowledgeChunk, KnowledgeDocument, KnowledgeVersion
 from app.db.session import SessionLocal
 from app.services.embeddings import encode_texts
+
+
+def prepare_chunks(chunks: list[KnowledgeChunk], title: str) -> None:
+    texts = ["\n".join(s for s in (title, c.section_path, c.text) if s) for c in chunks]
+    vectors = encode_texts(texts)
+    if not vectors or len(vectors) != len(chunks) or any(
+        len(v) != 512 or not all(map(math.isfinite, v)) or not any(v) for v in vectors
+    ):
+        raise RuntimeError("本地向量模型不可用或片段编码不完整。")
+    for chunk, vector in zip(chunks, vectors, strict=True):
+        chunk.embedding = vector
+        chunk.embedding_model = get_settings().embedding_model
 
 
 def index_batch(batch_id: UUID) -> int:
@@ -20,11 +33,20 @@ def index_batch(batch_id: UUID) -> int:
             .where(KnowledgeVersion.batch_id == batch_id, KnowledgeVersion.status == "published")
             .order_by(KnowledgeVersion.document_id, KnowledgeVersion.version)
         ).all()
+        templates = []
+        for version, doc in rows:
+            chunks = list(db.scalars(select(KnowledgeChunk).where(
+                KnowledgeChunk.batch_id == batch_id, KnowledgeChunk.version_id == version.id,
+            ).order_by(KnowledgeChunk.ordinal)))
+            if chunks:
+                prepare_chunks(chunks, doc.title)
+            else:
+                templates.append((version, doc))
         model_name = get_settings().embedding_model
-        vectors = encode_texts([f"{doc.title}\n{version.body}" for version, doc in rows])
+        vectors = encode_texts([f"{doc.title}\n{version.body}" for version, doc in templates]) if templates else []
         if vectors is None:
             raise RuntimeError("本地 BGE 模型不可用。配置 EMBEDDING_MODE=local、EMBEDDING_MODEL_PATH，并安装 local-embeddings 可选依赖")
-        for (version, _), vector in zip(rows, vectors, strict=True):
+        for (version, _), vector in zip(templates, vectors, strict=True):
             version.embedding = vector
             version.embedding_model = model_name
         db.commit()

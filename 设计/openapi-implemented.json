@@ -1,11 +1,322 @@
 {
   "openapi": "3.1.0",
   "info": {
-    "title": "TexAgent API",
+    "title": "TexAgentApi",
     "description": "AI-generated demo data only. Mock mode is enabled by default.",
     "version": "0.1.0"
   },
   "paths": {
+    "/api/v1/auth/options": {
+      "get": {
+        "tags": [
+          "登录与个人账号"
+        ],
+        "summary": "Options",
+        "operationId": "options_api_v1_auth_options_get",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/me": {
+      "get": {
+        "tags": [
+          "登录与个人账号"
+        ],
+        "summary": "Profile",
+        "operationId": "profile_api_v1_me_get",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "Session": []
+          }
+        ]
+      }
+    },
+    "/api/v1/auth/login": {
+      "post": {
+        "tags": [
+          "登录与个人账号"
+        ],
+        "summary": "Login",
+        "operationId": "login_api_v1_auth_login_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/Login"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/auth/demo": {
+      "post": {
+        "tags": [
+          "登录与个人账号"
+        ],
+        "summary": "Demo",
+        "operationId": "demo_api_v1_auth_demo_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/DemoLogin"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/auth/logout": {
+      "post": {
+        "tags": [
+          "登录与个人账号"
+        ],
+        "summary": "Logout",
+        "operationId": "logout_api_v1_auth_logout_post",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "Session": []
+          }
+        ]
+      }
+    },
+    "/api/v1/auth/password": {
+      "post": {
+        "tags": [
+          "登录与个人账号"
+        ],
+        "summary": "Change Password",
+        "operationId": "change_password_api_v1_auth_password_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ChangePassword"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "Session": []
+          }
+        ]
+      }
+    },
+    "/api/v1/users": {
+      "get": {
+        "tags": [
+          "用户管理"
+        ],
+        "summary": "Users",
+        "operationId": "users_api_v1_users_get",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "Session": []
+          }
+        ]
+      },
+      "post": {
+        "tags": [
+          "用户管理"
+        ],
+        "summary": "Create User",
+        "operationId": "create_user_api_v1_users_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/NewAccount"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "Session": []
+          }
+        ]
+      }
+    },
+    "/api/v1/users/{account_id}": {
+      "patch": {
+        "tags": [
+          "用户管理"
+        ],
+        "summary": "Update User",
+        "operationId": "update_user_api_v1_users__account_id__patch",
+        "security": [
+          {
+            "Session": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "account_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "title": "Account Id"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/Access"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/health/live": {
       "get": {
         "tags": [
@@ -63,6 +374,11 @@
         ],
         "summary": "创建隔离的模拟数据批次",
         "operationId": "post_batch_api_v1_demo_batches_post",
+        "security": [
+          {
+            "Session": []
+          }
+        ],
         "parameters": [
           {
             "name": "Idempotency-Key",
@@ -117,7 +433,7 @@
         "tags": [
           "Demo data"
         ],
-        "summary": "获取最近的活动演示批次",
+        "summary": "获取当前账号的默认业务批次",
         "operationId": "current_batch_api_v1_demo_batches_current_get",
         "responses": {
           "200": {
@@ -132,7 +448,12 @@
               }
             }
           }
-        }
+        },
+        "security": [
+          {
+            "Session": []
+          }
+        ]
       }
     },
     "/api/v1/batches/{batch_id}/conversations": {
@@ -142,6 +463,11 @@
         ],
         "summary": "分页查询会话",
         "operationId": "conversations_api_v1_batches__batch_id__conversations_get",
+        "security": [
+          {
+            "Session": []
+          }
+        ],
         "parameters": [
           {
             "name": "batch_id",
@@ -239,6 +565,11 @@
         ],
         "summary": "查询会话详情",
         "operationId": "conversation_detail_api_v1_batches__batch_id__conversations__conversation_id__get",
+        "security": [
+          {
+            "Session": []
+          }
+        ],
         "parameters": [
           {
             "name": "batch_id",
@@ -293,6 +624,11 @@
         ],
         "summary": "查询消息时间线",
         "operationId": "conversation_messages_api_v1_batches__batch_id__conversations__conversation_id__messages_get",
+        "security": [
+          {
+            "Session": []
+          }
+        ],
         "parameters": [
           {
             "name": "batch_id",
@@ -367,6 +703,11 @@
         ],
         "summary": "查询会话业务上下文",
         "operationId": "conversation_context_api_v1_batches__batch_id__conversations__conversation_id__context_get",
+        "security": [
+          {
+            "Session": []
+          }
+        ],
         "parameters": [
           {
             "name": "batch_id",
@@ -421,6 +762,11 @@
         ],
         "summary": "查询唯一匹配产品的可用库存",
         "operationId": "available_inventory_api_v1_batches__batch_id__inventory_available_get",
+        "security": [
+          {
+            "Session": []
+          }
+        ],
         "parameters": [
           {
             "name": "batch_id",
@@ -508,6 +854,11 @@
         ],
         "summary": "查询知识文档列表",
         "operationId": "knowledge_documents_api_v1_batches__batch_id__knowledge_documents_get",
+        "security": [
+          {
+            "Session": []
+          }
+        ],
         "parameters": [
           {
             "name": "batch_id",
@@ -546,9 +897,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "type": "object",
-                  "additionalProperties": true,
-                  "title": "Response Knowledge Documents Api V1 Batches  Batch Id  Knowledge Documents Get"
+                  "$ref": "#/components/schemas/KnowledgeDocumentListResponse"
                 }
               }
             }
@@ -573,6 +922,11 @@
         ],
         "summary": "查询知识文档版本",
         "operationId": "knowledge_versions_api_v1_batches__batch_id__knowledge_documents__document_id__versions_get",
+        "security": [
+          {
+            "Session": []
+          }
+        ],
         "parameters": [
           {
             "name": "batch_id",
@@ -625,8 +979,13 @@
         "tags": [
           "Demo data"
         ],
-        "summary": "执行可解释的词项知识检索",
+        "summary": "按权限检索知识并返回排序结果",
         "operationId": "knowledge_search_api_v1_batches__batch_id__knowledge_search_post",
+        "security": [
+          {
+            "Session": []
+          }
+        ],
         "parameters": [
           {
             "name": "batch_id",
@@ -655,9 +1014,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "type": "object",
-                  "additionalProperties": true,
-                  "title": "Response Knowledge Search Api V1 Batches  Batch Id  Knowledge Search Post"
+                  "$ref": "#/components/schemas/KnowledgeSearchResponse"
                 }
               }
             }
@@ -682,6 +1039,11 @@
         ],
         "summary": "查询预置历史工单",
         "operationId": "tickets_api_v1_batches__batch_id__tickets_get",
+        "security": [
+          {
+            "Session": []
+          }
+        ],
         "parameters": [
           {
             "name": "batch_id",
@@ -747,6 +1109,11 @@
         ],
         "summary": "幂等接收入站消息",
         "operationId": "ingest_message_api_v1_batches__batch_id__messages_ingest_post",
+        "security": [
+          {
+            "Session": []
+          }
+        ],
         "parameters": [
           {
             "name": "batch_id",
@@ -795,6 +1162,431 @@
         }
       }
     },
+    "/api/v1/batches/{batch_id}/assignees": {
+      "get": {
+        "tags": [
+          "Demo data"
+        ],
+        "summary": "当前可分派的协作人员",
+        "operationId": "assignees_api_v1_batches__batch_id__assignees_get",
+        "security": [
+          {
+            "Session": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "batch_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "title": "Batch Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/batches/{batch_id}/knowledge/drafts": {
+      "get": {
+        "tags": [
+          "Demo data"
+        ],
+        "summary": "管理层待发布知识",
+        "operationId": "knowledge_drafts_api_v1_batches__batch_id__knowledge_drafts_get",
+        "security": [
+          {
+            "Session": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "batch_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "title": "Batch Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/batches/{batch_id}/knowledge/documents/{document_id}/versions/{version}:publish": {
+      "post": {
+        "tags": [
+          "Demo data"
+        ],
+        "summary": "Publish",
+        "operationId": "publish_api_v1_batches__batch_id__knowledge_documents__document_id__versions__version__publish_post",
+        "security": [
+          {
+            "Session": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "batch_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "title": "Batch Id"
+            }
+          },
+          {
+            "name": "document_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Document Id"
+            }
+          },
+          {
+            "name": "version",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "title": "Version"
+            }
+          },
+          {
+            "name": "visibility",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "enum": [
+                    "public",
+                    "internal"
+                  ],
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Visibility"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/batches/{batch_id}/knowledge/imports": {
+      "post": {
+        "tags": [
+          "Knowledge imports"
+        ],
+        "summary": "上传知识文件并预览分组、原文位置和切片",
+        "operationId": "upload_api_v1_batches__batch_id__knowledge_imports_post",
+        "security": [
+          {
+            "Session": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "batch_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "title": "Batch Id"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "multipart/form-data": {
+              "schema": {
+                "$ref": "#/components/schemas/Body_upload_api_v1_batches__batch_id__knowledge_imports_post"
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ImportPreview"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/batches/{batch_id}/knowledge/imports/{import_id}": {
+      "get": {
+        "tags": [
+          "Knowledge imports"
+        ],
+        "summary": "读取本批次的文件预览",
+        "operationId": "details_api_v1_batches__batch_id__knowledge_imports__import_id__get",
+        "security": [
+          {
+            "Session": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "batch_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "title": "Batch Id"
+            }
+          },
+          {
+            "name": "import_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Import Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ImportPreview"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/batches/{batch_id}/knowledge/imports/{import_id}:preview": {
+      "post": {
+        "tags": [
+          "Knowledge imports"
+        ],
+        "summary": "调整解析选项并重新预览",
+        "operationId": "preview_api_v1_batches__batch_id__knowledge_imports__import_id__preview_post",
+        "security": [
+          {
+            "Session": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "batch_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "title": "Batch Id"
+            }
+          },
+          {
+            "name": "import_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Import Id"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PreviewRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ImportPreview"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/batches/{batch_id}/knowledge/imports/{import_id}:confirm": {
+      "post": {
+        "tags": [
+          "Knowledge imports"
+        ],
+        "summary": "将所选分组保存为内部草稿",
+        "operationId": "confirm_api_v1_batches__batch_id__knowledge_imports__import_id__confirm_post",
+        "security": [
+          {
+            "Session": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "batch_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "title": "Batch Id"
+            }
+          },
+          {
+            "name": "import_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Import Id"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ConfirmRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ImportConfirmation"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/ai/config": {
       "get": {
         "tags": [
@@ -815,7 +1607,12 @@
               }
             }
           }
-        }
+        },
+        "security": [
+          {
+            "Session": []
+          }
+        ]
       }
     },
     "/api/v1/batches/{batch_id}/messages/{message_id}/runs": {
@@ -825,6 +1622,11 @@
         ],
         "summary": "按配置执行 LangGraph 工作流",
         "operationId": "execute_run_api_v1_batches__batch_id__messages__message_id__runs_post",
+        "security": [
+          {
+            "Session": []
+          }
+        ],
         "parameters": [
           {
             "name": "batch_id",
@@ -879,6 +1681,11 @@
         ],
         "summary": "查询 AI 运行结果",
         "operationId": "get_run_api_v1_batches__batch_id__runs__run_id__get",
+        "security": [
+          {
+            "Session": []
+          }
+        ],
         "parameters": [
           {
             "name": "batch_id",
@@ -933,6 +1740,11 @@
         ],
         "summary": "按节点顺序查询 Trace",
         "operationId": "get_trace_api_v1_batches__batch_id__traces__trace_id__get",
+        "security": [
+          {
+            "Session": []
+          }
+        ],
         "parameters": [
           {
             "name": "batch_id",
@@ -987,6 +1799,11 @@
         ],
         "summary": "客服接管会话",
         "operationId": "takeover_api_v1_batches__batch_id__conversations__conversation_id__takeover_post",
+        "security": [
+          {
+            "Session": []
+          }
+        ],
         "parameters": [
           {
             "name": "batch_id",
@@ -1005,16 +1822,6 @@
             "schema": {
               "type": "string",
               "title": "Conversation Id"
-            }
-          },
-          {
-            "name": "X-Demo-Role",
-            "in": "header",
-            "required": false,
-            "schema": {
-              "type": "string",
-              "default": "agent",
-              "title": "X-Demo-Role"
             }
           }
         ],
@@ -1054,6 +1861,144 @@
         }
       }
     },
+    "/api/v1/batches/{batch_id}/conversations/{conversation_id}/copilot": {
+      "post": {
+        "tags": [
+          "Human workflow"
+        ],
+        "summary": "切换人工接管后的 AI 辅助模式",
+        "operationId": "toggle_copilot_api_v1_batches__batch_id__conversations__conversation_id__copilot_post",
+        "security": [
+          {
+            "Session": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "batch_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "title": "Batch Id"
+            }
+          },
+          {
+            "name": "conversation_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Conversation Id"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CopilotToggleRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "additionalProperties": true,
+                  "title": "Response Toggle Copilot Api V1 Batches  Batch Id  Conversations  Conversation Id  Copilot Post"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/batches/{batch_id}/conversations/{conversation_id}/resume-ai": {
+      "post": {
+        "tags": [
+          "Human workflow"
+        ],
+        "summary": "将人工接管会话交回 AI",
+        "operationId": "resume_ai_api_v1_batches__batch_id__conversations__conversation_id__resume_ai_post",
+        "security": [
+          {
+            "Session": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "batch_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "title": "Batch Id"
+            }
+          },
+          {
+            "name": "conversation_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Conversation Id"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CopilotToggleRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "additionalProperties": true,
+                  "title": "Response Resume Ai Api V1 Batches  Batch Id  Conversations  Conversation Id  Resume Ai Post"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/batches/{batch_id}/runs/{run_id}:send": {
       "post": {
         "tags": [
@@ -1061,6 +2006,11 @@
         ],
         "summary": "客服确认发送回复草稿",
         "operationId": "send_reply_api_v1_batches__batch_id__runs__run_id__send_post",
+        "security": [
+          {
+            "Session": []
+          }
+        ],
         "parameters": [
           {
             "name": "batch_id",
@@ -1079,16 +2029,6 @@
             "schema": {
               "type": "string",
               "title": "Run Id"
-            }
-          },
-          {
-            "name": "X-Demo-Role",
-            "in": "header",
-            "required": false,
-            "schema": {
-              "type": "string",
-              "default": "agent",
-              "title": "X-Demo-Role"
             }
           }
         ],
@@ -1128,13 +2068,18 @@
         }
       }
     },
-    "/api/v1/batches/{batch_id}/conversations/{conversation_id}/tickets:confirm": {
+    "/api/v1/batches/{batch_id}/conversations/{conversation_id}/messages:send": {
       "post": {
         "tags": [
           "Human workflow"
         ],
-        "summary": "客服确认创建工单",
-        "operationId": "confirm_ticket_api_v1_batches__batch_id__conversations__conversation_id__tickets_confirm_post",
+        "summary": "客服发送人工回复",
+        "operationId": "send_human_message_api_v1_batches__batch_id__conversations__conversation_id__messages_send_post",
+        "security": [
+          {
+            "Session": []
+          }
+        ],
         "parameters": [
           {
             "name": "batch_id",
@@ -1154,15 +2099,74 @@
               "type": "string",
               "title": "Conversation Id"
             }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ActionConfirmRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "202": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "additionalProperties": true,
+                  "title": "Response Send Human Message Api V1 Batches  Batch Id  Conversations  Conversation Id  Messages Send Post"
+                }
+              }
+            }
           },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/batches/{batch_id}/conversations/{conversation_id}/tickets:confirm": {
+      "post": {
+        "tags": [
+          "Human workflow"
+        ],
+        "summary": "客服确认创建工单",
+        "operationId": "confirm_ticket_api_v1_batches__batch_id__conversations__conversation_id__tickets_confirm_post",
+        "security": [
           {
-            "name": "X-Demo-Role",
-            "in": "header",
-            "required": false,
+            "Session": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "batch_id",
+            "in": "path",
+            "required": true,
             "schema": {
               "type": "string",
-              "default": "agent",
-              "title": "X-Demo-Role"
+              "format": "uuid",
+              "title": "Batch Id"
+            }
+          },
+          {
+            "name": "conversation_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Conversation Id"
             }
           }
         ],
@@ -1209,6 +2213,11 @@
         ],
         "summary": "分派工单",
         "operationId": "assign_ticket_api_v1_batches__batch_id__tickets__ticket_id__assign_post",
+        "security": [
+          {
+            "Session": []
+          }
+        ],
         "parameters": [
           {
             "name": "batch_id",
@@ -1227,16 +2236,6 @@
             "schema": {
               "type": "string",
               "title": "Ticket Id"
-            }
-          },
-          {
-            "name": "X-Demo-Role",
-            "in": "header",
-            "required": false,
-            "schema": {
-              "type": "string",
-              "default": "agent",
-              "title": "X-Demo-Role"
             }
           }
         ],
@@ -1276,6 +2275,75 @@
         }
       }
     },
+    "/api/v1/batches/{batch_id}/tickets/{ticket_id}:transition": {
+      "post": {
+        "tags": [
+          "Human workflow"
+        ],
+        "summary": "推进工单状态并记录处理动作",
+        "operationId": "transition_ticket_api_v1_batches__batch_id__tickets__ticket_id__transition_post",
+        "security": [
+          {
+            "Session": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "batch_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "title": "Batch Id"
+            }
+          },
+          {
+            "name": "ticket_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Ticket Id"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/TicketTransitionRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "additionalProperties": true,
+                  "title": "Response Transition Ticket Api V1 Batches  Batch Id  Tickets  Ticket Id  Transition Post"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/batches/{batch_id}/analytics/overview": {
       "get": {
         "tags": [
@@ -1283,6 +2351,11 @@
         ],
         "summary": "查询演示批次运营概览",
         "operationId": "overview_api_v1_batches__batch_id__analytics_overview_get",
+        "security": [
+          {
+            "Session": []
+          }
+        ],
         "parameters": [
           {
             "name": "batch_id",
@@ -1362,6 +2435,11 @@
         ],
         "summary": "查询演示批次日趋势",
         "operationId": "trends_api_v1_batches__batch_id__analytics_trends_get",
+        "security": [
+          {
+            "Session": []
+          }
+        ],
         "parameters": [
           {
             "name": "batch_id",
@@ -1417,6 +2495,11 @@
         ],
         "summary": "查询人工操作审计记录",
         "operationId": "audit_logs_api_v1_batches__batch_id__audit_logs_get",
+        "security": [
+          {
+            "Session": []
+          }
+        ],
         "parameters": [
           {
             "name": "batch_id",
@@ -1510,6 +2593,37 @@
   },
   "components": {
     "schemas": {
+      "Access": {
+        "properties": {
+          "role": {
+            "type": "string",
+            "enum": [
+              "agent",
+              "manager",
+              "quality",
+              "sales",
+              "planner"
+            ],
+            "title": "Role"
+          },
+          "system_access": {
+            "type": "boolean",
+            "title": "System Access",
+            "default": false
+          },
+          "active": {
+            "type": "boolean",
+            "title": "Active",
+            "default": true
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "role"
+        ],
+        "title": "Access"
+      },
       "ActionConfirmRequest": {
         "properties": {
           "action_id": {
@@ -1556,6 +2670,117 @@
         ],
         "title": "ActionConfirmRequest"
       },
+      "Body_upload_api_v1_batches__batch_id__knowledge_imports_post": {
+        "properties": {
+          "file": {
+            "type": "string",
+            "format": "binary",
+            "contentMediaType": "application/octet-stream",
+            "title": "File"
+          },
+          "action_id": {
+            "type": "string",
+            "maxLength": 100,
+            "minLength": 1,
+            "title": "Action Id"
+          },
+          "options": {
+            "type": "string",
+            "maxLength": 4096,
+            "title": "Options",
+            "default": "{}"
+          }
+        },
+        "type": "object",
+        "required": [
+          "file",
+          "action_id"
+        ],
+        "title": "Body_upload_api_v1_batches__batch_id__knowledge_imports_post"
+      },
+      "ChangePassword": {
+        "properties": {
+          "current_password": {
+            "type": "string",
+            "maxLength": 128,
+            "minLength": 1,
+            "format": "password",
+            "title": "Current Password",
+            "writeOnly": true
+          },
+          "new_password": {
+            "type": "string",
+            "maxLength": 128,
+            "minLength": 12,
+            "format": "password",
+            "title": "New Password",
+            "writeOnly": true
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "current_password",
+          "new_password"
+        ],
+        "title": "ChangePassword"
+      },
+      "ConfirmRequest": {
+        "properties": {
+          "preview_hash": {
+            "type": "string",
+            "title": "Preview Hash"
+          },
+          "groups": {
+            "items": {
+              "$ref": "#/components/schemas/Target"
+            },
+            "type": "array",
+            "maxItems": 100,
+            "minItems": 1,
+            "title": "Groups"
+          },
+          "acknowledge_warnings": {
+            "type": "boolean",
+            "title": "Acknowledge Warnings",
+            "default": false
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "preview_hash",
+          "groups"
+        ],
+        "title": "ConfirmRequest"
+      },
+      "CopilotToggleRequest": {
+        "properties": {
+          "action_id": {
+            "type": "string",
+            "maxLength": 100,
+            "minLength": 1,
+            "title": "Action Id"
+          },
+          "expected_version": {
+            "type": "integer",
+            "minimum": 0.0,
+            "title": "Expected Version"
+          },
+          "enabled": {
+            "type": "boolean",
+            "title": "Enabled",
+            "default": true
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "action_id",
+          "expected_version"
+        ],
+        "title": "CopilotToggleRequest"
+      },
       "CreateBatchRequest": {
         "properties": {
           "template_id": {
@@ -1590,6 +2815,27 @@
         ],
         "title": "CreateBatchRequest"
       },
+      "DemoLogin": {
+        "properties": {
+          "role": {
+            "type": "string",
+            "enum": [
+              "agent",
+              "manager",
+              "quality",
+              "sales",
+              "planner"
+            ],
+            "title": "Role"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "role"
+        ],
+        "title": "DemoLogin"
+      },
       "HTTPValidationError": {
         "properties": {
           "detail": {
@@ -1602,6 +2848,101 @@
         },
         "type": "object",
         "title": "HTTPValidationError"
+      },
+      "ImportConfirmation": {
+        "properties": {
+          "drafts": {
+            "items": {
+              "$ref": "#/components/schemas/SavedDraft"
+            },
+            "type": "array",
+            "title": "Drafts"
+          },
+          "duplicate": {
+            "type": "boolean",
+            "title": "Duplicate"
+          }
+        },
+        "type": "object",
+        "required": [
+          "drafts",
+          "duplicate"
+        ],
+        "title": "ImportConfirmation"
+      },
+      "ImportPreview": {
+        "properties": {
+          "import_id": {
+            "type": "string",
+            "title": "Import Id"
+          },
+          "filename": {
+            "type": "string",
+            "title": "Filename"
+          },
+          "preview_hash": {
+            "type": "string",
+            "title": "Preview Hash"
+          },
+          "status": {
+            "type": "string",
+            "enum": [
+              "ready",
+              "confirmed"
+            ],
+            "title": "Status"
+          },
+          "groups": {
+            "items": {
+              "$ref": "#/components/schemas/PreviewGroup"
+            },
+            "type": "array",
+            "title": "Groups"
+          },
+          "warnings": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Warnings"
+          },
+          "options": {
+            "$ref": "#/components/schemas/Options"
+          },
+          "length_unit": {
+            "type": "string",
+            "enum": [
+              "tokens",
+              "characters"
+            ],
+            "title": "Length Unit"
+          },
+          "chunk_count": {
+            "type": "integer",
+            "title": "Chunk Count"
+          },
+          "drafts": {
+            "items": {
+              "$ref": "#/components/schemas/SavedDraft"
+            },
+            "type": "array",
+            "title": "Drafts"
+          }
+        },
+        "type": "object",
+        "required": [
+          "import_id",
+          "filename",
+          "preview_hash",
+          "status",
+          "groups",
+          "warnings",
+          "options",
+          "length_unit",
+          "chunk_count",
+          "drafts"
+        ],
+        "title": "ImportPreview"
       },
       "IngestMessageRequest": {
         "properties": {
@@ -1676,6 +3017,240 @@
         ],
         "title": "IngestMessageRequest"
       },
+      "KnowledgeDocumentItem": {
+        "properties": {
+          "document_id": {
+            "type": "string",
+            "title": "Document Id"
+          },
+          "title": {
+            "type": "string",
+            "title": "Title"
+          },
+          "body": {
+            "type": "string",
+            "title": "Body"
+          },
+          "imported": {
+            "type": "boolean",
+            "title": "Imported"
+          },
+          "version": {
+            "type": "integer",
+            "title": "Version"
+          },
+          "status": {
+            "type": "string",
+            "title": "Status"
+          },
+          "visibility": {
+            "type": "string",
+            "title": "Visibility"
+          },
+          "product_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Product Id"
+          },
+          "color_code": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Color Code"
+          },
+          "valid_from": {
+            "type": "string",
+            "format": "date-time",
+            "title": "Valid From"
+          },
+          "valid_to": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Valid To"
+          }
+        },
+        "type": "object",
+        "required": [
+          "document_id",
+          "title",
+          "body",
+          "imported",
+          "version",
+          "status",
+          "visibility",
+          "valid_from",
+          "valid_to"
+        ],
+        "title": "KnowledgeDocumentItem"
+      },
+      "KnowledgeDocumentListResponse": {
+        "properties": {
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/KnowledgeDocumentItem"
+            },
+            "type": "array",
+            "title": "Items"
+          },
+          "page": {
+            "type": "integer",
+            "title": "Page"
+          },
+          "page_size": {
+            "type": "integer",
+            "title": "Page Size"
+          },
+          "total": {
+            "type": "integer",
+            "title": "Total"
+          }
+        },
+        "type": "object",
+        "required": [
+          "items",
+          "page",
+          "page_size",
+          "total"
+        ],
+        "title": "KnowledgeDocumentListResponse"
+      },
+      "KnowledgeHit": {
+        "properties": {
+          "document_id": {
+            "type": "string",
+            "title": "Document Id"
+          },
+          "version": {
+            "type": "integer",
+            "title": "Version"
+          },
+          "chunk_id": {
+            "type": "string",
+            "title": "Chunk Id"
+          },
+          "reference": {
+            "type": "string",
+            "title": "Reference"
+          },
+          "section_path": {
+            "type": "string",
+            "title": "Section Path"
+          },
+          "start_char": {
+            "type": "integer",
+            "title": "Start Char"
+          },
+          "end_char": {
+            "type": "integer",
+            "title": "End Char"
+          },
+          "source_spans": {
+            "items": {
+              "additionalProperties": true,
+              "type": "object"
+            },
+            "type": "array",
+            "title": "Source Spans"
+          },
+          "title": {
+            "type": "string",
+            "title": "Title"
+          },
+          "snippet": {
+            "type": "string",
+            "title": "Snippet"
+          },
+          "purpose": {
+            "type": "string",
+            "enum": [
+              "customer",
+              "staff"
+            ],
+            "title": "Purpose"
+          },
+          "rank": {
+            "type": "integer",
+            "title": "Rank"
+          },
+          "score": {
+            "type": "number",
+            "title": "Score"
+          },
+          "score_type": {
+            "type": "string",
+            "enum": [
+              "lexical_coverage",
+              "rrf"
+            ],
+            "title": "Score Type"
+          },
+          "rrf_rank": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Rrf Rank"
+          },
+          "rerank_score": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Rerank Score"
+          },
+          "usable": {
+            "type": "boolean",
+            "title": "Usable"
+          }
+        },
+        "type": "object",
+        "required": [
+          "document_id",
+          "version",
+          "chunk_id",
+          "reference",
+          "section_path",
+          "start_char",
+          "end_char",
+          "source_spans",
+          "title",
+          "snippet",
+          "purpose",
+          "rank",
+          "score",
+          "score_type",
+          "rrf_rank",
+          "rerank_score",
+          "usable"
+        ],
+        "title": "KnowledgeHit"
+      },
       "KnowledgeSearchRequest": {
         "properties": {
           "query": {
@@ -1703,12 +3278,23 @@
             ],
             "title": "Product Id"
           },
+          "color_code": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Color Code"
+          },
           "top_k": {
             "type": "integer",
             "maximum": 10.0,
             "minimum": 1.0,
             "title": "Top K",
-            "default": 5
+            "description": "最终返回数量上限。省略时使用服务端 KNOWLEDGE_TOP_K，默认 5。"
           },
           "message_id": {
             "type": "string",
@@ -1723,6 +3309,384 @@
           "message_id"
         ],
         "title": "KnowledgeSearchRequest"
+      },
+      "KnowledgeSearchResponse": {
+        "properties": {
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/KnowledgeHit"
+            },
+            "type": "array",
+            "title": "Items"
+          },
+          "trace_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Trace Id"
+          },
+          "search_mode": {
+            "type": "string",
+            "enum": [
+              "mock_keyword",
+              "hybrid"
+            ],
+            "title": "Search Mode"
+          },
+          "effective_top_k": {
+            "type": "integer",
+            "title": "Effective Top K"
+          },
+          "rerank_status": {
+            "type": "string",
+            "enum": [
+              "applied",
+              "skipped",
+              "fallback"
+            ],
+            "title": "Rerank Status"
+          },
+          "degraded": {
+            "type": "boolean",
+            "title": "Degraded"
+          },
+          "reason_code": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Reason Code"
+          }
+        },
+        "type": "object",
+        "required": [
+          "items",
+          "search_mode",
+          "effective_top_k",
+          "rerank_status",
+          "degraded",
+          "reason_code"
+        ],
+        "title": "KnowledgeSearchResponse"
+      },
+      "Login": {
+        "properties": {
+          "username": {
+            "type": "string",
+            "maxLength": 64,
+            "minLength": 1,
+            "title": "Username"
+          },
+          "password": {
+            "type": "string",
+            "maxLength": 128,
+            "minLength": 1,
+            "format": "password",
+            "title": "Password",
+            "writeOnly": true
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "username",
+          "password"
+        ],
+        "title": "Login"
+      },
+      "NewAccount": {
+        "properties": {
+          "role": {
+            "type": "string",
+            "enum": [
+              "agent",
+              "manager",
+              "quality",
+              "sales",
+              "planner"
+            ],
+            "title": "Role"
+          },
+          "system_access": {
+            "type": "boolean",
+            "title": "System Access",
+            "default": false
+          },
+          "active": {
+            "type": "boolean",
+            "title": "Active",
+            "default": true
+          },
+          "username": {
+            "type": "string",
+            "maxLength": 64,
+            "minLength": 3,
+            "pattern": "^[a-zA-Z0-9_.-]+$",
+            "title": "Username"
+          },
+          "display_name": {
+            "type": "string",
+            "maxLength": 50,
+            "minLength": 1,
+            "pattern": "\\S",
+            "title": "Display Name"
+          },
+          "password": {
+            "type": "string",
+            "maxLength": 128,
+            "minLength": 12,
+            "format": "password",
+            "title": "Password",
+            "writeOnly": true
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "role",
+          "username",
+          "display_name",
+          "password"
+        ],
+        "title": "NewAccount"
+      },
+      "Options": {
+        "properties": {
+          "encoding": {
+            "type": "string",
+            "pattern": "^(auto|utf-8|gb18030)$",
+            "title": "Encoding",
+            "default": "auto"
+          },
+          "delimiter": {
+            "anyOf": [
+              {
+                "type": "string",
+                "pattern": "^[,;|]$"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Delimiter"
+          },
+          "sheet": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 100
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Sheet"
+          },
+          "header_row": {
+            "type": "integer",
+            "maximum": 5000.0,
+            "minimum": 1.0,
+            "title": "Header Row",
+            "default": 1
+          },
+          "product_column": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 200
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Product Column"
+          },
+          "product_id": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 100
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Product Id"
+          },
+          "title": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 180
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Title"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "title": "Options"
+      },
+      "PreviewChunk": {
+        "properties": {
+          "section_path": {
+            "type": "string",
+            "title": "Section Path"
+          },
+          "start_char": {
+            "type": "integer",
+            "title": "Start Char"
+          },
+          "end_char": {
+            "type": "integer",
+            "title": "End Char"
+          },
+          "text": {
+            "type": "string",
+            "title": "Text"
+          },
+          "source_spans": {
+            "items": {
+              "additionalProperties": true,
+              "type": "object"
+            },
+            "type": "array",
+            "title": "Source Spans"
+          }
+        },
+        "type": "object",
+        "required": [
+          "section_path",
+          "start_char",
+          "end_char",
+          "text",
+          "source_spans"
+        ],
+        "title": "PreviewChunk"
+      },
+      "PreviewGroup": {
+        "properties": {
+          "group_id": {
+            "type": "string",
+            "title": "Group Id"
+          },
+          "title": {
+            "type": "string",
+            "title": "Title"
+          },
+          "product_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Product Id"
+          },
+          "color_code": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Color Code"
+          },
+          "body": {
+            "type": "string",
+            "title": "Body"
+          },
+          "chunks": {
+            "items": {
+              "$ref": "#/components/schemas/PreviewChunk"
+            },
+            "type": "array",
+            "title": "Chunks"
+          }
+        },
+        "type": "object",
+        "required": [
+          "group_id",
+          "title",
+          "product_id",
+          "color_code",
+          "body",
+          "chunks"
+        ],
+        "title": "PreviewGroup"
+      },
+      "PreviewRequest": {
+        "properties": {
+          "preview_hash": {
+            "type": "string",
+            "title": "Preview Hash"
+          },
+          "options": {
+            "$ref": "#/components/schemas/Options"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "preview_hash",
+          "options"
+        ],
+        "title": "PreviewRequest"
+      },
+      "SavedDraft": {
+        "properties": {
+          "id": {
+            "type": "string",
+            "title": "Id"
+          },
+          "version": {
+            "type": "integer",
+            "title": "Version"
+          },
+          "title": {
+            "type": "string",
+            "title": "Title"
+          },
+          "group_id": {
+            "type": "string",
+            "title": "Group Id"
+          },
+          "chunk_count": {
+            "type": "integer",
+            "title": "Chunk Count"
+          },
+          "visibility": {
+            "type": "string",
+            "const": "internal",
+            "title": "Visibility"
+          }
+        },
+        "type": "object",
+        "required": [
+          "id",
+          "version",
+          "title",
+          "group_id",
+          "chunk_count",
+          "visibility"
+        ],
+        "title": "SavedDraft"
       },
       "TakeoverRequest": {
         "properties": {
@@ -1742,13 +3706,6 @@
             "maxLength": 100,
             "minLength": 1,
             "title": "Reason"
-          },
-          "assignee_id": {
-            "type": "string",
-            "maxLength": 100,
-            "minLength": 1,
-            "title": "Assignee Id",
-            "default": "CS-01"
           }
         },
         "additionalProperties": false,
@@ -1759,6 +3716,44 @@
           "reason"
         ],
         "title": "TakeoverRequest"
+      },
+      "Target": {
+        "properties": {
+          "group_id": {
+            "type": "string",
+            "title": "Group Id"
+          },
+          "document_id": {
+            "anyOf": [
+              {
+                "type": "string",
+                "minLength": 1
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Document Id"
+          },
+          "expected_version": {
+            "anyOf": [
+              {
+                "type": "integer",
+                "minimum": 1.0
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Expected Version"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "group_id"
+        ],
+        "title": "Target"
       },
       "TicketAssignRequest": {
         "properties": {
@@ -1851,6 +3846,62 @@
         ],
         "title": "TicketConfirmRequest"
       },
+      "TicketTransitionRequest": {
+        "properties": {
+          "action_id": {
+            "type": "string",
+            "maxLength": 100,
+            "minLength": 1,
+            "title": "Action Id"
+          },
+          "expected_version": {
+            "type": "integer",
+            "minimum": 1.0,
+            "title": "Expected Version"
+          },
+          "action": {
+            "type": "string",
+            "enum": [
+              "accept",
+              "note",
+              "request_confirmation",
+              "return_to_progress",
+              "resolve",
+              "close"
+            ],
+            "title": "Action"
+          },
+          "note": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 5000,
+                "minLength": 1
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Note"
+          },
+          "evidence_refs": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "maxItems": 20,
+            "title": "Evidence Refs"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "action_id",
+          "expected_version",
+          "action"
+        ],
+        "title": "TicketTransitionRequest"
+      },
       "ValidationError": {
         "properties": {
           "loc": {
@@ -1890,6 +3941,13 @@
           "type"
         ],
         "title": "ValidationError"
+      }
+    },
+    "securitySchemes": {
+      "Session": {
+        "type": "apiKey",
+        "in": "cookie",
+        "name": "texagent_session"
       }
     }
   }

@@ -133,11 +133,11 @@ class ClientTests(unittest.TestCase):
             self.assertEqual(call.error_code, "INVALID_MODEL_OUTPUT")
 
     def test_cached_cost_uses_configured_price_snapshot(self):
-        config = settings(deepseek_input_cost_per_million="2", deepseek_cached_input_cost_per_million="0.2", deepseek_output_cost_per_million="3")
+        config = settings(deepseek_input_cny_per_million="2", deepseek_cached_input_cny_per_million="0.2", deepseek_output_cny_per_million="3")
         call = self.make_client(configuration=config).request("compose", "system", {}, ReplyPrediction)
         self.assertEqual(call.estimated_cost, Decimal("0.000239"))
         self.assertEqual(call.cost_status, "estimated")
-        self.assertEqual(call.metadata()["price_snapshot"]["input_usd_per_million"], "2")
+        self.assertEqual(call.metadata()["price_snapshot"]["input_cny_per_million"], "2")
 
     def test_missing_prices_and_usage_are_not_reported_as_free(self):
         call = self.make_client().request("compose", "system", {}, ReplyPrediction)
@@ -150,6 +150,19 @@ class ClientTests(unittest.TestCase):
         self.assertEqual(summary["metadata"]["unpriced_call_count"], 2)
         self.assertFalse(summary["metadata"]["usage_is_complete"])
 
+    def test_official_cny_peak_example(self):
+        config = settings(deepseek_input_cny_per_million="2", deepseek_cached_input_cny_per_million="0.04", deepseek_output_cny_per_million="8")
+        payload = completion({"body": "核实", "evidence_refs": []})
+        payload["usage"] = {"prompt_tokens": 396, "completion_tokens": 41, "prompt_cache_hit_tokens": 128}
+        call = self.make_client(payload, configuration=config).request("compose", "system", {}, ReplyPrediction)
+        self.assertEqual(call.estimated_cost, Decimal("0.00086912"))
+        self.assertEqual(call.metadata()["currency"], "CNY")
+
+    def test_legacy_price_keys_are_not_reinterpreted_as_cny(self):
+        config = settings(deepseek_input_cost_per_million="0.30", deepseek_output_cost_per_million="1.20")
+        self.assertIsNone(config.deepseek_input_cny_per_million)
+        self.assertIsNone(config.deepseek_output_cny_per_million)
+
     def test_secret_is_masked_in_settings_and_metadata(self):
         call = self.make_client().request("compose", "system", {}, ReplyPrediction)
         self.assertNotIn("offline-test-secret", repr(settings()))
@@ -159,7 +172,7 @@ class ClientTests(unittest.TestCase):
         for kw in ({"deepseek_timeout_seconds": 0}, {"deepseek_max_tokens": -1}, {"deepseek_temperature": 3}, {"deepseek_base_url": "http://insecure.example"}, {"deepseek_base_url": "https://user:secret@example.com"}):
             with self.subTest(kw=kw), self.assertRaises(ValidationError):
                 settings(**kw)
-        self.assertIsNone(settings(deepseek_input_cost_per_million="").deepseek_input_cost_per_million)
+        self.assertIsNone(settings(deepseek_input_cny_per_million="").deepseek_input_cny_per_million)
 
 
 class WorkflowTests(unittest.TestCase):
@@ -169,7 +182,7 @@ class WorkflowTests(unittest.TestCase):
         self.db.scalar.return_value = SimpleNamespace(available_quantity=Decimal("1280"), updated_at=datetime(2026, 12, 24, tzinfo=timezone.utc))
         version = SimpleNamespace(version=1, body="成分为 100% 棉，克重 220。", product_id="JX-220")
         document = SimpleNamespace(id="K01", title="JX-220 规格")
-        self.db.execute.return_value.all.return_value = [(version, document)] if knowledge else []
+        self.db.execute.return_value.all.return_value = [(version, document, None, version.body)] if knowledge else []
         self.requests = []
 
         def handle(request):
@@ -183,11 +196,11 @@ class WorkflowTests(unittest.TestCase):
         self.initial_state = {
             "batch": SimpleNamespace(id=uuid4(), initial_time=now, timezone="Asia/Shanghai", configuration={}),
             "message": SimpleNamespace(id="MSG-TEST", content=text),
-            "conversation": SimpleNamespace(id="CV-TEST", owner_mode=owner, customer_id="C01"),
+            "conversation": SimpleNamespace(id="CV-TEST", owner_mode=owner, customer_id="C01", pending_context={}),
             "intent": "other", "entities": {}, "route": "review", "risk_level": "medium",
             "required_queries": [], "evidence_refs": [], "evidence": [], "trace_events": [], "llm_calls": [],
         }
-        with patch("app.services.agent_workflow.get_settings", return_value=self.configuration), patch("app.services.deepseek.DeepSeekClient", return_value=client), patch("app.services.agent_workflow.encode_texts", return_value=None):
+        with patch("app.services.agent_workflow.get_settings", return_value=self.configuration), patch("app.services.deepseek.DeepSeekClient", return_value=client), patch("app.services.knowledge_search.encode_texts", return_value=None):
             return build_workflow(self.db).invoke(self.initial_state)
 
     def test_mock_behavior_has_no_cloud_requests(self):
@@ -226,6 +239,13 @@ class WorkflowTests(unittest.TestCase):
             self.assertEqual(result["required_queries"], [])
             self.assertEqual(self.requests, [])
             self.db.execute.assert_not_called()
+
+    def test_human_copilot_generates_internal_suggestion_without_business_query(self):
+        result = self.execute("JX-220 的成分和克重是多少？", owner="human_copilot")
+        self.assertEqual(result["route"], "human_only")
+        self.assertIn("建议客服", result["reply_draft"])
+        self.assertEqual(result["required_queries"], [])
+        self.assertEqual(self.requests, [])
 
     def test_model_cannot_trigger_inventory_without_explicit_request(self):
         result = self.execute(configuration=settings(deepseek_enable_understanding=True), predicted_intent=intent("stock", {"product_id": "JX-220"}))
@@ -280,6 +300,15 @@ class WorkflowTests(unittest.TestCase):
 
     def test_entity_extraction_accepts_chinese_adjacent_identifiers(self):
         self.assertEqual(_entities("查询JX-220色号19-4024订单TX-20261224-001"), {"product_id": "JX-220", "color_code": "19-4024", "order_id": "TX-20261224-001"})
+
+    def test_trace_preserves_route_transition_and_accepted_refs(self):
+        result = self.execute()
+        compose = result["trace_events"][-1]
+        self.assertEqual(compose["input_summary"]["route"], "auto")
+        self.assertEqual(compose["output_summary"]["route"], "review")
+        self.assertEqual(compose["output_summary"]["reason_code"], "MODEL_REVIEW")
+        self.assertEqual(compose["output_summary"]["draft_evidence_refs"], ["K01@1"])
+        self.assertTrue(all(e["output_summary"]["_duration_us"] >= 0 for e in result["trace_events"]))
 
     def test_persistence_tracks_accepted_and_rejected_calls_without_raw_responses(self):
         result = self.execute()

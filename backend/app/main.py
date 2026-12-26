@@ -5,14 +5,18 @@ import uuid
 from contextlib import asynccontextmanager
 from typing import Any
 
-from fastapi import FastAPI, Request
+from fastapi import Depends, FastAPI, Request
+from app.dependencies.auth import current_actor
 from fastapi.exceptions import HTTPException
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
 
+from app.api.auth import router as auth_router
+from app.api.users import router as user_router
 from app.api.health import router as health_router
 from app.api.agent import router as agent_router
 from app.api.demo import router as demo_router
+from app.api.knowledge_imports import router as knowledge_import_router
 from app.api.human import router as human_router
 from app.api.analytics import router as analytics_router
 from app.core.config import get_settings
@@ -50,6 +54,7 @@ async def request_context(request: Request, call_next: Any):
     started_at = time.perf_counter()
     try:
         response = await call_next(request)
+        response.headers["Cache-Control"] = "no-store"
         response.headers["X-Request-Id"] = request_id
         logger.info(
             "request completed",
@@ -111,8 +116,11 @@ async def unexpected_error_handler(request: Request, exc: Exception) -> JSONResp
     )
 
 
+app.include_router(auth_router, prefix=settings.api_prefix)
+app.include_router(user_router, prefix=settings.api_prefix, dependencies=[Depends(current_actor)])
 app.include_router(health_router, prefix=settings.api_prefix)
-app.include_router(demo_router, prefix=settings.api_prefix)
-app.include_router(agent_router, prefix=settings.api_prefix)
-app.include_router(human_router, prefix=settings.api_prefix)
-app.include_router(analytics_router, prefix=settings.api_prefix)
+app.include_router(demo_router, prefix=settings.api_prefix, dependencies=[Depends(current_actor)])
+app.include_router(knowledge_import_router, prefix=settings.api_prefix, dependencies=[Depends(current_actor)])
+app.include_router(agent_router, prefix=settings.api_prefix, dependencies=[Depends(current_actor)])
+app.include_router(human_router, prefix=settings.api_prefix, dependencies=[Depends(current_actor)])
+app.include_router(analytics_router, prefix=settings.api_prefix, dependencies=[Depends(current_actor)])

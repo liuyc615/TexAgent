@@ -7,6 +7,7 @@ dist/
 *.log
 *.egg-info/
 backend/.venv/
+.venv/
 __pycache__/
 *.py[cod]
 .pytest_cache/
@@ -15,3 +16,5 @@ __pycache__/
 .coverage
 htmlcov/
 backend/models/
+
+.acceptance/

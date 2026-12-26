@@ -1,0 +1,455 @@
+"""Exercise the public auth API against PostgreSQL. All account and business writes roll back."""
+import os
+import unittest
+from datetime import timedelta
+from unittest.mock import patch
+from uuid import uuid4
+
+from fastapi.testclient import TestClient
+from sqlalchemy import select
+from sqlalchemy.orm import Session
+
+from app.core.config import Settings
+from app.core.security import COOKIE, digest, now
+from app.db.models import Account, AuditLog, CustomerOrder, LoginSession
+from app.db.session import engine, get_db
+from app.main import app
+from app.services.accounts import NewAccount, add_account, workspace
+
+API = "/api/v1"
+PASSWORD = "fixture-only-" + uuid4().hex
+
+
+@unittest.skipUnless(os.getenv("RUN_DB_TESTS") == "1", "requires local database")
+class AuthTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.addClassCleanup(engine.dispose)
+
+    def setUp(self):
+        connection = engine.connect()
+        self.addCleanup(connection.close)
+        transaction = connection.begin()
+        self.addCleanup(transaction.rollback)
+        self.db = Session(bind=connection, join_transaction_mode="create_savepoint", expire_on_commit=False,
+                          autoflush=False)
+        self.addCleanup(self.db.close)
+        app.dependency_overrides[get_db] = lambda: self.db
+        self.addCleanup(app.dependency_overrides.clear)
+        self.batch = workspace(self.db, "test-" + uuid4().hex)
+        self.prefix = f"{API}/batches/{self.batch.id}"
+        self.admin_id, self.admin = self.member("manager", True)
+
+    def client(self):
+        client = TestClient(app, base_url="http://localhost", client=("127.0.0.1", 4100),
+                            headers={"X-TexAgent": "1", "Origin": "http://localhost"})
+        self.addCleanup(client.close)
+        return client
+
+    def login(self, username, password=PASSWORD):
+        client = self.client()
+        result = client.post(API + "/auth/login", json={"username": username, "password": password})
+        self.assertEqual(result.status_code, 200, result.text)
+        self.assertIn("HttpOnly", result.headers["set-cookie"])
+        self.assertIn("SameSite=lax", result.headers["set-cookie"])
+        self.assertNotIn("password", result.text)
+        client.headers["X-CSRF-Token"] = result.json()["csrf_token"]
+        return client
+
+    def member(self, role, system_access=False):
+        account, user = add_account(self.db, self.batch.id, NewAccount(
+            username=uuid4().hex, display_name="测试人员", role=role,
+            system_access=system_access, password=PASSWORD,
+        ))
+        self.db.commit()
+        return user.id, self.login(account.username)
+
+    def test_session_lifecycle_and_csrf(self):
+        anon = self.client()
+        self.assertEqual(anon.get(API + "/health/live").status_code, 200)
+        self.assertEqual(anon.get(API + "/me").status_code, 401)
+        self.assertEqual(anon.get(self.prefix + "/tickets").status_code, 401)
+        me = self.admin.get(API + "/me").json()
+        self.assertTrue(me["system_access"])
+        self.assertEqual(me["user_id"], self.admin_id)
+        self.assertEqual(self.admin.post(API + "/auth/logout", headers={"X-CSRF-Token": ""}).status_code, 403)
+        self.assertEqual(self.admin.post(API + "/auth/logout", headers={"Origin": "https://example.org"}).status_code, 403)
+        session = self.db.get(LoginSession, digest(self.admin.cookies[COOKIE]))
+        self.assertEqual(self.admin.post(API + "/auth/logout", headers={
+            "Origin": "http://localhost:4173",
+        }).status_code, 403)
+        second = self.login(me["username"])
+        self.assertEqual(self.admin.post(API + "/auth/logout").status_code, 200)
+        self.assertEqual(second.get(API + "/me").status_code, 200)
+        self.db.refresh(session)
+        self.assertIsNotNone(session.revoked_at)
+        self.assertEqual(self.admin.get(API + "/me").status_code, 401)
+        client = self.login(me["username"])
+        self.db.get(LoginSession, digest(client.cookies[COOKIE])).expires_at = now() - timedelta(minutes=1)
+        self.db.commit()
+        self.assertEqual(client.get(API + "/me").status_code, 401)
+
+    def test_password_change_revokes_every_session(self):
+        username = self.admin.get(API + "/me").json()["username"]
+        second = self.login(username)
+        account = self.db.scalar(select(Account).where(Account.username == username))
+        self.assertTrue(account.password_hash.startswith("$argon2id$"))
+        self.assertEqual(self.admin.post(API + "/auth/password", json={
+            "current_password": PASSWORD, "new_password": PASSWORD + "New",
+        }).status_code, 200)
+        self.assertEqual(second.get(API + "/me").status_code, 401)
+        self.assertEqual(second.post(API + "/auth/login", json={
+            "username": username, "password": PASSWORD,
+        }).status_code, 401)
+        self.login(username, PASSWORD + "New")
+
+    def test_create_change_disable_and_audit(self):
+        body = {"username": uuid4().hex, "password": PASSWORD, "display_name": "运营", "role": "manager"}
+        created = self.admin.post(API + "/users", json=body)
+        self.assertEqual(created.status_code, 201, created.text)
+        self.assertNotIn("password", created.text)
+        target = API + "/users/" + created.json()["account_id"]
+        client = self.login(body["username"])
+        self.assertEqual(client.get(API + "/users").status_code, 403)
+        self.assertEqual(self.admin.patch(target, json={"role": "agent", "system_access": True}).status_code, 422)
+        self.assertEqual(self.admin.patch(target, json={"role": "agent"}).status_code, 200)
+        self.assertEqual(client.get(API + "/me").status_code, 401)
+        changed = self.login(body["username"])
+        self.assertEqual(changed.get(API + "/me").json()["role"], "agent")
+        self.assertEqual(self.admin.patch(target, json={"role": "agent", "active": False}).status_code, 200)
+        self.assertEqual(changed.get(API + "/me").status_code, 401)
+        self.assertEqual(client.post(API + "/auth/login", json={
+            "username": body["username"], "password": PASSWORD,
+        }).status_code, 401)
+        logs = self.admin.get(self.prefix + "/audit-logs").json()["items"]
+        self.assertEqual(logs[0]["actor_id"], self.admin_id)
+        updates = [row["details"] for row in logs if row["action_type"] == "account_updated"]
+        self.assertEqual(len(updates), 2)
+        self.assertTrue(any(change["before"]["active"] and not change["after"]["active"] for change in updates))
+        self.assertNotIn(PASSWORD, str(logs))
+        self.assertNotIn("password_hash", self.admin.get(API + "/users").text)
+
+    def test_queue_owner_order_scope_and_financial_fields(self):
+        owner_id, first = self.member("agent")
+        _, second = self.member("agent")
+        path = self.prefix + "/conversations/V01"
+        data = {"action_id": str(uuid4()), "reason": "review", "expected_version": 1}
+        self.assertEqual(self.admin.post(path + "/takeover", json=data).status_code, 403)
+        self.assertEqual(first.post(path + "/takeover", json=data).json()["assignee_id"], owner_id)
+        for suffix in ("", "/messages", "/context"):
+            self.assertEqual(second.get(path + suffix).status_code, 404)
+        self.assertEqual(second.get(self.prefix + "/conversations").json()["total"], 2)
+        self.assertEqual(self.admin.get(path).status_code, 200)
+        self.assertEqual(first.get(f"{API}/batches/{uuid4()}/tickets").status_code, 403)
+        self.assertEqual(first.get(self.prefix + "/audit-logs").status_code, 403)
+        self.assertNotIn("estimated_cost_cny", first.get(self.prefix + "/analytics/overview").text)
+        self.assertIn("estimated_cost_cny", self.admin.get(self.prefix + "/analytics/overview").text)
+        other = self.db.scalar(select(CustomerOrder).where(
+            CustomerOrder.batch_id == self.batch.id, CustomerOrder.customer_id != "C01"))
+        self.assertEqual(first.post(path + "/tickets:confirm", json={
+            "action_id": str(uuid4()), "order_id": other.id,
+        }).status_code, 404)
+        self.assertEqual(self.db.scalar(select(AuditLog.actor_id).where(
+            AuditLog.batch_id == self.batch.id, AuditLog.action_type == "takeover")), owner_id)
+
+    def test_assigned_ticket_only_and_manager_read_only(self):
+        _, agent = self.member("agent")
+        quality_id, quality = self.member("quality")
+        _, other = self.member("quality")
+        created = agent.post(self.prefix + "/conversations/V03/tickets:confirm", json={
+            "action_id": str(uuid4()), "confirm": True,
+            "title": "19-4024 色差复核", "description": "核对客户确认样和留样。",
+            "customer_text": "客户原始反馈：样布偏紫。",
+        })
+        self.assertEqual(created.status_code, 201, created.text)
+        ticket = agent.get(self.prefix + "/tickets").json()["items"][0]
+        self.assertEqual(ticket["title"], "19-4024 色差复核")
+        self.assertEqual(ticket["description"], "核对客户确认样和留样。")
+        self.assertEqual(ticket["customer_text"], "客户原始反馈：样布偏紫。")
+        tickets = self.prefix + "/tickets"
+        path = tickets + "/" + created.json()["ticket_id"]
+        self.assertEqual(agent.post(path + ":assign", json={
+            "action_id": str(uuid4()), "assignee_id": quality_id, "role": "sales",
+        }).status_code, 422)
+        assigned = agent.post(path + ":assign", json={
+            "action_id": str(uuid4()), "assignee_id": quality_id, "role": "quality",
+        })
+        self.assertEqual(assigned.status_code, 200, assigned.text)
+        self.assertEqual(quality.get(tickets).json()["total"], 1)
+        self.assertEqual(other.get(tickets).json()["total"], 0)
+        self.assertEqual(quality.get(self.prefix + "/conversations").status_code, 403)
+        self.assertEqual(quality.get(self.prefix + "/analytics/overview").status_code, 403)
+        docs = quality.get(self.prefix + "/knowledge/documents").json()["items"]
+        self.assertTrue(all(doc["visibility"] == "public" for doc in docs))
+        self.assertEqual(quality.post(self.prefix + "/knowledge/search", json={
+            "query": "质量", "scope": "internal", "message_id": "M01",
+        }).status_code, 403)
+        action = {"action": "accept", "action_id": str(uuid4()), "expected_version": assigned.json()["row_version"]}
+        self.assertEqual(other.post(path + ":transition", json=action).status_code, 404)
+        self.assertEqual(self.admin.post(path + ":transition", json=action).status_code, 403)
+        self.assertEqual(quality.post(path + ":transition", json=action).status_code, 200)
+
+    def test_demo_local_only_and_separate_batch(self):
+        client = self.client()
+        result = client.post(API + "/auth/demo", json={"role": "sales"})
+        self.assertEqual(result.status_code, 200, result.text)
+        self.assertNotEqual(result.json()["batch_id"], str(self.batch.id))
+        self.assertEqual(client.get(self.prefix + "/tickets").status_code, 403)
+        with patch("app.core.security.get_settings", return_value=Settings(_env_file=None, app_env="production")):
+            self.assertFalse(client.get(API + "/auth/options").json()["demo_enabled"])
+            self.assertEqual(client.get(API + "/me").status_code, 401)
+            self.assertEqual(client.post(API + "/auth/demo", json={"role": "sales"}).status_code, 403)
+
+    def test_import_preview_review_search_and_promotion(self):
+        from app.services.knowledge_search import search
+
+        base = self.prefix + "/knowledge"
+        _, agent = self.member("agent")
+        data = {"action_id": str(uuid4())}
+        original = ("# 规格\n" + "普通工序。" * 110 + "\n## 验收\n紫色样片复验标准。").encode()
+        upload = {"file": ("样例.md", original, "text/markdown")}
+        self.assertEqual(agent.post(base + "/imports", files=upload, data=data).status_code, 403)
+        response = self.admin.post(base + "/imports", files=upload, data=data)
+        self.assertEqual(response.status_code, 201, response.text)
+        preview = response.json()
+        repeated = self.admin.post(base + "/imports", files=upload, data=data)
+        self.assertEqual(repeated.json()["import_id"], preview["import_id"])
+        self.assertGreater(preview["chunk_count"], 2)
+        self.assertNotIn("original", preview)
+        path = base + "/imports/" + preview["import_id"]
+        self.assertEqual(agent.get(path).status_code, 403)
+        self.assertEqual(self.admin.get(path).json()["preview_hash"], preview["preview_hash"])
+        updated = self.admin.post(path + ":preview", json={
+            "preview_hash": preview["preview_hash"], "options": {"product_id": "JX-220"},
+        })
+        self.assertEqual(updated.status_code, 200, updated.text)
+        payload = {"preview_hash": preview["preview_hash"], "groups": [{"group_id": "1"}]}
+        self.assertEqual(self.admin.post(path + ":confirm", json=payload).status_code, 409)
+        payload["preview_hash"] = updated.json()["preview_hash"]
+        saved = self.admin.post(path + ":confirm", json=payload)
+        self.assertEqual(saved.status_code, 201, saved.text)
+        draft = saved.json()["drafts"][0]
+        duplicate = self.admin.post(path + ":confirm", json=payload)
+        self.assertTrue(duplicate.json()["duplicate"])
+        self.assertEqual(duplicate.json()["drafts"][0]["id"], draft["id"])
+        settings = Settings(_env_file=None, embedding_mode="mock")
+
+        def hits(scope):
+            return [c for c in search(self.db, self.batch, "紫色样片复验", "JX-220", settings,
+                                      scope=scope).hits if c.document.id == draft["id"]]
+
+        self.assertFalse(hits("internal"))
+        self.assertFalse(hits("public"))
+        imported, = [row for row in self.admin.get(base + "/drafts").json()["items"]
+                     if row["id"] == draft["id"]]
+        self.assertTrue(imported["imported"])
+        self.assertEqual(imported["visibility"], "internal")
+        publish = base + "/documents/" + draft["id"] + "/versions/1:publish?visibility=public"
+        self.assertEqual(agent.post(publish).status_code, 403)
+        self.assertEqual(self.admin.post(publish).status_code, 200)
+        self.assertFalse(hits("internal"))
+        hit, = hits("public")
+        chunks = updated.json()["groups"][0]["chunks"]
+        ordinal, = [i for i, chunk in enumerate(chunks) if "紫色样片" in chunk["text"]]
+        self.assertEqual(hit.chunk.ordinal, ordinal)
+        self.assertEqual(hit.text, chunks[ordinal]["text"])
+        self.assertIn("紫色样片", hit.text)
+        self.assertNotIn("普通工序", hit.text)
+        self.assertEqual(hit.ref, f"{draft['id']}@1#{ordinal}")
+        self.assertEqual(hit.chunk.source_spans[-1]["locator"]["line"], 4)
+        self.assertEqual(hit.metadata(1)["source_spans"][-1]["locator"]["line"], 4)
+        response = agent.post(base + "/search", json={
+            "message_id": "M01", "query": "紫色样片复验", "product_id": "JX-220",
+            "top_k": 1, "scope": "public",
+        })
+        self.assertEqual(response.status_code, 200, response.text)
+        result, = response.json()["items"]
+        self.assertEqual(result["reference"], hit.ref)
+        self.assertEqual(result["snippet"], hit.text)
+        self.assertEqual(result["source_spans"], chunks[ordinal]["source_spans"])
+        listed, = [row for row in self.admin.get(base + "/documents").json()["items"]
+                   if row["document_id"] == draft["id"]]
+        self.assertTrue(listed["imported"])
+        self.assertEqual(listed["body"], updated.json()["groups"][0]["body"])
+        self.assertFalse(any(c.document.id == draft["id"] for c in search(
+            self.db, self.batch, "紫色样片复验", "JX-180", settings
+        ).hits))
+
+    def test_import_rollback_color_and_duplicate_file_review(self):
+        from app.services.knowledge_search import search
+
+        base = self.prefix + "/knowledge"
+        content = "型号,色号,说明\nJX-220,003,特殊色样\nJX-180,003,其他色样".encode()
+        file = {"file": ("产品.csv", content)}
+        first = self.admin.post(base + "/imports", files=file, data={"action_id": str(uuid4())})
+        self.assertEqual(first.status_code, 201, first.text)
+        second = self.admin.post(base + "/imports", files=file, data={"action_id": str(uuid4())}).json()
+        self.assertTrue(second["warnings"])
+        path = base + "/imports/" + second["import_id"] + ":confirm"
+        body = {"preview_hash": second["preview_hash"], "groups": [{"group_id": "1"}]}
+        self.assertEqual(self.admin.post(path, json=body).status_code, 409)
+        body["acknowledge_warnings"] = True
+        result = self.admin.post(path, json=body)
+        self.assertEqual(result.status_code, 201, result.text)
+        draft, = result.json()["drafts"]
+        publish = base + "/documents/" + draft["id"] + "/versions/1:publish"
+        self.assertEqual(self.admin.post(publish).status_code, 200)
+        listed, = [doc for doc in self.admin.get(base + "/documents").json()["items"]
+                   if doc["document_id"] == draft["id"]]
+        self.assertEqual(listed["color_code"], "003")
+        for code, expected in [(None, 0), ("004", 0), ("003", 1)]:
+            found = search(self.db, self.batch, "特殊色样", "JX-220", Settings(_env_file=None),
+                           scope="internal", color_code=code)
+            self.assertEqual(sum(c.document.id == draft["id"] for c in found.hits), expected)
+        invalid = self.admin.post(base + "/imports", files={"file": ("abc.xls", b"x")},
+                                  data={"action_id": str(uuid4())})
+        self.assertEqual(invalid.status_code, 415)
+
+    def test_public_import_hit_enters_review_and_trace_omits_chunk_text(self):
+        _, agent = self.member("agent")
+        base = self.prefix + "/knowledge"
+        config = Settings(_env_file=None, ai_mode="mock", embedding_mode="mock", knowledge_top_k=1)
+        self.enterContext(patch("app.services.agent_workflow.get_settings", return_value=config))
+        self.enterContext(patch("app.api.demo.get_settings", return_value=config))
+        source_text = "细纹面料克重 220 克/平方米，批次标识 KB-TRACE-PRIVATE-93"
+        uploaded = self.admin.post(base + "/imports", files={
+            "file": ("spec.csv", ("型号,规格\nJX-220," + source_text).encode()),
+        }, data={"action_id": str(uuid4())})
+        self.assertEqual(uploaded.status_code, 201, uploaded.text)
+        preview = uploaded.json()
+        confirmed = self.admin.post(base + "/imports/" + preview["import_id"] + ":confirm", json={
+            "preview_hash": preview["preview_hash"], "groups": [{"group_id": "1"}],
+        })
+        self.assertEqual(confirmed.status_code, 201, confirmed.text)
+        draft, = confirmed.json()["drafts"]
+        published = self.admin.post(base + f"/documents/{draft['id']}/versions/1:publish?visibility=public")
+        self.assertEqual(published.status_code, 200, published.text)
+
+        incoming = agent.post(self.prefix + "/messages:ingest", json={
+            "channel": "web", "channel_account": "WEB-TRACE",
+            "external_contact_id": "web-trace-review", "source_message_id": str(uuid4()),
+            "received_at": self.batch.initial_time.isoformat(),
+            "content": "JX-220 细纹面料克重是多少？", "attachments": [],
+        })
+        self.assertEqual(incoming.status_code, 201, incoming.text)
+        run = incoming.json()["ai_run"]
+        self.assertEqual(run["route"], "review")
+        self.assertEqual(run["state"], "waiting_review")
+        self.assertEqual(run["evidence_refs"], [draft["id"] + "@1#0"])
+
+        trace = agent.get(self.prefix + "/traces/" + run["trace_id"])
+        self.assertEqual(trace.status_code, 200, trace.text)
+        nodes = {event["node"]: event for event in trace.json()["events"]}
+        self.assertEqual(nodes["risk_check"]["output"]["reason_code"], "IMPORTED_KNOWLEDGE_REVIEW")
+        self.assertNotIn("mock_send", nodes)
+        result, = nodes["query"]["output"]["results"]
+        self.assertEqual(result["reference"], run["evidence_refs"][0])
+        self.assertEqual(result["source_spans"][0]["locator"]["record"], 2)
+        self.assertNotIn("body", result)
+        self.assertNotIn("KB-TRACE-PRIVATE-93", trace.text)
+
+    def test_import_version_switch_preserves_scope_and_survives_index_failure(self):
+        from app.db.models import KnowledgeVersion
+        from app.services.knowledge_reranker import Ranking
+
+        base = self.prefix + "/knowledge"
+        config = Settings(_env_file=None, embedding_mode="local", reranker_mode="local")
+        vector = [1.0] + [0.0] * 511
+
+        def upload(rows):
+            data = ("型号,色号,说明\n" + rows).encode()
+            result = self.admin.post(base + "/imports", files={"file": ("试样.csv", data)},
+                                     data={"action_id": str(uuid4())})
+            self.assertEqual(result.status_code, 201, result.text)
+            preview = result.json()
+            return (base + "/imports/" + preview["import_id"] + ":confirm",
+                    {"preview_hash": preview["preview_hash"], "groups": [{"group_id": "1"}]})
+
+        path, body = upload("JX-220,007,旧样")
+        doc, = self.admin.post(path, json=body).json()["drafts"]
+        doc_id = doc["id"]
+        versions = base + "/documents/" + doc_id + "/versions/"
+        self.assertEqual(self.admin.post(versions + "1:publish").status_code, 200)
+        path, body = upload("JX-220,008,异色\nJX-220,007,新样\nJX-220,007,复核报告")
+        target, = body["groups"]
+        target.update(document_id=doc_id, expected_version=1)
+        self.assertEqual(self.admin.post(path, json=body).status_code, 409)
+        target.update(group_id="2", expected_version=2)
+        self.assertEqual(self.admin.post(path, json=body).status_code, 409)
+        target["expected_version"] = 1
+        saved = self.admin.post(path, json=body)
+        self.assertEqual(saved.status_code, 201, saved.text)
+        latest, = saved.json()["drafts"]
+        self.assertEqual((latest["id"], latest["version"], latest["chunk_count"]), (doc_id, 2, 2))
+        old = self.db.get(KnowledgeVersion, (self.batch.id, doc_id + "@1"))
+        with patch("app.api.demo.get_settings", return_value=config), patch(
+            "app.services.knowledge_index.encode_texts", return_value=None
+        ):
+            failure = self.admin.post(versions + "2:publish?visibility=public")
+        self.assertEqual(failure.status_code, 409)
+        self.assertEqual(failure.json()["error"]["code"], "INDEX_NOT_READY")
+        self.db.refresh(old)
+        self.assertEqual(old.status, "published")
+        self.assertEqual(self.db.get(KnowledgeVersion, (self.batch.id, doc_id + "@2")).visibility, "internal")
+
+        for version in self.db.scalars(select(KnowledgeVersion).where(
+            KnowledgeVersion.batch_id == self.batch.id, KnowledgeVersion.status == "published",
+        )):
+            version.embedding = vector
+            version.embedding_model = config.embedding_model
+        self.db.commit()
+        with patch("app.api.demo.get_settings", return_value=config), patch(
+            "app.services.knowledge_index.encode_texts", return_value=[vector, vector]
+        ):
+            published = self.admin.post(versions + "2:publish?visibility=public")
+        self.assertEqual(published.status_code, 200, published.text)
+        self.db.refresh(old)
+        self.assertEqual(old.status, "disabled")
+
+        def score(_path, _text, candidates, _deadline):
+            return Ranking({k: float("复核报告" in v) for k, v in candidates.items()}, "fixture")
+
+        with patch("app.api.demo.get_settings", return_value=config), patch(
+            "app.services.knowledge_search.encode_texts", return_value=[vector]
+        ), patch("app.services.knowledge_reranker._predict", side_effect=score) as predict:
+            response = self.admin.post(base + "/search", json={
+                "message_id": "M01", "query": "新样", "product_id": "JX-220",
+                "color_code": "007", "top_k": 1, "scope": "public",
+            })
+        self.assertEqual(response.status_code, 200, response.text)
+        self.assertEqual(response.json()["rerank_status"], "applied")
+        result, = response.json()["items"]
+        self.assertEqual(result["chunk_id"], doc_id + "@2#1")
+        self.assertEqual(result["source_spans"][0]["locator"]["record"], 4)
+        self.assertNotIn("新样", result["snippet"])
+        candidates = predict.call_args.args[2]
+        self.assertIn(doc_id + "@2#0", candidates)
+        self.assertNotIn(doc_id + "@1#0", candidates)
+
+    def test_knowledge_publication_requires_manager_and_is_audited(self):
+        _, agent = self.member("agent")
+        base = self.prefix + "/knowledge"
+        self.assertEqual(agent.get(base + "/drafts").status_code, 403)
+        drafts = self.admin.get(base + "/drafts").json()["items"]
+        doc = drafts[0]
+        path = f"{base}/documents/{doc['id']}/versions/{doc['version']}:publish"
+        self.assertEqual(agent.post(path).status_code, 403)
+        self.assertEqual(self.admin.post(path).status_code, 200)
+        self.assertEqual(self.admin.post(path).status_code, 409)
+        logs = self.admin.get(self.prefix + "/audit-logs?resource_type=knowledge").json()
+        self.assertEqual(logs["items"][0]["action_type"], "knowledge_published")
+
+    def test_assignee_list_and_evaluation_membership(self):
+        client = self.client()
+        result = client.post(API + "/auth/demo", json={"role": "agent"}).json()
+        client.headers["X-CSRF-Token"] = result["csrf_token"]
+        prefix = API + "/batches/" + result["batch_id"]
+        targets = client.get(prefix + "/assignees").json()["items"]
+        self.assertEqual({row["role"] for row in targets}, {"quality", "sales", "planner"})
+        response = client.post(API + "/demo-batches", headers={"Idempotency-Key": str(uuid4())},
+                               json={"template_id": "TEXTILE-DEMO-01", "mode": "mock", "purpose": "evaluation"})
+        self.assertEqual(response.status_code, 201, response.text)
+        new_prefix = API + "/batches/" + response.json()["batch_id"]
+        self.assertEqual(client.get(new_prefix + "/conversations").json()["total"], 0)
+        self.assertEqual(client.get(API + "/demo-batches/current").json()["batch_id"], result["batch_id"])
+        self.assertEqual(self.admin.get(new_prefix + "/conversations").status_code, 403)

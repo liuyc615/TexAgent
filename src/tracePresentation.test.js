@@ -1,10 +1,22 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { presentTraceEvent, traceNodeLabel, traceStatus } from './tracePresentation.js'
+import { presentTraceEvent, presentTrace, formatDuration, traceOutcome, traceNodeLabel, traceStatus } from './tracePresentation.js'
 
 test('trace nodes have readable labels and preserve unknown node names', () => {
   assert.equal(traceNodeLabel('understand'), '意图识别')
   assert.equal(traceNodeLabel('custom_node'), 'custom_node')
+})
+
+test('trace attributes a draft to the selected chunk within a single version', () => {
+  const trace = presentTrace({ events: [
+    { node: 'query', output: { results: [0, 3].map(i => ({
+      kind: 'knowledge', document_id: 'KF-1', version: 2, reference: 'KF-1@2#' + i,
+      section_path: '规格 / 验收', status: 'ok',
+    })) } },
+    { node: 'compose', output: { draft_evidence_refs: ['KF-1@2#3'] } },
+  ] })
+  assert.deepEqual(trace.evidence.map(row => row.adopted), [false, true])
+  assert.match(trace.evidence[1].label, /验收.*KF-1@2#3/)
 })
 
 test('failed and unknown states cannot appear as successful', () => {
@@ -30,4 +42,35 @@ test('missing usage is displayed as unknown and no duration is invented', () => 
   assert.match(result.detail, /用量未返回/)
   assert.equal(result.errorCode, 'TIMEOUT')
   assert.equal(result.durationMs, null)
+})
+
+test('timings use the run clock, retain small steps and keep unknown separate from zero', () => {
+  const trace = presentTrace({ duration_ms: 10, events: [
+    { node: 'query', duration_ms: 2, duration_us: 2100 },
+    { node: 'risk_check', duration_ms: 0, duration_us: 16 },
+    { node: 'mock_send', duration_ms: null },
+  ] })
+  assert.equal(trace.events[0].share, 21)
+  assert.equal(formatDuration(trace.events[1].durationMs), '0.02 ms')
+  assert.equal(trace.events[2].share, null)
+  assert.equal(formatDuration(null), '未计时')
+  assert.equal(formatDuration(0), '0 ms')
+  assert.equal(formatDuration(1250), '1.25 s')
+})
+
+test('distinguishes selected draft references from search hits and excludes stale stock', () => {
+  const trace = presentTrace({ route: 'review', state: 'waiting_review', events: [
+    { node: 'query', output: { results: [
+      { kind: 'knowledge', document_id: 'K01', version: 2, status: 'ok' },
+      { kind: 'order', order_id: 'A', status: 'ok' },
+      { kind: 'stock', status: 'stale' },
+    ] } },
+    { node: 'compose', input: { route: 'clarify' }, output: {
+      draft_evidence_refs: ['K01@2'], route: 'review', reason_code: 'STOCK_STALE_REVIEW',
+    } },
+  ] })
+  assert.equal(traceOutcome(trace), '待客服审核')
+  assert.deepEqual(trace.evidence.map(row => row.adopted), [true, false])
+  assert.equal(trace.stock, undefined)
+  assert.match(trace.events[1].summary, /澄清 → 人工审核/)
 })

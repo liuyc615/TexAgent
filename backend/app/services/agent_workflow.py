@@ -16,15 +16,13 @@ from app.db.models import (
     CustomerOrder,
     DemoBatch,
     InventorySnapshot,
-    KnowledgeDocument,
-    KnowledgeVersion,
     Message,
     TraceEvent,
 )
 from app.services.deepseek import compose as deepseek_compose
 from app.services.deepseek import understand as deepseek_understand
 from app.services.deepseek import IntentPrediction, PROMPT_VERSION, ReplyPrediction, summarize_calls
-from app.services.embeddings import encode_texts
+from app.services.knowledge_search import search
 
 
 class WorkflowState(TypedDict):
@@ -32,6 +30,7 @@ class WorkflowState(TypedDict):
     message: Message
     conversation: Conversation
     intent: str
+    additional_intents: list[str]
     entities: dict[str, str]
     route: str
     risk_level: str
@@ -80,14 +79,19 @@ def _entities(text: str) -> dict[str, str]:
     return found
 
 
-def _search_terms(text: str) -> list[str]:
-    terms: list[str] = []
-    for token in re.findall(r"[a-z0-9][a-z0-9-]*|[\u4e00-\u9fff]+", text.casefold()):
-        if re.fullmatch(r"[\u4e00-\u9fff]+", token):
-            terms.extend(token[index : index + 2] for index in range(max(1, len(token) - 1)))
-        else:
-            terms.append(token)
-    return terms
+def _additional_intents(text: str, primary: str) -> list[str]:
+    lowered = text.casefold()
+    candidates = (
+        ("stock", STOCK_TERMS), ("delivery", DELIVERY_TERMS), ("order", ORDER_TERMS),
+        ("quality", QUALITY_TERMS), ("cert", CERT_TERMS), ("after_sales", AFTER_SALES_TERMS),
+        ("spec", SPEC_TERMS),
+    )
+    return [intent for intent, terms in candidates if intent != primary and any(term in lowered for term in terms)]
+
+
+def _missing_slots(intent: str, entities: dict[str, str]) -> list[str]:
+    required = {"stock": ("product_id", "color_code"), "spec": ("product_id",), "order": ("order_id",)}.get(intent, ())
+    return [slot for slot in required if not entities.get(slot)]
 
 
 def _reply_validation_error(prediction: ReplyPrediction, state: WorkflowState, fallback: str) -> str | None:
@@ -105,7 +109,10 @@ def _reply_validation_error(prediction: ReplyPrediction, state: WorkflowState, f
         return "HUMAN_REVIEW_NOTICE_REQUIRED"
     # Numeric checks reduce accidental hallucination, they are not a proof of
     # factual correctness. Cloud drafts still require human confirmation in V1.
-    source = fallback + " ".join(str(item) for item in state["evidence"] if item.get("status") == "ok")
+    source = fallback + " ".join(
+        str(item.get("body", "") if item.get("kind") == "knowledge" else item)
+        for item in state["evidence"] if item.get("status") == "ok"
+    )
     allowed_numbers = set(re.findall(r"\d+(?:\.\d+)?", source))
     if not set(re.findall(r"\d+(?:\.\d+)?", prediction.body)).issubset(allowed_numbers):
         return "UNSUPPORTED_NUMERIC_CLAIM"
@@ -113,6 +120,7 @@ def _reply_validation_error(prediction: ReplyPrediction, state: WorkflowState, f
 
 
 def _append_trace(state: WorkflowState, node: str, started: float, input_summary: dict, output_summary: dict, *, status: str = "succeeded", error_code: str | None = None) -> list[dict[str, object]]:
+    elapsed_us = max(0, round((time.perf_counter() - started) * 1_000_000))
     events = list(state.get("trace_events", []))
     events.append({
         "sequence_no": len(events) + 1,
@@ -120,8 +128,9 @@ def _append_trace(state: WorkflowState, node: str, started: float, input_summary
         "status": status,
         "error_code": error_code,
         "input_summary": input_summary,
-        "output_summary": output_summary,
-        "duration_ms": max(0, round((time.perf_counter() - started) * 1000)),
+        # Retain sub-millisecond timings in the existing JSON column for fast rule nodes.
+        "output_summary": {**output_summary, "_duration_us": elapsed_us},
+        "duration_ms": round(elapsed_us / 1000),
     })
     return events
 
@@ -131,13 +140,26 @@ def build_workflow(db: Session):
         started = time.perf_counter()
         text = state["message"].content
         lowered = text.casefold()
-        entities = _entities(text)
+        current_entities = _entities(text)
+        pending = state["conversation"].pending_context or {}
+        pending_intent = str(pending.get("intent", "")) if pending else ""
+        detected_topics = {
+            intent_name for intent_name, terms in (
+                ("handoff", HANDOFF_TERMS), ("quality", QUALITY_TERMS), ("after_sales", AFTER_SALES_TERMS),
+                ("cert", CERT_TERMS), ("delivery", DELIVERY_TERMS), ("stock", STOCK_TERMS),
+                ("order", ORDER_TERMS), ("spec", SPEC_TERMS),
+            ) if any(term in lowered for term in terms)
+        }
+        topic_changed = bool(pending_intent and detected_topics - {pending_intent})
+        entities = {**(pending.get("entities", {}) if pending and pending_intent and not topic_changed else {}), **current_entities}
         if state["conversation"].owner_mode in {"human", "pending_takeover"}:
-            return {"intent": "other", "entities": {}, "trace_events": _append_trace(
+            return {"intent": "other", "entities": {}, "additional_intents": [], "trace_events": _append_trace(
                 state, "understand", started, {"message_id": state["message"].id},
                 {"model_skipped": "human_owned", "owner_mode": state["conversation"].owner_mode},
             )}
-        if any(term in lowered for term in HANDOFF_TERMS):
+        if pending_intent and not topic_changed:
+            intent = pending_intent
+        elif any(term in lowered for term in HANDOFF_TERMS):
             intent = "other"
         elif any(term in lowered for term in QUALITY_TERMS):
             intent = "quality"
@@ -180,11 +202,20 @@ def build_workflow(db: Session):
                 else:
                     intent = candidate.intent
             calls.append(llm.metadata())
+        additional_intents = _additional_intents(text, intent)
         return {
             "intent": intent,
+            "additional_intents": additional_intents,
             "entities": entities,
             "llm_calls": calls,
-            "trace_events": _append_trace(state, "understand", started, {"message_id": state["message"].id}, {"intent": intent, "entities": entities, "model_call": llm.metadata() if llm else None}, status="degraded" if llm and llm.error_code else "succeeded", error_code=llm.error_code if llm else None),
+            "trace_events": _append_trace(
+                state, "understand", started, {"message_id": state["message"].id},
+                {"intent": intent, "entities": entities, "model_call": llm.metadata() if llm else None,
+                 "inherited_fields": sorted(set(entities) - set(current_entities)),
+                 "context_message_id": pending.get("source_message_id") if pending_intent and not topic_changed else None},
+                status="degraded" if llm and llm.error_code else "succeeded",
+                error_code=llm.error_code if llm else None,
+            ),
         }
 
     def route(state: WorkflowState) -> dict:
@@ -196,6 +227,8 @@ def build_workflow(db: Session):
         risk = "low"
         if state["conversation"].owner_mode in {"human", "pending_takeover"}:
             route_name, risk = "handoff", "high"
+        elif state["conversation"].owner_mode == "human_copilot":
+            route_name, risk = "human_only", "high"
         elif intent in {"quality", "cert", "after_sales"}:
             route_name, risk = "review", "high"
             queries = ["knowledge"]
@@ -225,11 +258,27 @@ def build_workflow(db: Session):
                 queries = ["order"]
         elif intent == "other":
             route_name, risk = ("handoff", "high") if any(term in state["message"].content.casefold() for term in HANDOFF_TERMS) else ("review", "medium")
+        secondary_intents = [] if route_name in {"handoff", "human_only"} else state["additional_intents"]
+        for secondary in secondary_intents:
+            if secondary == "stock" and entities.get("product_id") and entities.get("color_code"):
+                queries.append("stock")
+            elif secondary in {"spec", "cert"} and entities.get("product_id"):
+                queries.append("knowledge")
+            elif secondary == "order" and entities.get("order_id"):
+                queries.append("order")
+        if secondary_intents:
+            queries = list(dict.fromkeys(queries))
+            route_name, risk = "review", "high"
         return {
             "route": route_name,
             "risk_level": risk,
             "required_queries": queries,
-            "trace_events": _append_trace(state, "route", started, {"intent": intent}, {"route": route_name, "queries": queries, "risk_level": risk}),
+            "trace_events": _append_trace(
+                state, "route", started, {"intent": intent},
+                {"route": route_name, "queries": queries, "risk_level": risk,
+                 "missing_slots": _missing_slots(intent, entities) if route_name == "clarify" else [],
+                 "additional_intents": state["additional_intents"]},
+            ),
         }
 
     def query_business_data(state: WorkflowState) -> dict:
@@ -239,6 +288,7 @@ def build_workflow(db: Session):
         entities = state["entities"]
         evidence: list[dict[str, object]] = []
         references: list[str] = []
+        knowledge_trace = None
         for query_name in state["required_queries"]:
             if query_name == "stock":
                 row = db.scalar(select(InventorySnapshot).where(
@@ -258,46 +308,22 @@ def build_workflow(db: Session):
                 if result["status"] == "ok":
                     references.append(f"inventory:{entities['product_id']}:{entities['color_code']}:{row.updated_at.isoformat()}")
             elif query_name == "knowledge":
-                stmt = select(KnowledgeVersion, KnowledgeDocument).join(
-                    KnowledgeDocument,
-                    (KnowledgeDocument.batch_id == KnowledgeVersion.batch_id)
-                    & (KnowledgeDocument.id == KnowledgeVersion.document_id),
-                ).where(
-                    KnowledgeVersion.batch_id == batch.id,
-                    KnowledgeVersion.status == "published",
-                    KnowledgeVersion.visibility == "public",
-                    KnowledgeVersion.valid_from <= batch.initial_time,
-                    (KnowledgeVersion.valid_to.is_(None) | (KnowledgeVersion.valid_to >= batch.initial_time)),
-                    (KnowledgeVersion.product_id.is_(None) | (KnowledgeVersion.product_id == entities.get("product_id"))),
-                )
-                text = message.content.casefold()
-                terms = _search_terms(text)
-                ranked = []
-                query_vector = encode_texts([message.content])
-                search_mode = "mock_keyword"
-                if query_vector:
-                    distance = KnowledgeVersion.embedding.cosine_distance(query_vector[0])
-                    vector_stmt = stmt.where(KnowledgeVersion.embedding.is_not(None)).order_by(
-                        distance
-                    ).limit(5)
-                    vector_stmt = vector_stmt.add_columns(distance.label("distance"))
-                    for version, document, distance_value in db.execute(vector_stmt).all():
-                        score = max(0.0, 1.0 - float(distance_value))
-                        ranked.append((score, version, document))
-                    search_mode = "local_bge"
-                else:
-                    for version, document in db.execute(stmt).all():
-                        haystack = f"{document.title} {version.body}".casefold()
-                        score = sum(1 for term in terms if term in haystack) / max(1, len(terms))
-                        if score:
-                            ranked.append((score, version, document))
-                ranked.sort(key=lambda item: (item[0], item[1].version), reverse=True)
-                if ranked:
-                    score, version, document = ranked[0]
-                    evidence.append({"kind": "knowledge", "status": "ok", "document_id": document.id, "version": version.version, "title": document.title, "body": version.body, "score": score, "search_mode": search_mode})
-                    references.append(f"{document.id}@{version.version}")
-                else:
-                    evidence.append({"kind": "knowledge", "status": "not_found", "search_mode": search_mode})
+                product_id = entities.get("product_id")
+                found = search(db, batch, message.content, product_id, get_settings(),
+                               color_code=entities.get("color_code"))
+                knowledge_trace = found.trace()
+                for rank, hit in enumerate(found.hits, 1):
+                    evidence.append({
+                        "kind": "knowledge", "status": "ok", **hit.metadata(rank),
+                        "body": hit.text, "product_id": hit.version.product_id, "imported": hit.chunk is not None,
+                        "search_mode": found.mode, "degraded": bool(found.error),
+                    })
+                    references.append(hit.ref)
+                if not found.hits:
+                    evidence.append({
+                        "kind": "knowledge", "status": "not_found",
+                        "search_mode": found.mode, "degraded": bool(found.error),
+                    })
             elif query_name == "order":
                 conversation = state["conversation"]
                 order = db.scalar(select(CustomerOrder).where(
@@ -313,33 +339,72 @@ def build_workflow(db: Session):
         return {
             "evidence": evidence,
             "evidence_refs": references,
-            "trace_events": _append_trace(state, "query", started, {"queries": state["required_queries"]}, {"results": [{key: value for key, value in item.items() if key != "body"} for item in evidence]}),
+            "trace_events": _append_trace(
+                state, "query", started, {"queries": state["required_queries"]},
+                {"results": [{k: v for k, v in item.items() if k != "body"} for item in evidence],
+                 **({"knowledge": knowledge_trace} if knowledge_trace else {})},
+                status="degraded" if knowledge_trace and knowledge_trace["degraded"] else "succeeded",
+                error_code=knowledge_trace["error_code"] if knowledge_trace else None,
+            ),
         }
 
     def risk_check(state: WorkflowState) -> dict:
         started = time.perf_counter()
         risk = state["risk_level"]
         route_name = state["route"]
+        reason = None
         for result in state["evidence"]:
-            if state["intent"] in {"stock", "spec"} and result.get("status") in {"not_found", "stale"}:
+            if result["kind"] == "stock" and state["intent"] == "stock" and result["status"] != "ok":
                 route_name, risk = "clarify", "medium"
+                reason = f"STOCK_{result['status']}".upper()
+        if any(item.get("degraded") for item in state["evidence"]):
+            route_name, reason = "review", "DEGRADED"
+        elif route_name == "auto" and any(item.get("imported") for item in state["evidence"]):
+            route_name, reason = "review", "IMPORTED_KNOWLEDGE_REVIEW"
+        elif route_name == "auto" and state["intent"] == "spec" and not any(
+            item["kind"] == "knowledge" and item["status"] == "ok"
+            and item["product_id"] == state["entities"]["product_id"] for item in state["evidence"]
+        ):
+            route_name, reason = "review", "NO_EVIDENCE"
+        if route_name == "review" and risk == "low":
+            risk = "medium"
         return {
             "route": route_name,
             "risk_level": risk,
-            "trace_events": _append_trace(state, "risk_check", started, {"evidence_count": len(state["evidence"])}, {"route": route_name, "risk_level": risk}),
+            "trace_events": _append_trace(
+                state, "risk_check", started, {"evidence_count": len(state["evidence"]), "route": state["route"]},
+                {"route": route_name, "risk_level": risk, "reason_code": reason},
+            ),
         }
 
     def compose(state: WorkflowState) -> dict:
         started = time.perf_counter()
         route_name = state["route"]
         reply: str
+        used_refs: list[str] = []
+        reason = None
         if state["conversation"].owner_mode in {"human", "pending_takeover"}:
             return {"route": "handoff", "reply_draft": None, "trace_events": _append_trace(
                 state, "compose", started, {"route": route_name},
                 {"draft_created": False, "model_skipped": "human_owned"},
             )}
+        if state["conversation"].owner_mode == "human_copilot":
+            suggestions = {
+                "quality": "建议客服核对订单、样布标签和对比照片，再决定是否创建质量复核工单。",
+                "order": "建议客服核对订单归属和当前生产节点，再向客户确认进度。",
+                "delivery": "建议客服请生产计划人员核对交期后回复客户。",
+                "spec": "建议客服从已发布知识中确认规格后再回复客户。",
+                "stock": "建议客服按需核对可用库存和更新时间，确认后再回复客户。",
+            }
+            reply = suggestions.get(state["intent"], "建议客服先确认客户诉求和可用业务资料，再回复客户。")
+            return {"route": "human_only", "reply_draft": reply, "trace_events": _append_trace(
+                state, "copilot_suggest", started, {"intent": state["intent"]},
+                {"draft_created": True, "visibility": "internal_only", "auto_send": False},
+            )}
         order_result = next((item for item in state["evidence"] if item["kind"] == "order" and item["status"] == "ok"), None)
-        if route_name in {"review", "handoff", "human_only"}:
+        if state["additional_intents"] and route_name == "review":
+            reply = "您同时提出了多个问题，我已整理相关信息，客服会逐项核对后统一回复。"
+        elif route_name in {"review", "handoff", "human_only"}:
             if state["intent"] == "quality":
                 reply = "请提供同一光源下的对比图和样布标签，必要时补充洗涤条件及测试前后尺寸，方便我们复核和核对。"
             elif state["intent"] == "cert":
@@ -347,6 +412,7 @@ def build_workflow(db: Session):
             elif state["intent"] == "after_sales":
                 reply = "售后申请请准备问题描述、样布标签和现场照片，我先请客服同事需人工核实并整理工单草稿。"
             if state["intent"] in {"order", "delivery"} and order_result:
+                used_refs = [f"order:{order_result['order_id']}"]
                 eta = f"，系统记录的预计日期为 {order_result['estimated_date']}" if order_result.get("estimated_date") else ""
                 if state["intent"] == "delivery":
                     reply = f"交期未确认，系统记录的预计日期为 {order_result['estimated_date'] or '待确认'}，需生产计划复核后再确认。"
@@ -362,6 +428,7 @@ def build_workflow(db: Session):
                 if stock_result and stock_result.get("status") == "stale":
                     reply = "这条库存数据更新时间较早，库存待核实，我先请客服同事核实最新情况。"
                     route_name = "review"
+                    reason = "STOCK_STALE_REVIEW"
                 elif stock_result and stock_result.get("status") == "not_found":
                     reply = "暂时没有找到该面料型号和色号的库存记录，请确认查询信息。"
                 else:
@@ -374,6 +441,7 @@ def build_workflow(db: Session):
                 reply = "为避免查错，请您补充具体的产品型号或色号。"
         elif state["intent"] == "stock":
             result = next(item for item in state["evidence"] if item["kind"] == "stock")
+            used_refs = [ref for ref in state["evidence_refs"] if ref.startswith("inventory:")]
             quantity = float(result["available_quantity"])
             quantity_text = f"{quantity:g}"
             updated_at = result["updated_at"]
@@ -386,8 +454,14 @@ def build_workflow(db: Session):
             else:
                 reply = f"当前可用库存为 {quantity_text} 米，数据更新时间为 {updated_at}。"
         elif state["intent"] == "spec":
-            result = next((item for item in state["evidence"] if item["kind"] == "knowledge" and item["status"] == "ok"), None)
+            result = next((
+                item for item in state["evidence"]
+                if item["kind"] == "knowledge" and item["status"] == "ok"
+                and item["product_id"] == state["entities"].get("product_id")
+            ), None)
             reply = str(result["body"]) if result else "暂时没有找到可用的规格资料，我先请客服同事核实。"
+            if result:
+                used_refs = [result["reference"]]
             if result is None:
                 route_name = "review"
         elif state["intent"] == "quality":
@@ -420,6 +494,8 @@ def build_workflow(db: Session):
                     llm.status, llm.error_code = "rejected", reason
                 else:
                     reply = prediction.body
+                    used_refs = prediction.evidence_refs
+            reason = "MODEL_FALLBACK" if llm.error_code else "MODEL_REVIEW"
             calls.append(llm.metadata())
             # V1 cloud-generated drafts require review. Existing deterministic
             # inventory, greeting and clarification paths keep their routes.
@@ -429,8 +505,9 @@ def build_workflow(db: Session):
             "reply_draft": reply,
             "llm_calls": calls,
             "trace_events": _append_trace(
-                state, "compose", started, {"route": route_name, "evidence_refs": state["evidence_refs"]},
-                {"draft_created": True, "model_call": llm.metadata() if llm else None},
+                state, "compose", started, {"route": state["route"], "evidence_refs": state["evidence_refs"]},
+                {"draft_created": True, "model_call": llm.metadata() if llm else None,
+                 "route": route_name, "reason_code": reason, "draft_evidence_refs": used_refs},
                 status="degraded" if llm and llm.error_code else "succeeded", error_code=llm.error_code if llm else None,
             ),
         }
@@ -479,6 +556,7 @@ def run_message(db: Session, batch: DemoBatch, message: Message, conversation: C
         "message": message,
         "conversation": conversation,
         "intent": "other",
+        "additional_intents": [],
         "entities": {},
         "route": "review",
         "risk_level": "medium",
@@ -499,7 +577,7 @@ def run_message(db: Session, batch: DemoBatch, message: Message, conversation: C
         conversation_id=conversation.id,
         message_id=message.id,
         intent=result["intent"],
-        additional_intents=[],
+        additional_intents=result.get("additional_intents", []),
         entities=result["entities"],
         route=route_name,
         risk_level=result["risk_level"],
@@ -511,9 +589,11 @@ def run_message(db: Session, batch: DemoBatch, message: Message, conversation: C
         model_mode=usage_summary["mode"],
         input_tokens=usage_summary["input_tokens"],
         output_tokens=usage_summary["output_tokens"],
-        estimated_cost=usage_summary["estimated_cost"],
-        model_metadata=usage_summary["metadata"],
-        duration_ms=max(0, round((time.perf_counter() - started) * 1000)),
+        estimated_cost_cny=(None if usage_summary["metadata"]["cost_status"] == "incomplete"
+                            and not any(call.get("estimated_cost_cny") is not None for call in result.get("llm_calls", []) if call.get("attempted"))
+                            else usage_summary["estimated_cost"]),
+        model_metadata={**usage_summary["metadata"], "copilot_mode": conversation.owner_mode == "human_copilot"},
+        duration_ms=0,  # Finalized after the optional simulated outbound write.
     )
     db.add(run)
     db.flush()
@@ -530,26 +610,44 @@ def run_message(db: Session, batch: DemoBatch, message: Message, conversation: C
             duration_ms=event["duration_ms"],
             error_code=event.get("error_code"),
         ))
+    if result["route"] == "clarify":
+        conversation.pending_context = {
+            "intent": result["intent"],
+            "entities": result["entities"],
+            "missing_slots": _missing_slots(result["intent"], result["entities"]),
+            "source_message_id": message.id,
+            "created_at": message.created_at.isoformat(),
+        }
+    else:
+        conversation.pending_context = {}
     if needs_review:
         conversation.status = "pending_agent"
-        conversation.owner_mode = "pending_takeover"
+        if conversation.owner_mode != "human_copilot":
+            conversation.owner_mode = "pending_takeover"
+        else:
+            conversation.status = "agent_processing"
     elif route_name in {"auto", "clarify"} and run.reply_draft:
+        send_started = time.perf_counter()
         outbound_id = f"{run_id}-AI"
-        db.add(Message(
+        outbound = Message(
             batch_id=batch.id, id=outbound_id, conversation_id=conversation.id,
             channel=conversation.channel, channel_account=conversation.channel_account,
             source_message_id=None, direction="outbound", status="sent",
             content=run.reply_draft, attachment_refs=[],
             created_at=message.created_at + timedelta(microseconds=1),
-        ))
+        )
+        db.add(outbound)
+        db.flush([outbound])
+        send_us = max(0, round((time.perf_counter() - send_started) * 1_000_000))
         db.add(TraceEvent(
             batch_id=batch.id, id=f"{run_id}-mock-send", run_id=run_id,
             sequence_no=len(result["trace_events"]) + 1, node="mock_send",
             status="succeeded", input_summary={"route": route_name},
-            output_summary={"outbound_message_id": outbound_id, "channel_mode": "mock"},
-            duration_ms=0,
+            output_summary={"outbound_message_id": outbound_id, "channel_mode": "mock", "_duration_us": send_us},
+            duration_ms=round(send_us / 1000),
         ))
         conversation.status = "waiting_customer"
+    run.duration_ms = max(0, round((time.perf_counter() - started) * 1000))
     db.commit()
     db.refresh(run)
     return run
@@ -559,6 +657,7 @@ def run_response(run: AiRun) -> dict:
     return {
         "run_id": run.id,
         "trace_id": run.trace_id,
+        "message_id": run.message_id,
         "state": run.state,
         "intent": run.intent,
         "additional_intents": run.additional_intents,
@@ -572,6 +671,8 @@ def run_response(run: AiRun) -> dict:
         "model_metadata": run.model_metadata,
         "input_tokens": run.input_tokens,
         "output_tokens": run.output_tokens,
-        "estimated_cost": run.estimated_cost,
+        "estimated_cost_cny": run.estimated_cost_cny,
+        "currency": "CNY",
+        "legacy_estimated_cost_usd": run.estimated_cost if (run.model_metadata or {}).get("currency") != "CNY" else None,
         "duration_ms": run.duration_ms,
     }

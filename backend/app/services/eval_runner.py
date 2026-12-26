@@ -10,6 +10,7 @@ of being silently treated as passing.
 from __future__ import annotations
 
 import argparse
+from http.cookiejar import CookieJar
 import json
 import sys
 import urllib.error
@@ -25,16 +26,21 @@ from uuid import uuid4
 class ApiClient:
     base_url: str
 
+    def __post_init__(self):
+        self.http = urllib.request.build_opener(urllib.request.HTTPCookieProcessor(CookieJar()))
+        self.csrf = ""
+        self.csrf = self.request("POST", "/auth/demo", {"role": "agent"})["csrf_token"]
+
     def request(self, method: str, path: str, payload: dict[str, Any] | None = None, headers: dict[str, str] | None = None) -> dict[str, Any]:
         body = json.dumps(payload, ensure_ascii=False).encode("utf-8") if payload is not None else None
         request = urllib.request.Request(
             f"{self.base_url.rstrip('/')}{path}",
             data=body,
             method=method,
-            headers={"Content-Type": "application/json", **(headers or {})},
+            headers={"Content-Type": "application/json", "X-TexAgent": "1", "X-CSRF-Token": self.csrf, **(headers or {})},
         )
         try:
-            with urllib.request.urlopen(request, timeout=30) as response:
+            with self.http.open(request, timeout=30) as response:
                 return json.loads(response.read().decode("utf-8"))
         except urllib.error.HTTPError as exc:
             detail = exc.read().decode("utf-8", errors="replace")
@@ -144,6 +150,7 @@ def main() -> int:
             results.append(evaluate_case(client, case))
         except Exception as exc:  # keep the rest of the suite running
             results.append({"id": case.get("id"), "fixture": case.get("fixture"), "passed": False, "failures": [f"runner_error: {exc}"]})
+    client.request("POST", "/auth/logout")
     passed = sum(1 for result in results if result["passed"])
     report = {
         "generated_at": datetime.now(timezone.utc).isoformat(),

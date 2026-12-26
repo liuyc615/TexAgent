@@ -2,11 +2,11 @@
 
 ## 1. API 范围
 
-当前已落地批次、会话、消息、库存按需查询、知识检索、AI Run、Trace、人工接管、确认发送、确认建单、工单分派、运营概览、趋势、成本估算和审计查询接口。DeepSeek 接入代码已实现，默认 Mock，真实云端质量尚未验收。SSE、生产级登录鉴权和外部系统接入仍属于后续生产化工作。入站消息同步触发工作流，库存仅在识别到明确库存意图时查询。
+当前已落地批次、会话、消息、库存按需查询、知识检索、AI Run、Trace、人工接管、确认发送、确认建单、工单分派、运营概览、趋势、成本估算和审计查询接口。DeepSeek 接入代码已实现，默认 Mock，真实云端质量尚未验收。SSE 和外部系统接入仍属于后续生产化工作。Session 登录、角色权限、批次授权、CSRF 和操作审计已实现。入站消息同步触发工作流，库存仅在识别到明确库存意图时查询。
 
 本文件和 `openapi.json` 描述目标设计，部分接口与校验尚未实现。当前路由和请求结构以 `openapi-implemented.json` 为准，可在 `backend` 目录执行 `python -m app.export_openapi` 更新。`GET /ai/config`、模型调用元数据、费用完整性和指定会话的接入说明见 [DeepSeek 接入与验收](12-DeepSeek接入与验收.md)。
 
-API 面向 Vue 3 工作台和演示脚本，后端采用 Python、FastAPI 和 Pydantic。接口以 REST 为主，长耗时状态使用 SSE 推送。默认请求都运行在一个 `batch_id` 下，业务数据只来自该批次的 Mock 数据。
+API 面向 Vue 3 + Vite 工作台和演示脚本，后端采用 Python、FastAPI 和 Pydantic。当前演示版通过 REST 请求和状态重读完成交互。SSE 仅是后续实时协作或长任务进度需求下的候选扩展，未实现。默认请求都运行在一个 `batch_id` 下，业务数据只来自该批次的 Mock 数据。
 
 默认前缀为 `/api/v1`。所有时间使用 ISO 8601，服务端保存为 `timestamptz`。请求头建议包含 `X-Request-Id`，会创建资源、发送消息或推进状态的写操作必须包含 `Idempotency-Key`。纯读取型知识检索不需要幂等键。接口返回 `trace_id` 或 `request_id`，便于从页面下钻到 Trace 和审计。
 
@@ -27,9 +27,18 @@ API 面向 Vue 3 工作台和演示脚本，后端采用 Python、FastAPI 和 Py
 
 ## 2. 鉴权、批次和权限
 
-首版可使用演示登录返回的固定用户，生产接口应使用 OIDC/JWT。后端从令牌取得 `user_id` 和 `role`，不信任请求体中的操作者字段。
+P7 使用服务端 Session、HttpOnly Cookie 和 CSRF 校验。所有业务接口都要求登录。后端从账号、批次成员和业务用户记录中取得身份、角色和系统管理标记。请求中的角色和操作人不能决定授权。OIDC 可作为后续企业登录接入方案。
 
-- 含 `{batch_id}` 的资源路径指定当前批次。客户端可额外发送 `X-Demo-Batch-Id` 作为工作台上下文，若同时提供且与路径不一致，服务器返回 `400 BATCH_CONTEXT_MISMATCH`。服务器必须校验批次状态和当前用户权限。
+| 接口 | 用途 |
+| --- | --- |
+| `GET /auth/options` | 判断是否开放本机演示入口 |
+| `POST /auth/login`、`POST /auth/demo` | 密码登录或本机快捷体验，签发 Cookie 并返回当前身份 |
+| `GET /me` | 返回当前账号、批次、业务用户、角色、权限、范围、过期时间和 CSRF 令牌 |
+| `POST /auth/password`、`POST /auth/logout` | 修改密码并撤销所有会话，或退出当前会话 |
+| `GET /users`、`POST /users`、`PATCH /users/{account_id}` | 指定系统管理员查看、创建或更新账号，权限变更撤销该账号所有会话 |
+
+写请求带 `X-TexAgent: 1`，已登录的写请求另带 `X-CSRF-Token`。路径批次必须为当前账号有权访问的活动批次。默认工作台使用账号最早获授权的活动 demo 批次，评测批次不会切换工作台。未登录返回 401，权限不足返回 403，超出归属范围的会话和工单统一返回 404。
+
 - `mock` 和 `live` 由批次配置决定。客户端不能通过单次请求绕过模式开关。
 - `agent` 可处理授权队列并确认发送、建单和分派。
 - `manager` 可查看授权范围内的成本、配置和聚合数据，但不能代替客服确认。
@@ -92,7 +101,9 @@ API 面向 Vue 3 工作台和演示脚本，后端采用 Python、FastAPI 和 Py
 
 详情响应包含客户摘要、授权订单、当前控制权、最新 AI 运行、回复草稿、工单草稿和必要的 Trace 摘要。客服没有权限的订单字段返回 403 或脱敏后的状态，不返回“其他客户是否存在该订单”。
 
-#### SSE 状态流
+#### 后续可选的 SSE 状态流
+
+以下为扩展设计，不属于当前实现或面试版验收范围。当前前端通过 REST 请求与状态重读完成交互。
 
 `GET /batches/{batch_id}/conversations/{conversation_id}/events`
 
@@ -158,6 +169,8 @@ API 面向 Vue 3 工作台和演示脚本，后端采用 Python、FastAPI 和 Py
 
 `POST /batches/{batch_id}/knowledge/search`
 
+`top_k` 是可选整数，允许 1～10。省略时采用 `KNOWLEDGE_TOP_K`（默认 5）。响应的 `effective_top_k` 表示本次上限，`items` 已按最终名次排列。试搜须绑定可访问的入站消息，已识别的型号与请求型号冲突时返回 409。
+
 ```json
 {
   "query": "JX-220 的成分和克重",
@@ -178,7 +191,9 @@ API 面向 Vue 3 工作台和演示脚本，后端采用 Python、FastAPI 和 Py
 
 `POST /batches/{batch_id}/conversations/{conversation_id}/takeover`
 
-请求体为 `{"expected_version": 4, "reason": "quality_review"}`。成功后设置 `owner_mode=human`、`status=agent_processing` 和负责人。抢占失败返回 `409 TAKEOVER_CONFLICT`，不覆盖现有负责人。
+请求体为 `{"expected_version": 4, "reason": "quality_review"}`。成功后默认设置 `owner_mode=human_copilot`、`status=agent_processing` 和负责人。AI 只生成内部建议，不自动查询、发送或建单。`POST /batches/{batch_id}/conversations/{conversation_id}/copilot` 可用 `enabled=false` 切换为 `owner_mode=human`，也可重新开启辅助。`POST /batches/{batch_id}/conversations/{conversation_id}/resume-ai` 由客服明确将会话交回 `owner_mode=ai`。抢占失败返回 `409 TAKEOVER_CONFLICT`，不覆盖现有负责人。
+
+客服只审核并发送一条 AI 建议时，会话保持或恢复 `owner_mode=ai`。只有调用接管接口后，才进入持续人工控制。`human` 会话收到客户消息只入库，不创建 AI Run。`pending_takeover` 会话继续等待客服决定，不会因为新消息自动改回其他控制权。
 
 #### 编辑草稿
 
@@ -202,6 +217,8 @@ API 面向 Vue 3 工作台和演示脚本，后端采用 Python、FastAPI 和 Py
 ```
 
 后端再次核对权限、当前版本、证据有效性、自动回复开关和必要的人工确认。成功返回 `202` 和 `outbound_message_id`。重复 `action_id` 返回原结果。渠道回执未知时返回 `outbound_status=unknown`，禁止客户端自动重发。
+
+人工接管后直接编辑回复可调用 `POST /batches/{batch_id}/conversations/{conversation_id}/messages:send`。该接口同样要求客服确认、会话版本和 `action_id`，不会创建 AI Run，也不会改变人工控制权。
 
 ### 3.7 工单
 
@@ -237,6 +254,14 @@ API 面向 Vue 3 工作台和演示脚本，后端采用 Python、FastAPI 和 Py
 
 工单确认不自动发送客户消息，也不自动分派。分派和客户回复是独立动作。
 
+工单状态动作必须携带 `expected_version`。服务端校验当前 `row_version` 后才推进状态，成功后版本加一。当前演示页面已接入“接受工单”，完整处理记录和客户通知仍按生产范围逐步补齐。
+
+### 3.8 多轮澄清与多意图
+
+当库存、规格或订单条件不足时，服务端把待补充意图、已识别实体、缺失条件和来源消息保存到会话的 `pending_context`。下一条没有新主题的客户消息会合并该上下文，条件齐全后再执行查询。客户切换到质量、售后或其他主题时清空旧上下文。
+
+一条消息包含多个已识别诉求时，AI Run 保存 `additional_intents`，查询规划合并可安全执行的只读查询，回复统一进入人工审核，避免只回答一个诉求而静默丢弃其他问题。
+
 ### 3.8 分析、成本和审计
 
 - `GET /batches/{batch_id}/analytics/overview?from=&to=` 返回会话量、自动回复率、人工接管率、工单数量和成本估算。
@@ -258,7 +283,11 @@ API 面向 Vue 3 工作台和演示脚本，后端采用 Python、FastAPI 和 Py
     "auto_reply_rate": 0.667,
     "human_takeover_rate": 0.333,
     "tickets_created": 1,
-    "estimated_cost_usd": 0.0045
+    "estimated_cost_cny": 0.03,
+    "currency": "CNY",
+    "cost_is_complete": true,
+    "unpriced_call_count": 0,
+    "legacy_usd_call_count": 0
   },
   "calculated_at": "2026-12-24T10:05:00+08:00",
   "excluded": ["preview", "evaluation", "other_batches"]

@@ -10,6 +10,8 @@ class Settings(BaseSettings):
     model_config = SettingsConfigDict(env_file=".env", env_file_encoding="utf-8", extra="ignore")
 
     app_env: str = "development"
+    demo_login_enabled: bool = True
+    session_hours: int = Field(default=8, ge=1, le=168)
     app_name: str = "TexAgent API"
     api_prefix: str = "/api/v1"
     log_level: str = "INFO"
@@ -21,9 +23,9 @@ class Settings(BaseSettings):
     deepseek_timeout_seconds: float = Field(default=20.0, gt=0, le=120, allow_inf_nan=False)
     deepseek_temperature: float = Field(default=0.1, ge=0, le=2, allow_inf_nan=False)
     deepseek_max_tokens: int = Field(default=800, ge=64, le=4096)
-    deepseek_input_cost_per_million: Decimal | None = Field(default=None, ge=0)
-    deepseek_cached_input_cost_per_million: Decimal | None = Field(default=None, ge=0)
-    deepseek_output_cost_per_million: Decimal | None = Field(default=None, ge=0)
+    deepseek_input_cny_per_million: Decimal | None = Field(default=None, ge=0)
+    deepseek_cached_input_cny_per_million: Decimal | None = Field(default=None, ge=0)
+    deepseek_output_cny_per_million: Decimal | None = Field(default=None, ge=0)
 
     @field_validator("deepseek_base_url")
     @classmethod
@@ -34,8 +36,8 @@ class Settings(BaseSettings):
         return value.rstrip("/")
 
     @field_validator(
-        "deepseek_input_cost_per_million", "deepseek_cached_input_cost_per_million",
-        "deepseek_output_cost_per_million", mode="before",
+        "deepseek_input_cny_per_million", "deepseek_cached_input_cny_per_million",
+        "deepseek_output_cny_per_million", mode="before",
     )
     @classmethod
     def empty_price_is_unconfigured(cls, value: object) -> object:
@@ -45,6 +47,11 @@ class Settings(BaseSettings):
     embedding_mode: str = Field(default="mock", pattern="^(mock|local)$")
     embedding_model: str = "BAAI/bge-small-zh-v1.5"
     embedding_model_path: str | None = None
+    knowledge_top_k: int = Field(default=5, ge=1, le=10)
+    reranker_mode: str = Field(default="off", pattern="^(off|local)$")
+    reranker_model_path: str | None = None
+    reranker_top_n: int = Field(default=20, ge=10)
+    reranker_timeout_ms: int = Field(default=3000, gt=0)
 
 
 @lru_cache

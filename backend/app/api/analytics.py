@@ -5,18 +5,12 @@ from fastapi import APIRouter, Depends, Query
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
-from app.db.models import AiRun, AuditLog, Conversation, DemoBatch, Ticket
+from app.db.models import AiRun, AuditLog, Conversation, Message, Ticket
 from app.db.session import get_db
+from app.dependencies.auth import Actor, require
+from app.services.authorization import conversation_filter, ticket_filter
 
 router = APIRouter(tags=["Analytics"])
-
-
-def batch_or_404(db: Session, batch_id: UUID) -> DemoBatch:
-    batch = db.get(DemoBatch, batch_id)
-    if batch is None:
-        from fastapi import HTTPException
-        raise HTTPException(404, detail={"code": "BATCH_NOT_FOUND", "message": "演示批次不存在"})
-    return batch
 
 
 @router.get("/batches/{batch_id}/analytics/overview", summary="查询演示批次运营概览")
@@ -24,43 +18,87 @@ def overview(
     batch_id: UUID,
     from_time: datetime | None = Query(default=None, alias="from"),
     to_time: datetime | None = Query(default=None, alias="to"),
-    db: Session = Depends(get_db),
+    actor: Actor = Depends(require("analytics:read")), db: Session = Depends(get_db),
 ) -> dict:
-    batch = batch_or_404(db, batch_id)
-    conv_stmt = select(Conversation).where(Conversation.batch_id == batch_id)
-    run_stmt = select(AiRun).where(AiRun.batch_id == batch_id)
-    ticket_stmt = select(Ticket).where(Ticket.batch_id == batch_id, Ticket.source_type == "created")
+    batch = actor.batch
+    allowed = select(Conversation.id).where(Conversation.batch_id == batch_id, conversation_filter(actor))
+    ticket_stmt = select(Ticket).where(Ticket.batch_id == batch_id, Ticket.source_type == "created", ticket_filter(actor))
+    message_filters = [Message.batch_id == batch_id, Message.conversation_id.in_(allowed), Message.direction == "inbound"]
+    ai_filters = [AiRun.batch_id == batch_id, AiRun.conversation_id.in_(allowed)]
     if from_time:
-        conv_stmt = conv_stmt.where(Conversation.created_at >= from_time)
-        run_stmt = run_stmt.where(AiRun.created_at >= from_time)
+        message_filters.append(Message.created_at >= from_time)
+        ai_filters.append(AiRun.created_at >= from_time)
         ticket_stmt = ticket_stmt.where(Ticket.created_at >= from_time)
     if to_time:
-        conv_stmt = conv_stmt.where(Conversation.created_at <= to_time)
-        run_stmt = run_stmt.where(AiRun.created_at <= to_time)
+        message_filters.append(Message.created_at <= to_time)
+        ai_filters.append(AiRun.created_at <= to_time)
         ticket_stmt = ticket_stmt.where(Ticket.created_at <= to_time)
-    conversation_count = db.scalar(select(func.count()).select_from(conv_stmt.subquery())) or 0
-    auto_count = db.scalar(select(func.count()).select_from(run_stmt.where(AiRun.route == "auto").subquery())) or 0
-    human_count = db.scalar(select(func.count()).select_from(run_stmt.where(AiRun.route.in_(["review", "handoff", "human_only"])).subquery())) or 0
+    conversation_count = db.scalar(select(func.count(func.distinct(Message.conversation_id))).where(*message_filters)) or 0
+    eligible_ai = (
+        select(AiRun.conversation_id)
+        .where(*ai_filters)
+        .where(
+            select(Message.id)
+            .where(*message_filters, Message.conversation_id == AiRun.conversation_id)
+            .exists()
+        )
+        .distinct()
+        .subquery()
+    )
+    ai_session_count = db.scalar(select(func.count()).select_from(eligible_ai)) or 0
+    eligible_ids = select(eligible_ai.c.conversation_id)
+    outbound_filters = [
+        Message.batch_id == batch_id, Message.direction == "outbound", Message.status == "sent",
+        Message.id.like("%-AI"), Message.conversation_id.in_(eligible_ids),
+    ]
+    takeover_filters = [
+        AuditLog.batch_id == batch_id, AuditLog.resource_type == "conversation",
+        AuditLog.action_type == "takeover", AuditLog.resource_id.in_(eligible_ids),
+    ]
+    if from_time:
+        outbound_filters.append(Message.created_at >= from_time)
+        takeover_filters.append(AuditLog.created_at >= from_time)
+    if to_time:
+        outbound_filters.append(Message.created_at <= to_time)
+        takeover_filters.append(AuditLog.created_at <= to_time)
+    auto_count = db.scalar(select(func.count(func.distinct(Message.conversation_id))).where(*outbound_filters)) or 0
+    human_count = db.scalar(select(func.count(func.distinct(AuditLog.resource_id))).where(*takeover_filters)) or 0
     ticket_count = db.scalar(select(func.count()).select_from(ticket_stmt.subquery())) or 0
-    run_subquery = run_stmt.subquery()
-    estimated_cost = db.scalar(select(func.coalesce(func.sum(run_subquery.c.estimated_cost), 0)).select_from(run_subquery)) or 0
-    unpriced_calls = db.scalar(select(func.coalesce(func.sum(run_subquery.c.model_metadata["unpriced_call_count"].as_integer()), 0))) or 0
-    input_tokens = db.scalar(select(func.coalesce(func.sum(run_subquery.c.input_tokens), 0))) or 0
-    output_tokens = db.scalar(select(func.coalesce(func.sum(run_subquery.c.output_tokens), 0))) or 0
+    cost = {}
+    if "cost:read" in actor.grants:
+        run_subquery = select(AiRun).where(*ai_filters).subquery()
+        estimated_cost_cny = db.scalar(select(func.coalesce(func.sum(run_subquery.c.estimated_cost_cny), 0))) or 0
+        unpriced_calls = 0
+        legacy_usd_calls = 0
+        for raw_metadata, legacy_cost in db.execute(select(run_subquery.c.model_metadata, run_subquery.c.estimated_cost).execution_options(yield_per=100)):
+            metadata = raw_metadata or {}
+            attempted = [call for call in metadata.get("calls", []) if call.get("attempted")]
+            if metadata.get("currency") == "CNY":
+                unpriced_calls += max(int(metadata.get("unpriced_call_count", 0)), sum(1 for call in attempted if call.get("estimated_cost_cny") is None))
+            else:
+                legacy_usd_calls += max(len(attempted), 1 if legacy_cost else 0)
+        input_tokens = db.scalar(select(func.coalesce(func.sum(run_subquery.c.input_tokens), 0))) or 0
+        output_tokens = db.scalar(select(func.coalesce(func.sum(run_subquery.c.output_tokens), 0))) or 0
+        cost = {
+            "estimated_cost_cny": float(estimated_cost_cny),
+            "currency": "CNY",
+            "cost_is_complete": unpriced_calls == 0 and legacy_usd_calls == 0,
+            "unpriced_call_count": unpriced_calls,
+            "legacy_usd_call_count": legacy_usd_calls,
+            "input_tokens": input_tokens,
+            "output_tokens": output_tokens,
+        }
     clock_now = to_time or batch.initial_time
     return {
         "batch_id": batch_id,
         "window": {"from": from_time or batch.initial_time, "to": clock_now},
         "metrics": {
             "conversation_count": conversation_count,
-            "auto_reply_rate": round(auto_count / conversation_count, 4) if conversation_count else 0,
-            "human_takeover_rate": round(human_count / conversation_count, 4) if conversation_count else 0,
+            "auto_reply_rate": round(auto_count / ai_session_count, 4) if ai_session_count else 0,
+            "human_takeover_rate": round(human_count / ai_session_count, 4) if ai_session_count else 0,
+            "ai_processed_conversation_count": ai_session_count,
             "tickets_created": ticket_count,
-            "estimated_cost_usd": float(estimated_cost),
-            "cost_is_complete": unpriced_calls == 0,
-            "unpriced_call_count": unpriced_calls,
-            "input_tokens": input_tokens,
-            "output_tokens": output_tokens,
+            **cost,
         },
         "calculated_at": clock_now,
         "excluded": ["preview", "evaluation", "other_batches"] if batch.purpose == "demo" else ["non_demo_batch"],
@@ -68,11 +106,12 @@ def overview(
 
 
 @router.get("/batches/{batch_id}/analytics/trends", summary="查询演示批次日趋势")
-def trends(batch_id: UUID, metric: str = "conversations", db: Session = Depends(get_db)) -> dict:
-    batch = batch_or_404(db, batch_id)
-    conversation_count = db.scalar(select(func.count()).where(Conversation.batch_id == batch_id)) or 0
-    run_count = db.scalar(select(func.count()).where(AiRun.batch_id == batch_id)) or 0
-    ticket_count = db.scalar(select(func.count()).where(Ticket.batch_id == batch_id, Ticket.source_type == "created")) or 0
+def trends(batch_id: UUID, metric: str = "conversations", actor: Actor = Depends(require("analytics:read")), db: Session = Depends(get_db)) -> dict:
+    batch = actor.batch
+    allowed = select(Conversation.id).where(Conversation.batch_id == batch_id, conversation_filter(actor))
+    conversation_count = db.scalar(select(func.count()).select_from(allowed.subquery())) or 0
+    run_count = db.scalar(select(func.count()).where(AiRun.batch_id == batch_id, AiRun.conversation_id.in_(allowed))) or 0
+    ticket_count = db.scalar(select(func.count()).where(Ticket.batch_id == batch_id, Ticket.source_type == "created", ticket_filter(actor))) or 0
     values = {"conversations": conversation_count, "runs": run_count, "tickets": ticket_count}
     return {"batch_id": batch_id, "metric": metric, "granularity": "day", "items": [{"date": batch.initial_time.date(), "value": values.get(metric, 0)}]}
 
@@ -84,9 +123,8 @@ def audit_logs(
     resource_id: str | None = None,
     page: int = 1,
     page_size: int = 50,
-    db: Session = Depends(get_db),
+    actor: Actor = Depends(require("audit:read")), db: Session = Depends(get_db),
 ) -> dict:
-    batch_or_404(db, batch_id)
     if page < 1 or page_size < 1 or page_size > 100:
         from fastapi import HTTPException
         raise HTTPException(422, detail={"code": "INVALID_PAGINATION", "message": "分页参数无效"})

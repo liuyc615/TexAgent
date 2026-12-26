@@ -5,6 +5,8 @@ from uuid import UUID
 
 from pydantic import BaseModel, ConfigDict, Field
 
+from app.core.config import get_settings
+
 
 class StrictRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
@@ -93,30 +95,54 @@ class KnowledgeSearchRequest(StrictRequest):
     query: str = Field(min_length=1, max_length=2000)
     scope: Literal["public", "internal"]
     product_id: str | None = None
-    top_k: int = Field(default=5, ge=1, le=10)
+    color_code: str | None = None
+    top_k: int = Field(
+        default_factory=lambda: get_settings().knowledge_top_k, strict=True, ge=1, le=10,
+        description="最终返回数量上限。省略时使用服务端 KNOWLEDGE_TOP_K，默认 5。",
+    )
     message_id: str
 
 
 class KnowledgeHit(BaseModel):
     document_id: str
     version: int
+    chunk_id: str
+    reference: str
+    section_path: str
+    start_char: int
+    end_char: int
+    source_spans: list[dict]
+    title: str
     snippet: str
+    purpose: Literal["customer", "staff"]
+    rank: int
     score: float
+    score_type: Literal["lexical_coverage", "rrf"]
+    rrf_rank: int | None
+    rerank_score: float | None
     usable: bool
 
 
 class KnowledgeSearchResponse(BaseModel):
     items: list[KnowledgeHit]
     trace_id: str | None = None
-    search_mode: Literal["local_bge", "mock_keyword"] = "mock_keyword"
+    search_mode: Literal["mock_keyword", "hybrid"]
+    effective_top_k: int
+    rerank_status: Literal["applied", "skipped", "fallback"]
+    degraded: bool
+    reason_code: str | None
 
 
 class KnowledgeDocumentItem(BaseModel):
     document_id: str
     title: str
+    body: str
+    imported: bool
     version: int
     status: str
     visibility: str
+    product_id: str | None = None
+    color_code: str | None = None
     valid_from: datetime
     valid_to: datetime | None
 
@@ -152,6 +178,7 @@ class TicketResponse(BaseModel):
     status: str
     priority: str
     assignee_id: str | None
+    row_version: int = Field(ge=1)
     sla_due_at: datetime
     duplicate: bool = False
 
@@ -167,7 +194,12 @@ class TakeoverRequest(StrictRequest):
     action_id: str = Field(min_length=1, max_length=100)
     expected_version: int = Field(ge=0)
     reason: str = Field(min_length=1, max_length=100)
-    assignee_id: str = Field(default="CS-01", min_length=1, max_length=100)
+
+
+class CopilotToggleRequest(StrictRequest):
+    action_id: str = Field(min_length=1, max_length=100)
+    expected_version: int = Field(ge=0)
+    enabled: bool = True
 
 
 class ActionConfirmRequest(StrictRequest):
@@ -177,10 +209,20 @@ class ActionConfirmRequest(StrictRequest):
     body: str | None = Field(default=None, min_length=1, max_length=10000)
 
 
+class TicketTransitionRequest(StrictRequest):
+    action_id: str = Field(min_length=1, max_length=100)
+    expected_version: int = Field(ge=1)
+    action: Literal["accept", "note", "request_confirmation", "return_to_progress", "resolve", "close"]
+    note: str | None = Field(default=None, min_length=1, max_length=5000)
+    evidence_refs: list[str] = Field(default_factory=list, max_length=20)
+
+
 class TicketConfirmRequest(StrictRequest):
     action_id: str = Field(min_length=1, max_length=100)
     confirm: bool = True
     priority: Literal["low", "normal", "high", "urgent"] = "normal"
+    title: str | None = Field(default=None, min_length=1, max_length=180)
+    description: str | None = Field(default=None, min_length=1, max_length=5000)
     customer_text: str | None = Field(default=None, min_length=1, max_length=10000)
     order_id: str | None = Field(default=None, min_length=1, max_length=100)
 

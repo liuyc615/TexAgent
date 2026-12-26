@@ -1,0 +1,11 @@
+[project]
+name = "texagent-workspace"
+version = "0.1.0"
+requires-python = ">=3.12"
+dependencies = ["backend"]
+
+[tool.uv.sources]
+backend = { workspace = true }
+
+[tool.uv.workspace]
+members = ["backend"]

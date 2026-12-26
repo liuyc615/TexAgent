@@ -1,60 +1,53 @@
-const apiBase = import.meta.env.VITE_API_BASE_URL || '/api/v1'
-const demoRole = () => sessionStorage.getItem('demo-role') || 'agent'
-let batchPromise
-
-async function request(path, options = {}) {
-  const response = await fetch(`${apiBase}${path}`, {
-    ...options,
-    headers: { 'Content-Type': 'application/json', 'X-Demo-Role': demoRole(), ...(options.headers || {}) },
-  })
-  const payload = await response.json().catch(() => ({}))
-  if (!response.ok) {
-    const message = payload?.error?.message || `API 请求失败（${response.status}）`
-    const error = new Error(message)
-    error.status = response.status
-    error.payload = payload
-    throw error
-  }
-  return payload
-}
+import { request, viewer } from './session.js'
 
 export const backendApi = {
-  async ensureBatch() {
-    if (!batchPromise) {
-      const stored = localStorage.getItem('textile-demo-batch-id')
-      batchPromise = (stored
-        ? Promise.resolve(stored)
-        : request('/demo-batches/current').then((payload) => payload.batch_id).catch(() => null)
-      ).then((batchId) => {
-        if (batchId) {
-          localStorage.setItem('textile-demo-batch-id', batchId)
-          return batchId
-        }
-        return request('/demo-batches', {
-          method: 'POST',
-          headers: { 'Idempotency-Key': `frontend-demo-${crypto.randomUUID()}` },
-          body: JSON.stringify({ template_id: 'TEXTILE-DEMO-01', mode: 'mock', purpose: 'demo' }),
-        }).then((payload) => {
-          localStorage.setItem('textile-demo-batch-id', payload.batch_id)
-          return payload.batch_id
-        })
-      })
-    }
-    return batchPromise
+  ensureBatch() {
+    if (!viewer.value) throw new Error('请重新登录')
+    return viewer.value.batch_id
   },
-  async takeover(conversationId, actionId, expectedVersion, reason, assigneeId) {
-    const batchId = await this.ensureBatch()
+  async getContext(id) {
+    return request('/batches/' + this.ensureBatch() + '/conversations/' + encodeURIComponent(id) + '/context')
+  },
+  async getKnowledge() {
+    const path = '/batches/' + this.ensureBatch() + '/knowledge/documents?page_size=100&page='
+    const result = await request(path + '1')
+    for (let page = 2; result.items.length < result.total; page++) {
+      const { items } = await request(path + page)
+      if (!items.length) break
+      result.items.push(...items)
+    }
+    return result
+  },
+  async getAssignees() {
+    return request('/batches/' + this.ensureBatch() + '/assignees')
+  },
+  async takeover(conversationId, actionId, expectedVersion, reason) {
+    const batchId = this.ensureBatch()
     return request(`/batches/${batchId}/conversations/${conversationId}/takeover`, {
       method: 'POST',
-      body: JSON.stringify({ action_id: actionId, expected_version: expectedVersion, reason, assignee_id: assigneeId }),
+      body: JSON.stringify({ action_id: actionId, expected_version: expectedVersion, reason }),
+    })
+  },
+  async toggleCopilot(conversationId, actionId, expectedVersion, enabled) {
+    const batchId = this.ensureBatch()
+    return request(`/batches/${batchId}/conversations/${conversationId}/copilot`, {
+      method: 'POST',
+      body: JSON.stringify({ action_id: actionId, expected_version: expectedVersion, enabled }),
+    })
+  },
+  async resumeAI(conversationId, actionId, expectedVersion) {
+    const batchId = this.ensureBatch()
+    return request(`/batches/${batchId}/conversations/${conversationId}/resume-ai`, {
+      method: 'POST',
+      body: JSON.stringify({ action_id: actionId, expected_version: expectedVersion, enabled: true }),
     })
   },
   async runForMessage(messageId) {
-    const batchId = await this.ensureBatch()
+    const batchId = this.ensureBatch()
     return request(`/batches/${batchId}/messages/${messageId}/runs`, { method: 'POST' })
   },
   async ingestMessage(content, sourceMessageId, receivedAt, channel = 'web', customerId = 'C01', conversationId = undefined) {
-    const batchId = await this.ensureBatch()
+    const batchId = this.ensureBatch()
     return request(`/batches/${batchId}/messages:ingest`, {
       method: 'POST',
       body: JSON.stringify({
@@ -70,51 +63,72 @@ export const backendApi = {
     })
   },
   async sendReply(runId, actionId, conversationVersion, body) {
-    const batchId = await this.ensureBatch()
+    const batchId = this.ensureBatch()
     return request(`/batches/${batchId}/runs/${runId}:send`, {
       method: 'POST',
       body: JSON.stringify({ action_id: actionId, confirm: true, conversation_version: conversationVersion, body }),
     })
   },
-  async confirmTicket(conversationId, actionId, priority, customerText, orderId) {
-    const batchId = await this.ensureBatch()
+  async sendHumanReply(conversationId, actionId, conversationVersion, body) {
+    const batchId = this.ensureBatch()
+    return request(`/batches/${batchId}/conversations/${conversationId}/messages:send`, {
+      method: 'POST',
+      body: JSON.stringify({ action_id: actionId, confirm: true, conversation_version: conversationVersion, body }),
+    })
+  },
+  async confirmTicket(conversationId, actionId, priority, title, description, customerText, orderId) {
+    const batchId = this.ensureBatch()
     return request(`/batches/${batchId}/conversations/${conversationId}/tickets:confirm`, {
       method: 'POST',
-      body: JSON.stringify({ action_id: actionId, confirm: true, priority, customer_text: customerText, order_id: orderId || undefined }),
+      body: JSON.stringify({ action_id: actionId, confirm: true, priority, title, description, customer_text: customerText, order_id: orderId || undefined }),
     })
   },
   async assignTicket(ticketId, actionId, assigneeId, role) {
-    const batchId = await this.ensureBatch()
+    const batchId = this.ensureBatch()
     return request(`/batches/${batchId}/tickets/${ticketId}:assign`, {
       method: 'POST',
       body: JSON.stringify({ action_id: actionId, assignee_id: assigneeId, role }),
     })
   },
+  async transitionTicket(ticketId, actionId, expectedVersion, action, note = '') {
+    const batchId = this.ensureBatch()
+    return request(`/batches/${batchId}/tickets/${ticketId}:transition`, {
+      method: 'POST',
+      body: JSON.stringify({ action_id: actionId, expected_version: expectedVersion, action, note: note || undefined, evidence_refs: [] }),
+    })
+  },
   async getConversation(conversationId) {
-    const batchId = await this.ensureBatch()
+    const batchId = this.ensureBatch()
     return request(`/batches/${batchId}/conversations/${conversationId}`)
   },
   async getConversations() {
-    const batchId = await this.ensureBatch()
+    const batchId = this.ensureBatch()
     return request(`/batches/${batchId}/conversations?page=1&page_size=100`)
   },
   async getMessages(conversationId) {
-    const batchId = await this.ensureBatch()
-    return request(`/batches/${batchId}/conversations/${conversationId}/messages?page=1&page_size=100`)
+    const batchId = this.ensureBatch()
+    const path = '/batches/' + batchId + '/conversations/' + conversationId + '/messages?page_size=100&page='
+    const timeline = await request(path + '1')
+    for (let page = 2; timeline.items.length < timeline.total; page++) {
+      const next = await request(path + page)
+      if (!next.items.length) break
+      timeline.items.push(...next.items)
+    }
+    return timeline
   },
   async getTickets() {
-    const batchId = await this.ensureBatch()
+    const batchId = this.ensureBatch()
     return request(`/batches/${batchId}/tickets?page=1&page_size=100`)
   },
   async getOverview() {
-    const batchId = await this.ensureBatch()
+    const batchId = this.ensureBatch()
     return request(`/batches/${batchId}/analytics/overview`)
   },
   async getAIConfig() {
     return request('/ai/config')
   },
   async getTrace(traceId) {
-    const batchId = await this.ensureBatch()
+    const batchId = this.ensureBatch()
     return request(`/batches/${batchId}/traces/${traceId}`)
   },
 }

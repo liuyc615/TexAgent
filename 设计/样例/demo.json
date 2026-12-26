@@ -1008,8 +1008,8 @@
     "tickets_created": 1,
     "input_tokens": 9000,
     "output_tokens": 1500,
-    "estimated_usd": "0.004500",
-    "billed_mock_usd": "0.000000"
+    "estimated_cny": "0.030000",
+    "billed_mock_cny": "0.000000"
   },
   "fixtures": [
     {

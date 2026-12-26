@@ -280,7 +280,7 @@ def _insert_template(db: Session, batch: DemoBatch, payload: dict[str, Any], *, 
     db.flush()
 
 
-def create_batch(db: Session, request: CreateBatchRequest, idempotency_key: str) -> tuple[DemoBatch, bool]:
+def create_batch(db: Session, request: CreateBatchRequest, idempotency_key: str, *, creator: str = "system", commit: bool = True) -> tuple[DemoBatch, bool]:
     if request.mode == "live":
         raise HTTPException(
             status_code=409,
@@ -311,7 +311,7 @@ def create_batch(db: Session, request: CreateBatchRequest, idempotency_key: str)
         initial_time=datetime.fromisoformat(payload["initial_time"]),
         timezone=payload["timezone"],
         status="active",
-        created_by="CS-01",
+        created_by=creator,
         configuration={"policy": payload["policy"], "schema_version": payload["schema_version"]},
     )
     try:
@@ -326,7 +326,9 @@ def create_batch(db: Session, request: CreateBatchRequest, idempotency_key: str)
                 resource_id=str(batch.id),
             )
         )
-        db.commit()
+        db.flush()
+        if commit:
+            db.commit()
     except IntegrityError as exc:
         db.rollback()
         logger.exception("demo batch import integrity failure")

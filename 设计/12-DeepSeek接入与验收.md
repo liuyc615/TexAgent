@@ -2,7 +2,7 @@
 
 ## 1. 交付范围
 
-DeepSeek HTTP 客户端、LangGraph 节点接入、结构化输出校验、故障回退、用量与费用记录、脱敏配置接口和前端 Trace 展示已实现。默认保持 `AI_MODE=mock`。本轮未修改本机 `.env`，未使用真实 API Key，未发起付费模型调用。
+DeepSeek HTTP 客户端、LangGraph 节点接入、结构化输出校验、故障回退、用量与费用记录、脱敏配置接口和前端 Trace 展示已实现。配置模板默认 `AI_MODE=mock`。早期集成测试使用模拟供应商响应，后续单条真实合成请求已成功，范围详见第 8 节。本文历史测试记录与后续真实测试分别说明。
 
 业务批次继续使用 AI 生成的客户、产品、订单、库存和知识。`AI_MODE=live` 仅启用云端语言模型。创建批次时仍使用 `mode=mock`，批次的 `mode=live` 尚未开放。模型开关与企业业务数据接入相互独立。
 
@@ -39,7 +39,7 @@ flowchart TD
 
 - 模型辅助识别默认关闭。启用后要求置信度至少 0.8，实体须符合当前消息规则提取结果。高风险规则和明确库存诉求优先。
 - 库存仅在客户明确询问且产品型号与色号齐全时查询。库存 API 成功响应仍只有 `available_quantity`、`updated_at` 两个字段。库存回复不调用生成节点。
-- 已人工接管或待接管的会话完全跳过模型与业务查询。后续客户消息交由客服处理。
+- 待接管会话完全跳过模型与业务查询。客服接管后默认进入 `human_copilot`，客户消息继续入库，AI 只生成客服可见的内部辅助建议，不自动发送、不查库存、不建单。客服可切换为 `human` 完全关闭 AI 辅助。
 - 自由生成的云端回复首版统一进入 `review`。这是本轮实施决定，后续通过独立质量评测后再讨论自动发送范围。
 - 问候、库存和澄清保留确定性处理。模拟渠道外发仍只写本地数据库。
 - 自动路线的模拟外发消息与 Run、Trace 在同一事务保存，同消息复用不会重复外发。人工确认发送后清除待发送草稿。时间线返回 `automated` 区分规则自动回复与客服确认回复，刷新后仍可恢复。
@@ -67,13 +67,12 @@ DEEPSEEK_MAX_TOKENS=800
 在 `backend` 目录执行迁移并启动后端。
 
 ```powershell
-.\.venv\Scripts\Activate.ps1
-python -m pip install -e .
-python -m alembic upgrade head
-python -m uvicorn app.main:app --host 127.0.0.1 --port 8010
+uv sync --locked
+uv run alembic upgrade head
+uv run uvicorn app.main:app --host 127.0.0.1 --port 8010
 ```
 
-当前迁移版本为 `20261224_0006`。其中 `0005` 增加审计和工单来源，`0006` 增加 `ai_runs.model_metadata`。修改环境配置后须重启后端，前端热更新不会刷新后端已缓存的配置。
+当前迁移版本为 `20261225_0008`。其中 `0005` 增加审计和工单来源，`0006` 增加 `ai_runs.model_metadata`，`0007` 增加 `ai_runs.estimated_cost_cny`，`0008` 增加 `human_copilot` 会话控制权。原 `estimated_cost` 列保留为历史美元值，不换算、不纳入人民币累计。修改环境配置后须重启后端，前端热更新不会刷新后端已缓存的配置。
 
 前端根目录运行 `npm run dev -- --host 127.0.0.1 --port 4173`。Vite 默认将 `/api` 转发到本机 8010 端口。
 
@@ -95,9 +94,11 @@ python -m uvicorn app.main:app --host 127.0.0.1 --port 8010
 | `DEEPSEEK_TIMEOUT_SECONDS` | `20`，HTTP 各阶段超时，范围大于 0 且不超过 120 秒 |
 | `DEEPSEEK_TEMPERATURE` | `0.1`，范围 0～2 |
 | `DEEPSEEK_MAX_TOKENS` | `800`，输出 token 上限，范围 64～4096 |
-| `DEEPSEEK_INPUT_COST_PER_MILLION` | 可选，缓存未命中输入单价，美元/百万 token |
-| `DEEPSEEK_CACHED_INPUT_COST_PER_MILLION` | 可选，缓存命中输入单价，美元/百万 token |
-| `DEEPSEEK_OUTPUT_COST_PER_MILLION` | 可选，输出单价，美元/百万 token |
+| `DEEPSEEK_INPUT_CNY_PER_MILLION` | 可选，缓存未命中输入单价，人民币/百万 token |
+| `DEEPSEEK_CACHED_INPUT_CNY_PER_MILLION` | 可选，缓存命中输入单价，人民币/百万 token |
+| `DEEPSEEK_OUTPUT_CNY_PER_MILLION` | 可选，输出单价，人民币/百万 token |
+
+当前示例使用 DeepSeek 官方中文价格页的高峰价 2 / 0.04 / 8 元每百万 token。演示版固定该档，不自动按时段切换。官方价格见[模型与价格](https://api-docs.deepseek.com/zh-cn/quick_start/pricing/)。旧配置键 `DEEPSEEK_*_COST_PER_MILLION` 不再读取，避免误用美元值。
 
 默认至多一次回复生成。启用辅助识别后至多两次模型请求。同步接口没有统一请求总时限，实际总耗时还包含查询、锁等待和两次模型请求。当前没有自动重试和自动重定向。
 
@@ -133,13 +134,15 @@ python -m uvicorn app.main:app --host 127.0.0.1 --port 8010
 - 请求模型名、供应商返回的模型名、Prompt 版本和节点名称。
 - 状态、错误码、是否尝试请求及耗时。
 - 输入、输出、缓存命中 token 与 `usage_known`。
-- 配置单价快照、美元费用估算和费用状态。
+- 配置单价快照、人民币费用估算和费用状态。
 
 Trace 不保存 API Key、完整 Prompt、原始供应商报错正文或模型推理内容。客户输入和业务消息仍按原设计保存在演示数据库中。
 
 估算公式为 `(未命中输入token × 未命中输入单价 + 命中输入token × 命中输入单价 + 输出token × 输出单价) / 1,000,000`。
 
-模型输出被拒绝时仍保存供应商已返回的用量，因为被拒绝的生成也可能计费。缺少 usage 或所需单价时，`estimated_cost_usd` 为未知，汇总通过 `cost_is_complete=false` 和 `unpriced_call_count` 提示费用不完整。已知金额合计可以为零，这不能代表未知调用免费。运营概览新增输入和输出 token 合计。
+模型输出被拒绝时仍保存供应商已返回的用量，因为被拒绝的生成也可能计费。缺少 usage 或所需单价时，`estimated_cost_cny` 为未知，汇总通过 `cost_is_complete=false` 和 `unpriced_call_count` 提示费用不完整。已知金额合计可以为零，这不能代表未知调用免费。运营概览新增输入和输出 token 合计。
+
+Trace 和 Run 为新调用返回 `estimated_cost_cny` 与 `currency=CNY`。历史美元调用仍保留旧字段，并通过 `legacy_usd_call_count` 单列，不兑换也不并入人民币金额。
 
 单价由配置提供，暂不自动根据峰谷时段、模型版本和账单变化更新。真实支出以供应商账单为准。客户端不重试，但云端完成后应用进程意外退出可能导致未保存费用，再次人工执行也可能重复计费，当前未实现跨供应商的账单对账。
 
@@ -154,7 +157,7 @@ Trace 不保存 API Key、完整 Prompt、原始供应商报错正文或模型�
 | 费用汇总 | `analytics/overview` 增加 token、费用完整性与未计价次数 |
 | HTTP 客户端 | `backend/app/services/deepseek.py` |
 | 编排与业务约束 | `backend/app/services/agent_workflow.py` |
-| 配置与迁移 | `backend/app/core/config.py`、`backend/migrations/versions/20261224_0006_model_metadata.py` |
+| 配置与迁移 | `backend/app/core/config.py`、`backend/migrations/versions/20261225_0008_human_copilot.py` |
 
 `设计/openapi.json` 保留为目标设计契约。`设计/openapi-implemented.json` 是从当前 FastAPI 路由导出的实现快照，包含已实现路径和请求结构。部分响应仍使用通用字典类型，因此该快照尚不足以生成完整的前端响应类型。
 
@@ -165,12 +168,16 @@ Trace 不保存 API Key、完整 Prompt、原始供应商报错正文或模型�
 本轮前端 `npm run build`、后端 `compileall` 通过。本机数据库已升级到 `0006`，Alembic schema 检查通过。
 
 - 31 条离线单元测试覆盖请求格式、schema、HTTP 错误、超时、实体约束、规则优先、人工会话跳过、库存确定性、证据校验、用量和价格快照。
-- 10 条 PostgreSQL API 集成测试覆盖草稿持久化、消息幂等、Trace、接管后停止查询、指定会话与客户范围、库存两字段、费用缺失、429 回退、自动回复持久化与重复请求复用，以及人工发送权限、幂等和审计。
+- 12 条 PostgreSQL API 集成测试覆盖草稿持久化、消息幂等、Trace、人工接管后的 AI 辅助、关闭辅助、指定会话与客户范围、库存两字段、费用缺失、429 回退、自动回复持久化与重复请求复用，以及人工发送权限、幂等和审计。
 - 集成测试使用真实本机 PostgreSQL 和模拟供应商响应，应用提交位于测试外层事务内，测试结束回滚。未向真实 DeepSeek 发请求。
 - 本轮前端已验证配置页 Mock 状态、V02 指定会话库存查询、后端 Trace 展示，以及自动回复在刷新后仍保留且不会变为待发送草稿。库存卡片仅采用当前 Trace 的成功结果。浏览器核对使用本地合成数据，未验证真实 DeepSeek 草稿的页面交互。
 - 原有 48 条业务评测集结果仍属于 Mock 规则评测，不能作为真实 DeepSeek 质量结论。本轮单元与集成测试也不衡量真实模型的答复质量。
 
 最终合并运行共 41 条测试全部通过，未跳过数据库测试。本机 `.venv` 的 Python 3.12 可以在正常本机权限下运行。验收启动的后端进程通过进程环境强制 `AI_MODE=mock`，未改动本机 `.env`。需要启用云端时，应按第 3 节配置后重新启动后端。
+
+### 后续单次真实调用记录
+
+后续在用户已配置的本机密钥下，直接使用合成客服内容对 DeepSeek 客户端发起一次短请求。通过临时 `AI_MODE=live` 参数执行，未修改 `.env`。请求耗时约 1.1 秒，HTTP 响应成功，供应商返回 `deepseek-flash`，用量为输入 198 token、输出 18 token，结构化回复校验通过。由于未配置计价单价，本次费用状态为 `pricing_unconfigured`。此项只验证客户端到模型接口，未经过正在运行的本机 FastAPI 服务、Vue 页面和数据库，因此不等于端到端验收。回复正文未作为业务结果展示或用于评测。
 
 在 `backend` 目录执行以下命令复测。
 
@@ -184,6 +191,6 @@ python -m alembic check
 
 ## 9. 后续边界
 
-真实 Key 的可用性、账户额度、模型实际输出、延迟、限流行为、账单核对和质量评测尚未验收。当前仍采用同步单轮处理，没有历史摘要、多轮实体继承、完整熔断、全局限流、应用级预算硬限制和 SSE。
+单条真实合成请求已证明当次密钥、接口、模型请求和输出结构可用。完整前后端云端链路、账户额度与账单核对、限流与延迟分布、真实质量评测仍待验收。当前仍采用同步单轮处理，没有历史摘要、多轮实体继承、完整熔断、全局限流或应用级预算硬限制。SSE 为按需求评估的扩展，当前前端使用同步 REST 和状态重读。
 
 本地 BGE 权重仍未配置，知识检索可以独立回退关键词规则。真实 ERP/WMS/CRM/MES、客户渠道、登录鉴权和完整 RBAC 尚未接入，禁止据此宣称项目已具备生产上线条件。

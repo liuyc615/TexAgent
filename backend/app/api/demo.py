@@ -1,5 +1,4 @@
 from datetime import timedelta
-import re
 from uuid import UUID, uuid4
 
 from fastapi import APIRouter, Depends, Header, HTTPException, Query, Response, status
@@ -8,24 +7,23 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from app.db.models import (
-    AiRun, ContactIdentity, Conversation, Customer, CustomerOrder, DemoBatch,
-    InventorySnapshot, KnowledgeDocument, KnowledgeVersion,
+    AiRun, Contact, ContactIdentity, Conversation, Customer, CustomerOrder, Membership, User,
+    InventorySnapshot, KnowledgeDocument, KnowledgeVersion, KnowledgeChunk,
     Message, Product, Ticket,
 )
 from app.db.session import get_db
 from app.schemas import CreateBatchRequest, IngestMessageRequest, KnowledgeSearchRequest
 from app.services.demo_batches import batch_response, create_batch
-from app.services.agent_workflow import run_message, run_response
-from app.services.embeddings import encode_texts
+from app.services.agent_workflow import run_message
+from app.dependencies.auth import Actor, current_actor, require
+from app.services.authorization import conversation_filter, conversation_for, knowledge_filter, ticket_filter, visible_run, record
+from app.core.config import get_settings
+from app.schemas import KnowledgeDocumentListResponse, KnowledgeSearchResponse
+from app.services.knowledge_search import search
+from app.services.knowledge_index import prepare_chunks
+from typing import Literal
 
 router = APIRouter(tags=["Demo data"])
-
-
-def require_batch(db: Session, batch_id: UUID) -> DemoBatch:
-    batch = db.get(DemoBatch, batch_id)
-    if batch is None:
-        raise HTTPException(404, detail={"code": "BATCH_NOT_FOUND", "message": "演示批次不存在"})
-    return batch
 
 
 def page_bounds(page: int, page_size: int) -> tuple[int, int]:
@@ -38,29 +36,37 @@ def page_bounds(page: int, page_size: int) -> tuple[int, int]:
 def post_batch(
     body: CreateBatchRequest,
     idempotency_key: str = Header(alias="Idempotency-Key", min_length=8, max_length=200),
-    db: Session = Depends(get_db),
+    actor: Actor = Depends(current_actor), db: Session = Depends(get_db),
 ) -> dict:
-    batch, duplicate = create_batch(db, body, idempotency_key)
+    evaluation = body.purpose == "evaluation" and not actor.account.password_hash and actor.user.role == "agent"
+    if not evaluation:
+        actor.require("batch:create")
+    batch, duplicate = create_batch(db, body, f"{actor.account.id}:{idempotency_key}",
+                                    creator=actor.user.id, commit=False)
+    if not duplicate:
+        user_id = actor.user.id
+        if not evaluation:
+            db.add(User(batch_id=batch.id, id=user_id, display_name=actor.user.display_name,
+                        role=actor.user.role, system_access=actor.user.system_access))
+            db.flush()
+        db.add(Membership(account_id=actor.account.id, batch_id=batch.id, user_id=user_id))
+        db.commit()
     return {**batch_response(batch), "duplicate": duplicate}
 
 
-@router.get("/demo-batches/current", summary="获取最近的活动演示批次")
-def current_batch(db: Session = Depends(get_db)) -> dict:
-    batch = db.scalar(select(DemoBatch).where(DemoBatch.status == "active").order_by(DemoBatch.created_at.desc()).limit(1))
-    if batch is None:
-        raise HTTPException(404, detail={"code": "ACTIVE_BATCH_NOT_FOUND", "message": "当前没有活动批次"})
-    return batch_response(batch)
+@router.get("/demo-batches/current", summary="获取当前账号的默认业务批次")
+def current_batch(actor: Actor = Depends(current_actor)) -> dict:
+    return batch_response(actor.batch)
 
 
 @router.get("/batches/{batch_id}/conversations", summary="分页查询会话")
 def conversations(
     batch_id: UUID, status_filter: str | None = Query(default=None, alias="status"),
     owner_mode: str | None = None, page: int = 1, page_size: int = 20,
-    db: Session = Depends(get_db),
+    actor: Actor = Depends(require("conversation:read")), db: Session = Depends(get_db),
 ) -> dict:
-    require_batch(db, batch_id)
     offset, limit = page_bounds(page, page_size)
-    stmt = select(Conversation).where(Conversation.batch_id == batch_id)
+    stmt = select(Conversation).where(Conversation.batch_id == batch_id, conversation_filter(actor))
     if status_filter:
         stmt = stmt.where(Conversation.status == status_filter)
     if owner_mode:
@@ -68,17 +74,14 @@ def conversations(
     total = db.scalar(select(func.count()).select_from(stmt.subquery())) or 0
     rows = db.scalars(stmt.order_by(Conversation.last_message_at.desc()).offset(offset).limit(limit)).all()
     return {"items": [{"conversation_id": r.id, "customer_id": r.customer_id, "status": r.status,
-        "owner_mode": r.owner_mode, "assignee_id": r.assignee_id, "current_message_version": r.current_message_version,
+        "owner_mode": r.owner_mode, "assignee_id": r.assignee_id, "current_message_version": r.current_message_version, "pending_context": r.pending_context,
         "channel": r.channel, "channel_account": r.channel_account, "last_message_at": r.last_message_at} for r in rows],
         "page": page, "page_size": page_size, "total": total}
 
 
 @router.get("/batches/{batch_id}/conversations/{conversation_id}", summary="查询会话详情")
-def conversation_detail(batch_id: UUID, conversation_id: str, db: Session = Depends(get_db)) -> dict:
-    require_batch(db, batch_id)
-    row = db.get(Conversation, (batch_id, conversation_id))
-    if row is None:
-        raise HTTPException(404, detail={"code": "CONVERSATION_NOT_FOUND", "message": "会话不存在"})
+def conversation_detail(batch_id: UUID, conversation_id: str, actor: Actor = Depends(require("conversation:read")), db: Session = Depends(get_db)) -> dict:
+    row = conversation_for(db, actor, conversation_id)
     latest_run = db.scalar(select(AiRun).where(AiRun.batch_id == batch_id, AiRun.conversation_id == conversation_id).order_by(AiRun.created_at.desc()).limit(1))
     return {
         "conversation_id": row.id,
@@ -87,49 +90,64 @@ def conversation_detail(batch_id: UUID, conversation_id: str, db: Session = Depe
         "owner_mode": row.owner_mode,
         "assignee_id": row.assignee_id,
         "current_message_version": row.current_message_version,
+        "pending_context": row.pending_context,
         "latest_run_id": latest_run.id if latest_run else None,
         "channel": row.channel,
         "channel_account": row.channel_account,
         "last_message_at": row.last_message_at,
-        "latest_run": run_response(latest_run) if latest_run else None,
+        "latest_run": visible_run(actor, latest_run) if latest_run else None,
     }
 
 
 @router.get("/batches/{batch_id}/conversations/{conversation_id}/messages", summary="查询消息时间线")
-def conversation_messages(batch_id: UUID, conversation_id: str, page: int = 1, page_size: int = 100, db: Session = Depends(get_db)) -> dict:
-    require_batch(db, batch_id)
+def conversation_messages(batch_id: UUID, conversation_id: str, page: int = 1, page_size: int = 100, actor: Actor = Depends(require("conversation:read")), db: Session = Depends(get_db)) -> dict:
     offset, limit = page_bounds(page, page_size)
+    conversation_for(db, actor, conversation_id)
     stmt = select(Message).where(Message.batch_id == batch_id, Message.conversation_id == conversation_id)
     total = db.scalar(select(func.count()).select_from(stmt.subquery())) or 0
-    rows = db.scalars(stmt.order_by(Message.created_at.asc()).offset(offset).limit(limit)).all()
-    return {"items": [{"message_id": r.id, "direction": r.direction, "status": r.status, "content": r.content, "created_at": r.created_at,
-        "automated": r.direction == "outbound" and r.id.endswith("-AI")} for r in rows], "page": page, "page_size": page_size, "total": total}
+    rows = db.scalars(stmt.order_by(Message.created_at.asc(), Message.id.asc()).offset(offset).limit(limit)).all()
+    inbound_ids = [row.id for row in rows if row.direction == "inbound"]
+    traces = {}
+    if inbound_ids and "trace:read" in actor.grants:
+        runs = db.execute(select(
+            AiRun.message_id, AiRun.id.label("run_id"), AiRun.trace_id, AiRun.route, AiRun.state, AiRun.duration_ms,
+        ).where(
+            AiRun.batch_id == batch_id, AiRun.conversation_id == conversation_id, AiRun.message_id.in_(inbound_ids),
+        )).mappings()
+        traces = {run["message_id"]: dict(run) for run in runs}
+    return {
+        "items": [{
+            "message_id": r.id, "direction": r.direction, "status": r.status, "content": r.content,
+            "created_at": r.created_at, "automated": r.direction == "outbound" and r.id.endswith("-AI"),
+            "trace": traces.get(r.id),
+        } for r in rows],
+        "page": page, "page_size": page_size, "total": total,
+    }
 
 
 @router.get("/batches/{batch_id}/conversations/{conversation_id}/context", summary="查询会话业务上下文")
-def conversation_context(batch_id: UUID, conversation_id: str, db: Session = Depends(get_db)) -> dict:
-    require_batch(db, batch_id)
-    conv = db.get(Conversation, (batch_id, conversation_id))
-    if conv is None:
-        raise HTTPException(404, detail={"code": "CONVERSATION_NOT_FOUND", "message": "会话不存在"})
+def conversation_context(batch_id: UUID, conversation_id: str, actor: Actor = Depends(require("conversation:read")), db: Session = Depends(get_db)) -> dict:
+    conv = conversation_for(db, actor, conversation_id)
+    contact = db.get(Contact, (batch_id, conv.contact_id)) if conv.contact_id else None
     customer = db.get(Customer, (batch_id, conv.customer_id)) if conv.customer_id else None
     orders = db.execute(select(CustomerOrder, Product).join(Product, (Product.batch_id == CustomerOrder.batch_id) & (Product.id == CustomerOrder.product_id)).where(CustomerOrder.batch_id == batch_id, CustomerOrder.customer_id == conv.customer_id)).all()
     latest_run = db.scalar(select(AiRun).where(AiRun.batch_id == batch_id, AiRun.conversation_id == conversation_id).order_by(AiRun.created_at.desc()).limit(1))
-    return {"conversation_id": conv.id, "customer": ({"customer_id": customer.id, "name": customer.name, "tier": customer.tier} if customer else None),
+    return {"conversation_id": conv.id, "contact": ({"id": contact.id, "display_name": contact.display_name} if contact else None), "customer": ({"customer_id": customer.id, "name": customer.name, "tier": customer.tier} if customer else None),
         "orders": [{"order_id": o.id, "product_id": o.product_id, "product_name": p.name, "color_code": o.color_code, "quantity_m": o.quantity_m, "stage": o.stage, "estimated_date": o.estimated_date} for o, p in orders],
-        "latest_run": run_response(latest_run) if latest_run else None,
+        "latest_run": visible_run(actor, latest_run) if latest_run else None,
         "reply_draft": ({"body": latest_run.reply_draft, "run_id": latest_run.id, "evidence_refs": latest_run.evidence_refs} if latest_run and latest_run.reply_draft else None),
         "ticket_draft": None}
 
 
 @router.get("/batches/{batch_id}/inventory/available", summary="查询唯一匹配产品的可用库存")
-def available_inventory(batch_id: UUID, product_id: str | None = None, color_code: str | None = None, message_id: str = Query(min_length=1), db: Session = Depends(get_db)) -> dict:
-    batch = require_batch(db, batch_id)
+def available_inventory(batch_id: UUID, product_id: str | None = None, color_code: str | None = None, message_id: str = Query(min_length=1), actor: Actor = Depends(require("inventory:read")), db: Session = Depends(get_db)) -> dict:
+    batch = actor.batch
     if not product_id and not color_code:
         raise HTTPException(400, detail={"code": "INVENTORY_QUERY_INCOMPLETE", "message": "请提供产品或色号"})
     linked_message = db.get(Message, (batch_id, message_id))
     if linked_message is None or linked_message.direction != "inbound":
         raise HTTPException(404, detail={"code": "SOURCE_MESSAGE_NOT_FOUND", "message": "关联的客户消息不存在"})
+    conversation_for(db, actor, linked_message.conversation_id)
     stock_terms = ("库存", "现货", "可用量", "还有多少", "有多少", "inventory", "in stock", "available stock")
     if not any(term in linked_message.content.casefold() for term in stock_terms):
         raise HTTPException(409, detail={"code": "INVENTORY_INTENT_REQUIRED", "message": "当前客户消息未识别为库存咨询"})
@@ -155,104 +173,122 @@ def available_inventory(batch_id: UUID, product_id: str | None = None, color_cod
     return {"available_quantity": row.available_quantity, "updated_at": row.updated_at}
 
 
-@router.get("/batches/{batch_id}/knowledge/documents", summary="查询知识文档列表")
-def knowledge_documents(batch_id: UUID, page: int = 1, page_size: int = 20, db: Session = Depends(get_db)) -> dict:
-    require_batch(db, batch_id)
+@router.get("/batches/{batch_id}/knowledge/documents", summary="查询知识文档列表",
+            response_model=KnowledgeDocumentListResponse)
+def knowledge_documents(batch_id: UUID, page: int = 1, page_size: int = 20, actor: Actor = Depends(require("knowledge:read")), db: Session = Depends(get_db)) -> dict:
     offset, limit = page_bounds(page, page_size)
-    stmt = select(KnowledgeVersion, KnowledgeDocument).join(KnowledgeDocument, (KnowledgeDocument.batch_id == KnowledgeVersion.batch_id) & (KnowledgeDocument.id == KnowledgeVersion.document_id)).where(KnowledgeVersion.batch_id == batch_id, KnowledgeVersion.status == "published")
-    total = db.scalar(select(func.count()).select_from(stmt.subquery())) or 0
-    rows = db.execute(stmt.order_by(KnowledgeDocument.title, KnowledgeVersion.version.desc()).offset(offset).limit(limit)).all()
-    return {"items": [{"document_id": d.id, "title": d.title, "version": v.version, "status": v.status, "visibility": v.visibility, "valid_from": v.valid_from, "valid_to": v.valid_to} for v, d in rows], "page": page, "page_size": page_size, "total": total}
-
-
-@router.get("/batches/{batch_id}/knowledge/documents/{document_id}/versions", summary="查询知识文档版本")
-def knowledge_versions(batch_id: UUID, document_id: str, db: Session = Depends(get_db)) -> dict:
-    require_batch(db, batch_id)
-    rows = db.scalars(select(KnowledgeVersion).where(KnowledgeVersion.batch_id == batch_id, KnowledgeVersion.document_id == document_id).order_by(KnowledgeVersion.version.desc())).all()
-    return {"items": [{"version": r.version, "status": r.status, "visibility": r.visibility, "valid_from": r.valid_from, "valid_to": r.valid_to, "body": r.body} for r in rows]}
-
-
-@router.post("/batches/{batch_id}/knowledge/search", summary="执行可解释的词项知识检索")
-def knowledge_search(batch_id: UUID, body: KnowledgeSearchRequest, db: Session = Depends(get_db)) -> dict:
-    require_batch(db, batch_id)
-    query = body.query.strip()
-    now = require_batch(db, batch_id).initial_time
-    stmt = select(KnowledgeVersion).where(KnowledgeVersion.batch_id == batch_id, KnowledgeVersion.status == "published", KnowledgeVersion.visibility == body.scope, KnowledgeVersion.valid_from <= now, (KnowledgeVersion.valid_to.is_(None) | (KnowledgeVersion.valid_to >= now)))
-    product_id = body.product_id
-    if product_id:
-        stmt = stmt.where((KnowledgeVersion.product_id.is_(None)) | (KnowledgeVersion.product_id == product_id))
-    terms: list[str] = []
-    for token in re.findall(r"[a-z0-9][a-z0-9-]*|[\u4e00-\u9fff]+", query.lower()):
-        if re.fullmatch(r"[\u4e00-\u9fff]+", token):
-            terms.extend(token[index : index + 2] for index in range(max(1, len(token) - 1)))
-        else:
-            terms.append(token)
-    hits = []
-    base = stmt.with_only_columns(KnowledgeVersion, KnowledgeDocument).join(
+    stmt = select(KnowledgeVersion, KnowledgeDocument, KnowledgeChunk.color_code, KnowledgeChunk.id).join(
         KnowledgeDocument,
         (KnowledgeDocument.batch_id == KnowledgeVersion.batch_id)
         & (KnowledgeDocument.id == KnowledgeVersion.document_id),
+    ).outerjoin(
+        KnowledgeChunk,
+        (KnowledgeChunk.batch_id == KnowledgeVersion.batch_id)
+        & (KnowledgeChunk.version_id == KnowledgeVersion.id) & (KnowledgeChunk.ordinal == 0),
+    ).where(KnowledgeVersion.batch_id == batch_id, knowledge_filter(actor))
+    total = db.scalar(select(func.count()).select_from(stmt.subquery())) or 0
+    rows = db.execute(stmt.order_by(
+        KnowledgeDocument.title, KnowledgeDocument.id, KnowledgeVersion.version.desc(),
+    ).offset(offset).limit(limit)).all()
+    return {"items": [{"document_id": doc.id, "product_id": version.product_id,
+                       "color_code": color, "body": version.body, "title": doc.title,
+                       "version": version.version, "status": version.status,
+                       "visibility": version.visibility, "valid_from": version.valid_from,
+                       "valid_to": version.valid_to, "imported": chunk_id is not None}
+                      for version, doc, color, chunk_id in rows], "page": page, "page_size": page_size, "total": total}
+
+
+@router.get("/batches/{batch_id}/knowledge/documents/{document_id}/versions", summary="查询知识文档版本")
+def knowledge_versions(batch_id: UUID, document_id: str, actor: Actor = Depends(require("knowledge:read")), db: Session = Depends(get_db)) -> dict:
+    rows = db.scalars(select(KnowledgeVersion).where(KnowledgeVersion.batch_id == batch_id, KnowledgeVersion.document_id == document_id, knowledge_filter(actor)).order_by(KnowledgeVersion.version.desc())).all()
+    return {"items": [{"version": r.version, "status": r.status, "visibility": r.visibility, "valid_from": r.valid_from, "valid_to": r.valid_to, "body": r.body} for r in rows]}
+
+
+@router.post(
+    "/batches/{batch_id}/knowledge/search", summary="按权限检索知识并返回排序结果",
+    response_model=KnowledgeSearchResponse,
+)
+def knowledge_search(
+    batch_id: UUID, body: KnowledgeSearchRequest, actor: Actor = Depends(require("knowledge:read")),
+    db: Session = Depends(get_db),
+) -> dict:
+    if body.scope == "internal":
+        actor.require("knowledge:internal")
+    message = db.get(Message, (batch_id, body.message_id))
+    if message is None or message.direction != "inbound":
+        raise HTTPException(404, detail={"code": "SOURCE_MESSAGE_NOT_FOUND", "message": "关联的客户消息不存在"})
+    conversation_for(db, actor, message.conversation_id)
+    entities = db.scalar(select(AiRun.entities).where(
+        AiRun.batch_id == batch_id, AiRun.message_id == message.id,
+        AiRun.conversation_id == message.conversation_id,
+    )) or {}
+    product_id = entities.get("product_id")
+    color = entities.get("color_code")
+    if color and body.color_code and color != body.color_code:
+        raise HTTPException(409, {"code": "COLOR_MISMATCH", "message": "色号与关联消息不一致"})
+    if product_id and body.product_id and body.product_id != product_id:
+        raise HTTPException(409, detail={
+            "code": "PRODUCT_MISMATCH", "message": "查询型号与这条消息已确认的型号不一致",
+        })
+    query = body.query.strip()
+    if not query:
+        raise HTTPException(422, detail={"code": "VALIDATION_ERROR", "message": "查询内容不能为空"})
+    result = search(
+        db, actor.batch, query, product_id or body.product_id, get_settings(),
+        scope=body.scope, top_k=body.top_k, color_code=color or body.color_code,
     )
-    query_vector = encode_texts([query])
-    search_mode = "mock_keyword"
-    if query_vector:
-        distance = KnowledgeVersion.embedding.cosine_distance(query_vector[0])
-        rows = db.execute(base.where(KnowledgeVersion.embedding.is_not(None)).add_columns(distance.label("distance")).order_by(distance).limit(body.top_k)).all()
-        hits = [(max(0.0, 1.0 - float(distance_value)), row) for row, _document, distance_value in rows]
-        search_mode = "local_bge"
-    else:
-        matches = db.execute(base).all()
-        for row, document in matches:
-            haystack = f"{row.body} {document.title}".lower()
-            score = sum(1 for term in terms if term in haystack) / max(1, len(terms))
-            if score:
-                hits.append((score, row))
-        hits.sort(key=lambda item: item[0], reverse=True)
-    return {"items": [{"document_id": row.document_id, "version": row.version, "snippet": row.body[:240], "score": float(score), "usable": True} for score, row in hits[: body.top_k]], "trace_id": None, "search_mode": search_mode}
+    public = body.scope == "public"
+    return {
+        **result.summary(), "trace_id": None,
+        "items": [
+            {**hit.metadata(rank), "snippet": hit.text if hit.chunk else hit.text[:240],
+             "purpose": "customer" if public else "staff", "usable": public and not result.error}
+            for rank, hit in enumerate(result.hits, 1)
+        ],
+    }
 
 
 @router.get("/batches/{batch_id}/tickets", summary="查询预置历史工单")
-def tickets(batch_id: UUID, page: int = 1, page_size: int = 20, db: Session = Depends(get_db)) -> dict:
-    require_batch(db, batch_id)
+def tickets(batch_id: UUID, page: int = 1, page_size: int = 20, actor: Actor = Depends(require("ticket:read")), db: Session = Depends(get_db)) -> dict:
     offset, limit = page_bounds(page, page_size)
-    stmt = select(Ticket).where(Ticket.batch_id == batch_id)
+    stmt = select(Ticket).where(Ticket.batch_id == batch_id, ticket_filter(actor))
     total = db.scalar(select(func.count()).select_from(stmt.subquery())) or 0
     rows = db.scalars(stmt.order_by(Ticket.created_at.desc()).offset(offset).limit(limit)).all()
-    return {"items": [{"ticket_id": r.id, "status": r.status, "priority": r.priority, "assignee_id": r.assigned_to, "sla_due_at": r.sla_due_at, "conversation_id": r.conversation_id, "customer_id": r.customer_id, "source_type": r.source_type, "created_at": r.created_at} for r in rows], "page": page, "page_size": page_size, "total": total}
+    return {"items": [{"ticket_id": r.id, "title": r.title or r.customer_text, "description": r.description, "customer_text": r.customer_text, "order_id": r.order_id, "status": r.status, "priority": r.priority, "assignee_id": r.assigned_to, "row_version": r.row_version, "sla_due_at": r.sla_due_at, "conversation_id": r.conversation_id, "customer_id": r.customer_id, "source_type": r.source_type, "created_at": r.created_at} for r in rows], "page": page, "page_size": page_size, "total": total}
 
 
 @router.post("/batches/{batch_id}/messages:ingest", status_code=201, summary="幂等接收入站消息")
-def ingest_message(batch_id: UUID, body: IngestMessageRequest, response: Response, db: Session = Depends(get_db)) -> dict:
-    batch = require_batch(db, batch_id)
+def ingest_message(batch_id: UUID, body: IngestMessageRequest, response: Response, actor: Actor = Depends(require("message:ingest")), db: Session = Depends(get_db)) -> dict:
+    batch = actor.batch
     existing = db.scalar(select(Message).where(Message.batch_id == batch_id, Message.channel == body.channel, Message.channel_account == body.channel_account, Message.source_message_id == body.source_message_id))
     if existing:
+        conversation_for(db, actor, existing.conversation_id, lock=True)
         response.status_code = status.HTTP_200_OK
         prior_run = db.scalar(select(AiRun).where(AiRun.batch_id == batch_id, AiRun.message_id == existing.id))
         if prior_run is None and existing.direction == "inbound":
             existing_batch = batch
             existing_conversation = db.get(Conversation, (batch_id, existing.conversation_id))
-            if existing_conversation is not None:
+            if existing_conversation is not None and existing_conversation.owner_mode not in {"human", "pending_takeover"}:
                 prior_run = run_message(db, existing_batch, existing, existing_conversation)
         conversation = db.get(Conversation, (batch_id, existing.conversation_id))
-        return {"batch_id": batch_id, "conversation_id": existing.conversation_id, "message_id": existing.id, "current_message_version": conversation.current_message_version if conversation else None, "duplicate": True, "ai_run": run_response(prior_run) if prior_run else None}
+        return {"batch_id": batch_id, "conversation_id": existing.conversation_id, "message_id": existing.id, "current_message_version": conversation.current_message_version if conversation else None, "owner_mode": conversation.owner_mode if conversation else None, "duplicate": True, "ai_run": visible_run(actor, prior_run) if prior_run else None}
     identity = db.scalar(select(ContactIdentity).where(ContactIdentity.batch_id == batch_id, ContactIdentity.channel == body.channel, ContactIdentity.account == body.channel_account, ContactIdentity.external_id == body.external_contact_id))
     contact_id = identity.contact_id if identity else None
     customer_id = None
     if contact_id:
-        from app.db.models import Contact
         contact = db.get(Contact, (batch_id, contact_id))
         customer_id = contact.customer_id if contact else None
     conv = None
     if body.conversation_id:
-        conv = db.get(Conversation, (batch_id, body.conversation_id))
-        if conv is None:
-            raise HTTPException(404, detail={"code": "CONVERSATION_NOT_FOUND", "message": "会话不存在"})
+        conv = conversation_for(db, actor, body.conversation_id, lock=True)
         if not contact_id or conv.contact_id != contact_id or conv.channel != body.channel or conv.channel_account != body.channel_account:
             raise HTTPException(403, detail={"code": "CONVERSATION_SCOPE_MISMATCH", "message": "会话与渠道身份不匹配"})
         if conv.status == "closed":
             raise HTTPException(409, detail={"code": "CONVERSATION_CLOSED", "message": "已关闭的会话不能继续接收消息"})
     elif contact_id:
         conv = db.scalar(select(Conversation).where(Conversation.batch_id == batch_id, Conversation.contact_id == contact_id, Conversation.status != "closed").order_by(Conversation.last_message_at.desc()).limit(1))
+        if conv is not None:
+            conv = conversation_for(db, actor, conv.id, lock=True)
     if conv is None:
         conv = Conversation(batch_id=batch_id, id=f"CV-{uuid4().hex[:12]}", customer_id=customer_id, contact_id=contact_id, channel=body.channel, channel_account=body.channel_account, status="new", owner_mode="ai", current_message_version=0, last_message_at=body.received_at)
         db.add(conv)
@@ -267,16 +303,81 @@ def ingest_message(batch_id: UUID, body: IngestMessageRequest, response: Respons
         db.rollback()
         existing = db.scalar(select(Message).where(Message.batch_id == batch_id, Message.channel == body.channel, Message.channel_account == body.channel_account, Message.source_message_id == body.source_message_id))
         if existing:
+            conversation_for(db, actor, existing.conversation_id, lock=True)
             response.status_code = status.HTTP_200_OK
             prior_run = db.scalar(select(AiRun).where(AiRun.batch_id == batch_id, AiRun.message_id == existing.id))
             if prior_run is None and existing.direction == "inbound":
                 existing_conversation = db.get(Conversation, (batch_id, existing.conversation_id))
-                if existing_conversation is not None:
+                if existing_conversation is not None and existing_conversation.owner_mode not in {"human", "pending_takeover"}:
                     prior_run = run_message(db, batch, existing, existing_conversation)
             conversation = db.get(Conversation, (batch_id, existing.conversation_id))
-            return {"batch_id": batch_id, "conversation_id": existing.conversation_id, "message_id": existing.id, "current_message_version": conversation.current_message_version if conversation else None, "duplicate": True, "ai_run": run_response(prior_run) if prior_run else None}
+            return {"batch_id": batch_id, "conversation_id": existing.conversation_id, "message_id": existing.id, "current_message_version": conversation.current_message_version if conversation else None, "owner_mode": conversation.owner_mode if conversation else None, "duplicate": True, "ai_run": visible_run(actor, prior_run) if prior_run else None}
         raise
     stored_message = db.get(Message, (batch_id, msg_id))
-    stored_conversation = db.get(Conversation, (batch_id, conv.id))
-    ai_run = run_message(db, batch, stored_message, stored_conversation)
-    return {"batch_id": batch_id, "conversation_id": conv.id, "message_id": msg_id, "current_message_version": conv.current_message_version, "duplicate": False, "ai_run": run_response(ai_run)}
+    stored_conversation = conversation_for(db, actor, conv.id, lock=True)
+    ai_run = None
+    if stored_conversation.owner_mode not in {"human", "pending_takeover"}:
+        ai_run = run_message(db, batch, stored_message, stored_conversation)
+    return {"batch_id": batch_id, "conversation_id": conv.id, "message_id": msg_id, "current_message_version": conv.current_message_version, "owner_mode": stored_conversation.owner_mode, "duplicate": False, "ai_run": visible_run(actor, ai_run) if ai_run else None}
+
+
+@router.get("/batches/{batch_id}/assignees", summary="当前可分派的协作人员")
+def assignees(batch_id: UUID, actor: Actor = Depends(require("ticket:assign")), db: Session = Depends(get_db)):
+    rows = db.scalars(select(User).join(
+        Membership, (User.batch_id == Membership.batch_id) & (User.id == Membership.user_id)
+    ).where(User.batch_id == batch_id, User.active, User.role.in_(["quality", "sales", "planner"]))
+      .order_by(User.role, User.id))
+    return {"items": [{"id": row.id, "display_name": row.display_name, "role": row.role} for row in rows]}
+
+
+@router.get("/batches/{batch_id}/knowledge/drafts", summary="管理层待发布知识")
+def knowledge_drafts(batch_id: UUID, actor: Actor = Depends(require("knowledge:publish")),
+                     db: Session = Depends(get_db)):
+    rows = db.execute(select(KnowledgeVersion, KnowledgeDocument, KnowledgeChunk.import_id).join(
+        KnowledgeDocument, (KnowledgeDocument.batch_id == KnowledgeVersion.batch_id)
+        & (KnowledgeDocument.id == KnowledgeVersion.document_id)
+    ).outerjoin(KnowledgeChunk, (KnowledgeChunk.batch_id == KnowledgeVersion.batch_id)
+                & (KnowledgeChunk.version_id == KnowledgeVersion.id) & (KnowledgeChunk.ordinal == 0))
+    .where(KnowledgeVersion.batch_id == batch_id, KnowledgeVersion.status == "draft",
+            KnowledgeVersion.valid_to.is_(None) | (KnowledgeVersion.valid_to >= actor.batch.initial_time)))
+    return {"items": [{"id": doc.id, "title": doc.title, "body": version.body, "version": version.version,
+                       "visibility": version.visibility, "product_id": version.product_id,
+                       "imported": imported is not None} for version, doc, imported in rows]}
+
+
+@router.post("/batches/{batch_id}/knowledge/documents/{document_id}/versions/{version}:publish")
+def publish(batch_id: UUID, document_id: str, version: int, actor: Actor = Depends(require("knowledge:publish")),
+            visibility: Literal["public", "internal"] | None = None, db: Session = Depends(get_db)):
+    row = db.scalar(select(KnowledgeVersion).where(
+        KnowledgeVersion.batch_id == batch_id, KnowledgeVersion.document_id == document_id,
+        KnowledgeVersion.version == version,
+    ).with_for_update())
+    if not row:
+        raise HTTPException(404, {"code": "NOT_FOUND", "message": "未找到该知识版本"})
+    if (row.status != "draft" or row.valid_from > actor.batch.initial_time
+            or (row.valid_to and row.valid_to < actor.batch.initial_time)):
+        raise HTTPException(409, {"code": "INVALID_VERSION", "message": "只能发布有效期内的草稿"})
+    chunks = list(db.scalars(select(KnowledgeChunk).where(
+        KnowledgeChunk.batch_id == batch_id, KnowledgeChunk.version_id == row.id,
+    ).order_by(KnowledgeChunk.ordinal)))
+    replaced = []
+    if chunks:
+        if get_settings().embedding_mode == "local":
+            doc = db.get(KnowledgeDocument, (batch_id, document_id))
+            try:
+                prepare_chunks(chunks, doc.title)
+            except RuntimeError as exc:
+                raise HTTPException(409, {"code": "INDEX_NOT_READY", "message": str(exc)}) from exc
+        if visibility:
+            row.visibility = visibility
+        for previous in db.scalars(select(KnowledgeVersion).where(
+            KnowledgeVersion.batch_id == batch_id, KnowledgeVersion.document_id == document_id,
+            KnowledgeVersion.status == "published",
+        ).with_for_update()):
+            previous.status = "disabled"
+            replaced.append(previous.id)
+    row.status = "published"
+    record(db, actor, "knowledge_published", "knowledge", row.id,
+           {"visibility": row.visibility, "replaced_versions": replaced})
+    db.commit()
+    return {"document_id": document_id, "version": version, "status": row.status}

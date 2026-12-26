@@ -3,7 +3,7 @@
   "info": {
     "title": "TexAgent API",
     "version": "1.0.0-design",
-        "description": "用于面试演示的智能客服 API 契约。所有示例业务数据均为 AI 生成的虚构数据，默认运行于隔离 Mock 演示批次。只有 purpose=demo 的批次进入运营概览。"
+    "description": "用于面试演示的目标 API 设计，包含可选扩展及尚未实现的接口。实际接口以 openapi-implemented.json 和 FastAPI 路由为准。当前前端通过同步 REST 和状态重读交互，SSE 为可选扩展。所有业务示例均为 AI 生成的隔离合成数据。"
   },
   "servers": [
     { "url": "/api/v1" }
@@ -119,7 +119,9 @@
     "/batches/{batch_id}/conversations/{conversation_id}/events": {
       "get": {
         "tags": ["Conversations"],
-        "summary": "订阅会话状态 SSE 事件",
+        "summary": "可选扩展，订阅会话状态 SSE 事件（未实现）",
+        "x-implementation-status": "not-implemented",
+        "x-scope": "optional-extension",
         "parameters": [{ "$ref": "#/components/parameters/BatchId" }, { "$ref": "#/components/parameters/ConversationId" }, { "name": "Last-Event-ID", "in": "header", "schema": { "type": "string" } }],
         "responses": { "200": { "description": "SSE 事件流", "content": { "text/event-stream": { "schema": { "type": "string" } } } } }
       }
@@ -223,6 +225,25 @@
         "responses": { "200": { "description": "接管成功", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/Conversation" } } } }, "409": { "$ref": "#/components/responses/ErrorResponse" } }
       }
     },
+    "/batches/{batch_id}/conversations/{conversation_id}/copilot": {
+      "post": {
+        "tags": ["Conversations"],
+        "summary": "切换人工接管后的 AI 辅助模式",
+        "description": "enabled=true 进入 human_copilot。AI 只生成客服内部建议，不自动发送、不查询库存、不创建工单。enabled=false 关闭 AI 辅助，进入 human。",
+        "parameters": [{ "$ref": "#/components/parameters/BatchId" }, { "$ref": "#/components/parameters/ConversationId" }],
+        "requestBody": { "required": true, "content": { "application/json": { "schema": { "$ref": "#/components/schemas/CopilotToggleRequest" } } } },
+        "responses": { "200": { "description": "AI 辅助模式已切换", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/Conversation" } } } }, "403": { "$ref": "#/components/responses/ErrorResponse" }, "409": { "$ref": "#/components/responses/ErrorResponse" } }
+      }
+    },
+    "/batches/{batch_id}/conversations/{conversation_id}/resume-ai": {
+      "post": {
+        "tags": ["Conversations"],
+        "summary": "将人工接管会话交回 AI",
+        "parameters": [{ "$ref": "#/components/parameters/BatchId" }, { "$ref": "#/components/parameters/ConversationId" }],
+        "requestBody": { "required": true, "content": { "application/json": { "schema": { "$ref": "#/components/schemas/ResumeAIRequest" } } } },
+        "responses": { "200": { "description": "会话已交回 AI", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/Conversation" } } } }, "403": { "$ref": "#/components/responses/ErrorResponse" }, "409": { "$ref": "#/components/responses/ErrorResponse" } }
+      }
+    },
     "/batches/{batch_id}/reply-drafts/{draft_id}/versions": {
       "post": {
         "tags": ["Replies"],
@@ -241,12 +262,30 @@
         "responses": { "202": { "description": "发送已接受或等待模拟回执", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/OutboundMessage" } } } }, "409": { "$ref": "#/components/responses/ErrorResponse" } }
       }
     },
+    "/batches/{batch_id}/conversations/{conversation_id}/messages:send": {
+      "post": {
+        "tags": ["Replies"],
+        "summary": "客服发送人工回复",
+        "parameters": [{ "$ref": "#/components/parameters/BatchId" }, { "$ref": "#/components/parameters/ConversationId" }],
+        "requestBody": { "required": true, "content": { "application/json": { "schema": { "$ref": "#/components/schemas/ActionConfirmRequest" } } } },
+        "responses": { "202": { "description": "人工回复已接受", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/OutboundMessage" } } } }, "403": { "$ref": "#/components/responses/ErrorResponse" }, "409": { "$ref": "#/components/responses/ErrorResponse" } }
+      }
+    },
     "/batches/{batch_id}/tickets": {
       "get": {
         "tags": ["Tickets"],
         "summary": "查询授权范围内的工单",
         "parameters": [{ "$ref": "#/components/parameters/BatchId" }, { "name": "status", "in": "query", "schema": { "$ref": "#/components/schemas/TicketStatus" } }, { "name": "assignee_id", "in": "query", "schema": { "type": "string" } }, { "$ref": "#/components/parameters/Page" }, { "$ref": "#/components/parameters/PageSize" }],
         "responses": { "200": { "description": "工单列表", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/TicketList" } } } } }
+      }
+    },
+    "/batches/{batch_id}/tickets/{ticket_id}:transition": {
+      "post": {
+        "tags": ["Tickets"],
+        "summary": "推进工单状态并记录处理动作",
+        "parameters": [{ "$ref": "#/components/parameters/BatchId" }, { "$ref": "#/components/parameters/TicketId" }],
+        "requestBody": { "required": true, "content": { "application/json": { "schema": { "$ref": "#/components/schemas/TicketTransitionRequest" } } } },
+        "responses": { "200": { "description": "工单状态已更新", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/Ticket" } } } }, "403": { "$ref": "#/components/responses/ErrorResponse" }, "409": { "$ref": "#/components/responses/ErrorResponse" } }
       }
     },
     "/batches/{batch_id}/tickets/{ticket_id}": {
@@ -314,7 +353,7 @@
       "get": {
         "tags": ["Analytics"],
         "summary": "查询单个指标的时间趋势",
-        "parameters": [{ "$ref": "#/components/parameters/BatchId" }, { "name": "metric", "in": "query", "required": true, "schema": { "type": "string", "enum": ["conversation_count", "auto_reply_rate", "human_takeover_rate", "tickets_created", "estimated_cost_usd"] } }, { "name": "granularity", "in": "query", "schema": { "type": "string", "enum": ["hour", "day"], "default": "day" } }],
+        "parameters": [{ "$ref": "#/components/parameters/BatchId" }, { "name": "metric", "in": "query", "required": true, "schema": { "type": "string", "enum": ["conversation_count", "auto_reply_rate", "human_takeover_rate", "tickets_created", "estimated_cost_cny"] } }, { "name": "granularity", "in": "query", "schema": { "type": "string", "enum": ["hour", "day"], "default": "day" } }],
         "responses": { "200": { "description": "按时间分组的指标点", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/TrendResponse" } } } } }
       }
     },
@@ -378,7 +417,7 @@
     },
     "schemas": {
       "ConversationStatus": { "type": "string", "enum": ["new", "ai_processing", "pending_agent", "agent_processing", "waiting_customer", "closed"] },
-      "OwnerMode": { "type": "string", "enum": ["ai", "pending_takeover", "human"] },
+      "OwnerMode": { "type": "string", "enum": ["ai", "pending_takeover", "human_copilot", "human"] },
       "TicketStatus": { "type": "string", "enum": ["pending", "assigned", "in_progress", "awaiting_customer", "resolved", "closed"] },
       "Batch": {
         "type": "object", "required": ["batch_id", "template_id", "mode", "purpose", "synthetic", "timezone", "clock_now"],
@@ -389,18 +428,170 @@
         "type": "object", "required": ["channel", "channel_account", "external_contact_id", "source_message_id", "received_at", "content"], "additionalProperties": false,
         "properties": { "channel": { "type": "string", "enum": ["wecom", "web"] }, "channel_account": { "type": "string" }, "external_contact_id": { "type": "string" }, "source_message_id": { "type": "string" }, "received_at": { "type": "string", "format": "date-time" }, "content": { "type": "string", "minLength": 1, "maxLength": 10000 }, "attachments": { "type": "array", "items": { "type": "string" }, "default": [] } }
       },
-      "IngestMessageResponse": { "type": "object", "required": ["batch_id", "conversation_id", "message_id", "duplicate"], "properties": { "batch_id": { "type": "string" }, "conversation_id": { "type": "string" }, "message_id": { "type": "string" }, "duplicate": { "type": "boolean" }, "ai_run": { "$ref": "#/components/schemas/AIRun" } } },
-      "Conversation": { "type": "object", "required": ["conversation_id", "status", "owner_mode", "current_message_version"], "properties": { "conversation_id": { "type": "string" }, "customer_id": { "type": ["string", "null"] }, "status": { "$ref": "#/components/schemas/ConversationStatus" }, "owner_mode": { "$ref": "#/components/schemas/OwnerMode" }, "assignee_id": { "type": ["string", "null"] }, "current_message_version": { "type": "integer" }, "latest_run_id": { "type": ["string", "null"] } } },
+      "IngestMessageResponse": { "type": "object", "required": ["batch_id", "conversation_id", "message_id", "duplicate"], "properties": { "batch_id": { "type": "string" }, "conversation_id": { "type": "string" }, "message_id": { "type": "string" }, "owner_mode": { "$ref": "#/components/schemas/OwnerMode" }, "duplicate": { "type": "boolean" }, "ai_run": { "$ref": "#/components/schemas/AIRun" } } },
+      "Conversation": { "type": "object", "required": ["conversation_id", "status", "owner_mode", "current_message_version"], "properties": { "conversation_id": { "type": "string" }, "customer_id": { "type": ["string", "null"] }, "status": { "$ref": "#/components/schemas/ConversationStatus" }, "owner_mode": { "$ref": "#/components/schemas/OwnerMode" }, "assignee_id": { "type": ["string", "null"] }, "current_message_version": { "type": "integer" }, "pending_context": { "type": "object" }, "latest_run_id": { "type": ["string", "null"] } } },
       "ConversationList": { "type": "object", "required": ["items", "page", "page_size", "total"], "properties": { "items": { "type": "array", "items": { "$ref": "#/components/schemas/Conversation" } }, "page": { "type": "integer" }, "page_size": { "type": "integer" }, "total": { "type": "integer" } } },
       "Message": { "type": "object", "required": ["message_id", "direction", "status", "created_at"], "properties": { "message_id": { "type": "string" }, "direction": { "type": "string", "enum": ["inbound", "outbound", "internal"] }, "status": { "type": "string", "enum": ["received", "processing", "sent", "failed", "unknown"] }, "content": { "type": ["string", "null"] }, "created_at": { "type": "string", "format": "date-time" } } },
       "MessageList": { "type": "object", "properties": { "items": { "type": "array", "items": { "$ref": "#/components/schemas/Message" } }, "page": { "type": "integer" }, "page_size": { "type": "integer" }, "total": { "type": "integer" } } },
       "AIRun": { "type": "object", "required": ["run_id", "state"], "properties": { "run_id": { "type": "string" }, "state": { "type": "string", "enum": ["running", "waiting_review", "succeeded", "failed", "invalidated"] }, "intent": { "type": ["string", "null"] }, "route": { "type": ["string", "null"], "enum": ["auto", "clarify", "review", "handoff", "human_only", null] }, "required_queries": { "type": "array", "items": { "type": "string" } }, "evidence_refs": { "type": "array", "items": { "type": "string" } }, "trace_id": { "type": "string" } } },
       "Trace": { "type": "object", "required": ["trace_id", "state", "events"], "properties": { "trace_id": { "type": "string" }, "thread_id": { "type": "string" }, "state": { "type": "string" }, "events": { "type": "array", "items": { "type": "object", "required": ["sequence_no", "node", "status"], "properties": { "sequence_no": { "type": "integer" }, "node": { "type": "string" }, "status": { "type": "string" }, "duration_ms": { "type": "integer", "minimum": 0 }, "output": { "type": "object" } } } } } },
       "AvailableInventory": { "type": "object", "required": ["available_quantity", "updated_at"], "additionalProperties": false, "properties": { "available_quantity": { "type": "number", "minimum": 0 }, "updated_at": { "type": "string", "format": "date-time" } } },
-      "KnowledgeSearchRequest": { "type": "object", "required": ["query", "scope", "top_k", "message_id"], "properties": { "query": { "type": "string" }, "scope": { "type": "string", "enum": ["public", "internal"] }, "product_id": { "type": "string" }, "top_k": { "type": "integer", "minimum": 1, "maximum": 10, "default": 5 }, "message_id": { "type": "string" } } },
-      "KnowledgeSearchResponse": { "type": "object", "properties": { "items": { "type": "array", "items": { "type": "object", "required": ["document_id", "version", "usable"], "properties": { "document_id": { "type": "string" }, "version": { "type": "integer" }, "snippet": { "type": "string" }, "score": { "type": "number" }, "usable": { "type": "boolean" } } } }, "trace_id": { "type": "string" } } },
+      "KnowledgeSearchRequest": {
+        "type": "object",
+        "required": [
+          "query",
+          "scope",
+          "message_id"
+        ],
+        "properties": {
+          "query": {
+            "type": "string"
+          },
+          "scope": {
+            "type": "string",
+            "enum": [
+              "public",
+              "internal"
+            ]
+          },
+          "product_id": {
+            "type": "string"
+          },
+          "top_k": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 10,
+            "description": "省略时使用 KNOWLEDGE_TOP_K，未配置时为 5。"
+          },
+          "message_id": {
+            "type": "string"
+          }
+        }
+      },
+      "KnowledgeSearchResponse": {
+        "type": "object",
+        "properties": {
+          "items": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "required": [
+                "document_id",
+                "version",
+                "snippet",
+                "score",
+                "usable",
+                "chunk_id",
+                "title",
+                "purpose",
+                "rank",
+                "score_type",
+                "rrf_rank",
+                "rerank_score"
+              ],
+              "properties": {
+                "document_id": {
+                  "type": "string"
+                },
+                "version": {
+                  "type": "integer"
+                },
+                "snippet": {
+                  "type": "string"
+                },
+                "score": {
+                  "type": "number"
+                },
+                "usable": {
+                  "type": "boolean"
+                },
+                "chunk_id": {
+                  "type": "string"
+                },
+                "title": {
+                  "type": "string"
+                },
+                "purpose": {
+                  "type": "string",
+                  "enum": [
+                    "customer",
+                    "staff"
+                  ]
+                },
+                "rank": {
+                  "type": "integer"
+                },
+                "score_type": {
+                  "type": "string",
+                  "enum": [
+                    "lexical_coverage",
+                    "rrf"
+                  ]
+                },
+                "rrf_rank": {
+                  "type": [
+                    "integer",
+                    "null"
+                  ]
+                },
+                "rerank_score": {
+                  "type": [
+                    "number",
+                    "null"
+                  ]
+                }
+              }
+            }
+          },
+          "trace_id": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "search_mode": {
+            "type": "string",
+            "enum": [
+              "mock_keyword",
+              "hybrid"
+            ]
+          },
+          "effective_top_k": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 10
+          },
+          "rerank_status": {
+            "type": "string",
+            "enum": [
+              "applied",
+              "skipped",
+              "fallback"
+            ]
+          },
+          "degraded": {
+            "type": "boolean"
+          },
+          "reason_code": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "items",
+          "search_mode",
+          "effective_top_k",
+          "rerank_status",
+          "degraded",
+          "reason_code"
+        ]
+      },
       "KnowledgeDocumentList": { "type": "object", "properties": { "items": { "type": "array", "items": { "type": "object", "required": ["document_id", "title", "version", "status"], "properties": { "document_id": { "type": "string" }, "title": { "type": "string" }, "version": { "type": "integer" }, "status": { "type": "string", "enum": ["draft", "published", "disabled", "expired"] }, "visibility": { "type": "string", "enum": ["public", "internal"] }, "valid_from": { "type": "string", "format": "date-time" }, "valid_to": { "type": ["string", "null"], "format": "date-time" } } } } } },
       "TakeoverRequest": { "type": "object", "required": ["action_id", "expected_version", "reason"], "properties": { "action_id": { "type": "string" }, "expected_version": { "type": "integer" }, "reason": { "type": "string" } } },
+      "CopilotToggleRequest": { "type": "object", "required": ["action_id", "expected_version"], "additionalProperties": false, "properties": { "action_id": { "type": "string", "minLength": 1, "maxLength": 100 }, "expected_version": { "type": "integer", "minimum": 0 }, "enabled": { "type": "boolean", "default": true } } },
+      "ResumeAIRequest": { "type": "object", "required": ["action_id", "expected_version"], "additionalProperties": false, "properties": { "action_id": { "type": "string", "minLength": 1, "maxLength": 100 }, "expected_version": { "type": "integer", "minimum": 0 } } },
       "ReplyDraft": { "type": "object", "required": ["draft_id", "version", "status"], "properties": { "draft_id": { "type": "string" }, "version": { "type": "integer" }, "status": { "type": "string", "enum": ["draft", "awaiting_confirmation", "sent", "rejected", "stale"] }, "body": { "type": "string" }, "evidence_refs": { "type": "array", "items": { "type": "string" } } } },
       "SaveReplyVersionRequest": { "type": "object", "required": ["base_version", "body", "evidence_refs"], "properties": { "base_version": { "type": "integer" }, "body": { "type": "string", "minLength": 1 }, "evidence_refs": { "type": "array", "items": { "type": "string" } } } },
       "SendReplyRequest": { "type": "object", "required": ["draft_version", "conversation_version", "action_id", "confirm"], "properties": { "draft_version": { "type": "integer" }, "conversation_version": { "type": "integer" }, "action_id": { "type": "string" }, "confirm": { "type": "boolean", "const": true } } },
@@ -410,13 +601,13 @@
       "UpdateTicketDraftRequest": { "type": "object", "required": ["base_version", "category", "summary", "priority"], "properties": { "base_version": { "type": "integer" }, "category": { "type": "string" }, "summary": { "type": "string" }, "priority": { "type": "string", "enum": ["low", "normal", "high", "urgent"] }, "order_id": { "type": ["string", "null"] }, "evidence_refs": { "type": "array", "items": { "type": "string" } } } },
       "ConfirmTicketRequest": { "type": "object", "required": ["draft_version", "action_id", "confirm"], "properties": { "draft_version": { "type": "integer" }, "action_id": { "type": "string" }, "confirm": { "type": "boolean", "const": true } } },
       "AssignTicketRequest": { "type": "object", "required": ["assignee_id", "expected_version"], "properties": { "assignee_id": { "type": "string" }, "expected_version": { "type": "integer" } } },
-      "TicketTransitionRequest": { "type": "object", "required": ["action", "expected_version"], "properties": { "action": { "type": "string", "enum": ["accept", "note", "request_confirmation", "return_to_progress", "resolve", "close"] }, "expected_version": { "type": "integer" }, "note": { "type": "string" }, "evidence_refs": { "type": "array", "items": { "type": "string" } } } },
-      "Ticket": { "type": "object", "required": ["ticket_id", "status", "priority", "sla_due_at"], "properties": { "ticket_id": { "type": "string" }, "status": { "$ref": "#/components/schemas/TicketStatus" }, "priority": { "type": "string", "enum": ["low", "normal", "high", "urgent"] }, "assignee_id": { "type": ["string", "null"] }, "sla_due_at": { "type": "string", "format": "date-time" }, "duplicate": { "type": "boolean" } } },
+      "Ticket": { "type": "object", "required": ["ticket_id", "status", "priority", "row_version", "sla_due_at"], "properties": { "ticket_id": { "type": "string" }, "status": { "$ref": "#/components/schemas/TicketStatus" }, "priority": { "type": "string", "enum": ["low", "normal", "high", "urgent"] }, "assignee_id": { "type": ["string", "null"] }, "row_version": { "type": "integer", "minimum": 1 }, "sla_due_at": { "type": "string", "format": "date-time" }, "duplicate": { "type": "boolean" } } },
+      "TicketTransitionRequest": { "type": "object", "required": ["action_id", "expected_version", "action"], "additionalProperties": false, "properties": { "action_id": { "type": "string", "minLength": 1, "maxLength": 100 }, "expected_version": { "type": "integer", "minimum": 1 }, "action": { "type": "string", "enum": ["accept", "note", "request_confirmation", "return_to_progress", "resolve", "close"] }, "note": { "type": ["string", "null"], "maxLength": 5000 }, "evidence_refs": { "type": "array", "items": { "type": "string" }, "maxItems": 20 } } },
       "TicketList": { "type": "object", "properties": { "items": { "type": "array", "items": { "$ref": "#/components/schemas/Ticket" } }, "page": { "type": "integer" }, "page_size": { "type": "integer" }, "total": { "type": "integer" } } },
-      "AnalyticsOverview": { "type": "object", "required": ["batch_id", "metrics", "calculated_at"], "properties": { "batch_id": { "type": "string" }, "calculated_at": { "type": "string", "format": "date-time" }, "metrics": { "type": "object", "required": ["conversation_count", "auto_reply_rate", "human_takeover_rate", "tickets_created", "estimated_cost_usd"], "properties": { "conversation_count": { "type": "integer" }, "auto_reply_rate": { "type": "number", "minimum": 0, "maximum": 1 }, "human_takeover_rate": { "type": "number", "minimum": 0, "maximum": 1 }, "tickets_created": { "type": "integer" }, "estimated_cost_usd": { "type": "number", "minimum": 0 } } } } },
+      "AnalyticsOverview": { "type": "object", "required": ["batch_id", "metrics", "calculated_at"], "properties": { "batch_id": { "type": "string" }, "calculated_at": { "type": "string", "format": "date-time" }, "metrics": { "type": "object", "required": ["conversation_count", "auto_reply_rate", "human_takeover_rate", "tickets_created", "estimated_cost_cny"], "properties": { "conversation_count": { "type": "integer" }, "auto_reply_rate": { "type": "number", "minimum": 0, "maximum": 1 }, "human_takeover_rate": { "type": "number", "minimum": 0, "maximum": 1 }, "tickets_created": { "type": "integer" }, "estimated_cost_cny": { "type": "number", "minimum": 0 }, "currency": { "type": "string", "enum": ["CNY"] }, "cost_is_complete": { "type": "boolean" }, "unpriced_call_count": { "type": "integer", "minimum": 0 }, "legacy_usd_call_count": { "type": "integer", "minimum": 0 } } } } },
       "TrendResponse": { "type": "object", "required": ["metric", "points"], "properties": { "metric": { "type": "string" }, "points": { "type": "array", "items": { "type": "object", "required": ["timestamp", "value"], "properties": { "timestamp": { "type": "string", "format": "date-time" }, "value": { "type": "number" } } } } } },
       "DrilldownResponse": { "type": "object", "properties": { "items": { "type": "array", "items": { "type": "object", "properties": { "resource_type": { "type": "string", "enum": ["conversation", "ticket"] }, "resource_id": { "type": "string" }, "summary": { "type": "string" }, "created_at": { "type": "string", "format": "date-time" } } } }, "page": { "type": "integer" }, "page_size": { "type": "integer" }, "total": { "type": "integer" } } },
-      "CostSummary": { "type": "object", "properties": { "estimated_usd": { "type": "number" }, "billed_usd": { "type": "number" }, "pending_reconciliation_usd": { "type": "number" }, "mode": { "type": "string", "enum": ["mock", "live"] } } },
+      "CostSummary": { "type": "object", "properties": { "estimated_cny": { "type": "number" }, "billed_cny": { "type": "number" }, "pending_reconciliation_cny": { "type": "number" }, "mode": { "type": "string", "enum": ["mock", "live"] } } },
       "Notification": { "type": "object", "required": ["notification_id", "ticket_id", "notification_type", "acknowledged"], "properties": { "notification_id": { "type": "string" }, "ticket_id": { "type": "string" }, "notification_type": { "type": "string", "enum": ["sla_warning", "sla_due"] }, "acknowledged": { "type": "boolean" }, "created_at": { "type": "string", "format": "date-time" } } },
       "NotificationList": { "type": "object", "properties": { "items": { "type": "array", "items": { "$ref": "#/components/schemas/Notification" } } } },
       "AuditLogList": { "type": "object", "properties": { "items": { "type": "array", "items": { "type": "object", "properties": { "event_id": { "type": "string" }, "actor_id": { "type": "string" }, "action": { "type": "string" }, "resource_type": { "type": "string" }, "resource_id": { "type": "string" }, "trace_id": { "type": "string" }, "created_at": { "type": "string", "format": "date-time" } } } } } },

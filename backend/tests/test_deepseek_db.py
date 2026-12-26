@@ -20,6 +20,9 @@ from app.db.models import AiRun, AuditLog, DemoBatch, Message, Ticket
 from app.db.session import get_db
 from app.main import app
 from app.services.deepseek import DeepSeekClient
+from app.db.models import Membership, Account
+from app.services.demo_batches import create_batch, batch_response
+from app.schemas import CreateBatchRequest
 
 
 @unittest.skipUnless(os.environ.get("RUN_DB_TESTS") == "1", "set RUN_DB_TESTS=1 to test PostgreSQL")
@@ -37,12 +40,13 @@ class DeepSeekDatabaseTests(unittest.TestCase):
         self.transaction = self.connection.begin()
         self.db = Session(bind=self.connection, join_transaction_mode="create_savepoint")
         app.dependency_overrides[get_db] = lambda: self.db
-        self.client = TestClient(app)
+        self.client = self.demo_client("agent")
+        self.manager = self.demo_client("manager")
         self.requests = []
         self.config = Settings(
             _env_file=None, ai_mode="live", deepseek_api_key="offline-integration-secret",
-            deepseek_input_cost_per_million="2", deepseek_cached_input_cost_per_million="0.2",
-            deepseek_output_cost_per_million="3",
+            deepseek_input_cny_per_million="2", deepseek_cached_input_cny_per_million="0.2",
+            deepseek_output_cny_per_million="3",
         )
 
         def respond(request):
@@ -60,7 +64,7 @@ class DeepSeekDatabaseTests(unittest.TestCase):
         self.patches = [
             patch("app.services.agent_workflow.get_settings", return_value=self.config),
             patch("app.services.deepseek.DeepSeekClient", return_value=cloud_client),
-            patch("app.services.agent_workflow.encode_texts", return_value=None),
+            patch("app.services.knowledge_search.encode_texts", return_value=None),
         ]
         for item in self.patches:
             item.start()
@@ -69,16 +73,34 @@ class DeepSeekDatabaseTests(unittest.TestCase):
         for item in reversed(self.patches):
             item.stop()
         self.client.close()
+        self.manager.close()
         app.dependency_overrides.clear()
         self.db.close()
         self.transaction.rollback()
         self.connection.close()
 
+    def demo_client(self, role):
+        client = TestClient(app, base_url="http://localhost", client=("127.0.0.1", 4000),
+                            headers={"X-TexAgent": "1"})
+        login = client.post("/api/v1/auth/demo", json={"role": role})
+        self.assertEqual(login.status_code, 200, login.text)
+        client.headers["X-CSRF-Token"] = login.json()["csrf_token"]
+        return client
+
     def batch(self, purpose="evaluation"):
-        response = self.client.post("/api/v1/demo-batches", headers={"Idempotency-Key": f"integration-{uuid4()}"}, json={
-            "template_id": "TEXTILE-DEMO-01", "mode": "mock", "purpose": purpose,
-        })
-        self.assertEqual(response.status_code, 201, response.text)
+        # Isolated test fixtures bind both real sessions to their respective business identities.
+        batch, _ = create_batch(self.db, CreateBatchRequest(
+            template_id="TEXTILE-DEMO-01", mode="mock", purpose=purpose,
+        ), str(uuid4()))
+        for name, user in (("demo:agent", "CS-01"), ("demo:manager", "MG-01")):
+            account = self.db.scalar(select(Account).where(Account.username == name))
+            self.db.add(Membership(account_id=account.id, batch_id=batch.id, user_id=user))
+        self.db.commit()
+        return {**batch_response(batch), "batch_id": str(batch.id), "clock_now": batch.initial_time.isoformat()}
+
+    def managed_run(self, batch, result):
+        response = self.manager.get(f"/api/v1/batches/{batch['batch_id']}/runs/{result['ai_run']['run_id']}")
+        self.assertEqual(response.status_code, 200, response.text)
         return response.json()
 
     def ingest(self, batch, text="JX-220 的成分和克重是多少？", source=None, conversation_id=None, customer="C01", channel="web"):
@@ -93,18 +115,109 @@ class DeepSeekDatabaseTests(unittest.TestCase):
         self.assertIn(response.status_code, (200, 201), response.text)
         return response.json()
 
+    def test_top_k_through_workflow_prompt_and_search_api(self):
+        from datetime import datetime
+
+        from app.db.models import KnowledgeDocument, KnowledgeVersion
+
+        batch = self.batch()
+        for i in range(10):
+            doc_id = f"DEMO-SPEC-{i}"
+            self.db.add(KnowledgeDocument(
+                batch_id=batch["batch_id"], id=doc_id, title="JX-220 规格补充",
+            ))
+            self.db.flush()
+            self.db.add(KnowledgeVersion(
+                batch_id=batch["batch_id"], id=f"{doc_id}@1", document_id=doc_id,
+                version=1, product_id="JX-220", body="成分和克重为纯棉、220 克/平方米",
+                visibility="public", status="published", valid_from=datetime.fromisoformat(batch["clock_now"]),
+            ))
+        self.db.commit()
+        self.config.knowledge_top_k = 8
+        data = self.ingest(batch)
+        self.assertEqual(len(data["ai_run"]["evidence_refs"]), 8)
+        prompt = json.loads(json.loads(self.requests[-1].content)["messages"][1]["content"])
+        self.assertEqual(len(prompt["evidence"]), 8)
+        self.assertEqual(len(prompt["allowed_evidence_refs"]), 8)
+        path = f"/api/v1/batches/{batch['batch_id']}/knowledge/search"
+        body = {"query": "JX-220 的成分和克重是多少？", "scope": "public",
+                "product_id": "JX-220", "message_id": data["message_id"]}
+        with patch("app.schemas.get_settings", return_value=self.config):
+            for extra, expected in (({}, 8), ({"top_k": 3}, 3), ({}, 8), ({"top_k": 10}, 10)):
+                response = self.client.post(path, json={**body, **extra})
+                self.assertEqual(response.status_code, 200, response.text)
+                payload = response.json()
+                self.assertEqual(payload["effective_top_k"], expected)
+                self.assertEqual(len(payload["items"]), expected)
+                if expected == 8:
+                    self.assertEqual(
+                        [f"{h['document_id']}@{h['version']}" for h in payload["items"]],
+                        data["ai_run"]["evidence_refs"],
+                    )
+            for invalid in (None, True, 0, 11, 2.3):
+                bad = self.client.post(path, json={**body, "top_k": invalid})
+                self.assertEqual(bad.status_code, 422)
+            inferred = self.client.post(path, json={k: v for k, v in body.items() if k != "product_id"})
+            self.assertEqual(inferred.status_code, 200, inferred.text)
+            self.assertEqual(len(inferred.json()["items"]), 8)
+            mismatch = self.client.post(path, json={**body, "product_id": "JX-180"})
+            self.assertEqual(mismatch.status_code, 409)
+            missing = self.client.post(path, json={**body, "message_id": "OTHER"})
+            self.assertEqual(missing.status_code, 404)
+
+    def test_hybrid_query_on_pgvector_with_separate_scopes(self):
+        from app.db.models import KnowledgeVersion
+        from app.services.knowledge_reranker import Ranking
+
+        batch = self.batch()
+        data = self.ingest(batch)
+        self.config.embedding_mode = "local"
+        self.config.reranker_mode = "local"
+        vector = [1.0] + [0.0] * 511
+        ids = {"public": set(), "internal": set()}
+        for row in self.db.scalars(select(KnowledgeVersion).where(
+            KnowledgeVersion.batch_id == batch["batch_id"], KnowledgeVersion.status == "published",
+        )):
+            row.embedding = vector
+            row.embedding_model = self.config.embedding_model
+            ids[row.visibility].add(row.id + "#0")
+        self.db.commit()
+        path = f"/api/v1/batches/{batch['batch_id']}/knowledge/search"
+
+        def score(_path, _text, candidates, _deadline):
+            return Ranking({key: float(i) for i, key in enumerate(candidates)}, "test")
+
+        with patch("app.api.demo.get_settings", return_value=self.config), patch(
+            "app.services.knowledge_search.encode_texts", return_value=[vector]
+        ), patch("app.services.knowledge_reranker._predict", side_effect=score) as predict:
+            for scope in ids:
+                body = {"query": "质量", "scope": scope, "message_id": data["message_id"], "top_k": 1}
+                response = self.client.post(path, json=body)
+                self.assertEqual(response.status_code, 200, response.text)
+                payload = response.json()
+                self.assertEqual(payload["search_mode"], "hybrid")
+                self.assertEqual(payload["rerank_status"], "applied", payload)
+                inputs = list(predict.call_args.args[2])
+                self.assertGreater(len(inputs), 1)
+                self.assertTrue(set(inputs) <= ids[scope])
+                self.assertEqual(payload["items"][0]["chunk_id"], inputs[-1])
+                self.assertEqual(payload["items"][0]["usable"], scope == "public")
+
     def test_live_draft_usage_trace_and_idempotency(self):
         batch = self.batch()
         response = self.ingest(batch, source="same-message")
-        run = response["ai_run"]
+        self.assertNotIn("estimated_cost_cny", response["ai_run"])
+        run = self.managed_run(batch, response)
         self.assertEqual(run["model_mode"], "deepseek")
         self.assertEqual(run["state"], "waiting_review")
         self.assertEqual(run["input_tokens"], 100)
+        self.assertEqual(run["currency"], "CNY")
+        self.assertAlmostEqual(float(run["estimated_cost_cny"]), 0.000239, places=12)
         self.assertEqual(run["model_metadata"]["cost_status"], "estimated")
         repeated = self.ingest(batch, source="same-message")
         self.assertEqual(repeated["ai_run"]["run_id"], run["run_id"])
         self.assertEqual(len(self.requests), 1)
-        trace = self.client.get(f"/api/v1/batches/{batch['batch_id']}/traces/{run['trace_id']}").json()
+        trace = self.manager.get(f"/api/v1/batches/{batch['batch_id']}/traces/{run['trace_id']}").json()
         self.assertEqual(trace["events"][-1]["output"]["model_call"]["model"], "deepseek-offline-integration")
         self.assertNotIn("offline-integration-secret", json.dumps(trace))
         self.assertEqual(self.db.scalar(select(func.count()).select_from(Ticket).where(Ticket.batch_id == batch["batch_id"])), 0)
@@ -115,13 +228,28 @@ class DeepSeekDatabaseTests(unittest.TestCase):
         first = self.ingest(batch)
         prefix = f"/api/v1/batches/{batch['batch_id']}"
         takeover = self.client.post(f"{prefix}/conversations/{first['conversation_id']}/takeover", json={
-            "action_id": str(uuid4()), "expected_version": first["current_message_version"], "reason": "review", "assignee_id": "CS-01",
+            "action_id": str(uuid4()), "expected_version": first["current_message_version"], "reason": "review",
         })
         self.assertEqual(takeover.status_code, 200, takeover.text)
+        self.assertEqual(takeover.json()["owner_mode"], "human_copilot")
         second = self.ingest(batch, text="JX-220 色号 19-4024 还有多少库存？", conversation_id=first["conversation_id"])
-        self.assertEqual(second["ai_run"]["route"], "handoff")
+        self.assertEqual(second["ai_run"]["route"], "human_only")
         self.assertEqual(second["ai_run"]["required_queries"], [])
         self.assertEqual(len(self.requests), 1)
+
+    def test_copilot_can_be_disabled_after_takeover(self):
+        batch = self.batch()
+        first = self.ingest(batch)
+        prefix = f"/api/v1/batches/{batch['batch_id']}"
+        takeover = self.client.post(f"{prefix}/conversations/{first['conversation_id']}/takeover", json={
+            "action_id": str(uuid4()), "expected_version": first["current_message_version"], "reason": "review",
+        })
+        self.assertEqual(takeover.json()["owner_mode"], "human_copilot")
+        disabled = self.client.post(f"{prefix}/conversations/{first['conversation_id']}/copilot", json={
+            "action_id": str(uuid4()), "expected_version": takeover.json()["current_message_version"], "enabled": False,
+        })
+        self.assertEqual(disabled.status_code, 200, disabled.text)
+        self.assertEqual(disabled.json()["owner_mode"], "human")
 
     def test_rate_limit_persists_fallback_and_unknown_cost(self):
         batch = self.batch()
@@ -134,13 +262,15 @@ class DeepSeekDatabaseTests(unittest.TestCase):
         client = DeepSeekClient(self.config, httpx.MockTransport(limited))
         with patch("app.services.deepseek.DeepSeekClient", return_value=client):
             result = self.ingest(batch)
-        run = result["ai_run"]
+        run = self.managed_run(batch, result)
         self.assertEqual(len(requests), 1)
         self.assertEqual(run["model_mode"], "deepseek_fallback")
         self.assertEqual(run["route"], "review")
         self.assertTrue(run["reply_draft"])
         self.assertEqual(run["model_metadata"]["unpriced_call_count"], 1)
-        trace = self.client.get(f"/api/v1/batches/{batch['batch_id']}/traces/{run['trace_id']}").json()
+        self.assertIsNone(run["estimated_cost_cny"])
+        self.assertIsNone(run["legacy_estimated_cost_usd"])
+        trace = self.manager.get(f"/api/v1/batches/{batch['batch_id']}/traces/{run['trace_id']}").json()
         self.assertEqual(trace["events"][-1]["status"], "degraded")
         self.assertEqual(trace["events"][-1]["error_code"], "HTTP_429")
         self.assertNotIn("private provider diagnostics", json.dumps(trace))
@@ -163,10 +293,10 @@ class DeepSeekDatabaseTests(unittest.TestCase):
         client = DeepSeekClient(self.config, httpx.MockTransport(no_usage))
         with patch("app.services.deepseek.DeepSeekClient", return_value=client):
             result = self.ingest(batch, conversation_id="V01")
-        call = result["ai_run"]["model_metadata"]["calls"][0]
+        call = self.managed_run(batch, result)["model_metadata"]["calls"][0]
         self.assertFalse(call["usage_known"])
         self.assertEqual(call["cost_status"], "usage_unknown")
-        metrics = self.client.get(f"/api/v1/batches/{batch['batch_id']}/analytics/overview").json()["metrics"]
+        metrics = self.manager.get(f"/api/v1/batches/{batch['batch_id']}/analytics/overview").json()["metrics"]
         self.assertFalse(metrics["cost_is_complete"])
         self.assertEqual(metrics["unpriced_call_count"], 1)
 
@@ -202,9 +332,37 @@ class DeepSeekDatabaseTests(unittest.TestCase):
         self.assertEqual(len(outbound), 1)
         self.assertTrue(outbound[0]["automated"])
         self.assertEqual(outbound[0]["content"], result["ai_run"]["reply_draft"])
-        trace = self.client.get(f"{prefix}/traces/{result['ai_run']['trace_id']}").json()
+        trace = self.manager.get(f"{prefix}/traces/{result['ai_run']['trace_id']}").json()
         self.assertEqual(trace["events"][-1]["node"], "mock_send")
         self.assertEqual(len(self.requests), 0)
+        self.assertEqual(trace["message_id"], result["message_id"])
+        self.assertEqual(trace["duration_ms"], result["ai_run"]["duration_ms"])
+        self.assertEqual(trace["model_call_count"], 0)
+        for event in trace["events"]:
+            self.assertGreaterEqual(event["duration_us"], 0)
+            self.assertNotIn("_duration_us", event["output"])
+        inbound = next(m for m in timeline["items"] if m["message_id"] == result["message_id"])
+        self.assertEqual(inbound["trace"]["trace_id"], trace["trace_id"])
+        self.assertIsNone(outbound[0]["trace"])
+        self.assertEqual(trace["events"][-2]["output"]["draft_evidence_refs"], result["ai_run"]["evidence_refs"])
+
+    def test_each_inbound_keeps_its_own_trace_after_clarification(self):
+        batch = self.batch()
+        first = self.ingest(batch, text="JX-220 有现货吗？")
+        conversation_id = first["conversation_id"]
+        second = self.ingest(batch, text="色号 19-4024", conversation_id=conversation_id)
+        prefix = f"/api/v1/batches/{batch['batch_id']}"
+        items = self.client.get(f"{prefix}/conversations/{conversation_id}/messages").json()["items"]
+        by_id = {item["message_id"]: item["trace"] for item in items}
+        for result in (first, second):
+            summary = by_id[result["message_id"]]
+            self.assertEqual(summary["trace_id"], result["ai_run"]["trace_id"])
+            self.assertNotIn("model_metadata", summary)
+        self.assertEqual(by_id[first["message_id"]]["route"], "clarify")
+        self.assertEqual(by_id[second["message_id"]]["route"], "auto")
+        trace = self.client.get(f"{prefix}/traces/{second['ai_run']['trace_id']}").json()
+        self.assertEqual(trace["events"][0]["output"]["context_message_id"], first["message_id"])
+        self.assertNotIn("model_call", trace["events"][0]["output"])
 
     def test_selected_conversation_requires_matching_contact(self):
         batch = self.batch(purpose="demo")
@@ -218,26 +376,57 @@ class DeepSeekDatabaseTests(unittest.TestCase):
     def test_overview_distinguishes_tokens_known_cost_and_unpriced_calls(self):
         batch = self.batch(purpose="demo")
         result = self.ingest(batch, conversation_id="V01")
-        overview = self.client.get(f"/api/v1/batches/{batch['batch_id']}/analytics/overview")
+        overview = self.manager.get(f"/api/v1/batches/{batch['batch_id']}/analytics/overview")
         self.assertEqual(overview.status_code, 200, overview.text)
         metrics = overview.json()["metrics"]
-        self.assertEqual(metrics["input_tokens"], result["ai_run"]["input_tokens"])
+        self.assertEqual(metrics["input_tokens"], self.managed_run(batch, result)["input_tokens"])
         self.assertTrue(metrics["cost_is_complete"])
         self.assertEqual(metrics["tickets_created"], 0)
         stored = self.db.get(AiRun, (batch["batch_id"], result["ai_run"]["run_id"]))
         stored.model_metadata = {**stored.model_metadata, "unpriced_call_count": 1, "cost_status": "incomplete"}
         self.db.commit()
-        metrics = self.client.get(f"/api/v1/batches/{batch['batch_id']}/analytics/overview").json()["metrics"]
+        metrics = self.manager.get(f"/api/v1/batches/{batch['batch_id']}/analytics/overview").json()["metrics"]
         self.assertFalse(metrics["cost_is_complete"])
         self.assertEqual(metrics["unpriced_call_count"], 1)
+
+    def test_overview_rates_use_latest_run_per_conversation(self):
+        batch = self.batch(purpose="demo")
+        first = self.ingest(batch, text="JX-220 色号 19-4024 还有多少库存？", conversation_id="V01", customer="C01", channel="web")
+        self.ingest(batch, text="请转人工核实", conversation_id="V01", customer="C01", channel="web")
+        self.assertEqual(first["ai_run"]["route"], "auto")
+        metrics = self.manager.get(f"/api/v1/batches/{batch['batch_id']}/analytics/overview").json()["metrics"]
+        self.assertLessEqual(metrics["auto_reply_rate"], 1)
+        self.assertLessEqual(metrics["human_takeover_rate"], 1)
+        self.assertLessEqual(metrics["auto_reply_rate"] + metrics["human_takeover_rate"], 1)
 
     def test_confirmed_send_is_audited_and_role_restricted(self):
         batch = self.batch()
         inbound = self.ingest(batch)
+        self._assert_confirmed_send(batch, inbound)
+
+    def test_legacy_usd_is_retained_and_excluded_from_cny(self):
+        batch = self.batch(purpose="demo")
+        inbound = self.ingest(batch, conversation_id="V01")
+        stored = self.db.get(AiRun, (batch["batch_id"], inbound["ai_run"]["run_id"]))
+        stored.estimated_cost_cny = None
+        stored.estimated_cost = 0.123456
+        stored.model_metadata = {"currency": "USD", "unpriced_call_count": 1, "calls": [{"attempted": True}]}
+        self.db.commit()
+        prefix = f"/api/v1/batches/{batch['batch_id']}"
+        metrics = self.manager.get(f"{prefix}/analytics/overview").json()["metrics"]
+        self.assertEqual(metrics["estimated_cost_cny"], 0)
+        self.assertEqual(metrics["legacy_usd_call_count"], 1)
+        self.assertEqual(metrics["unpriced_call_count"], 0)
+        self.assertFalse(metrics["cost_is_complete"])
+        run = self.manager.get(f"{prefix}/runs/{stored.id}").json()
+        self.assertIsNone(run["estimated_cost_cny"])
+        self.assertAlmostEqual(float(run["legacy_estimated_cost_usd"]), 0.123456, places=6)
+
+    def _assert_confirmed_send(self, batch, inbound):
         prefix = f"/api/v1/batches/{batch['batch_id']}"
         action = str(uuid4())
         body = {"action_id": action, "confirm": True, "conversation_version": inbound["current_message_version"], "body": "请客服复核。"}
-        forbidden = self.client.post(f"{prefix}/runs/{inbound['ai_run']['run_id']}:send", headers={"X-Demo-Role": "manager"}, json=body)
+        forbidden = self.manager.post(f"{prefix}/runs/{inbound['ai_run']['run_id']}:send", json=body)
         self.assertEqual(forbidden.status_code, 403)
         sent = self.client.post(f"{prefix}/runs/{inbound['ai_run']['run_id']}:send", json=body)
         self.assertEqual(sent.status_code, 202, sent.text)
@@ -249,7 +438,7 @@ class DeepSeekDatabaseTests(unittest.TestCase):
         outbound = [item for item in timeline["items"] if item["direction"] == "outbound"]
         self.assertEqual(len(outbound), 1)
         self.assertFalse(outbound[0]["automated"])
-        audit = self.client.get(f"{prefix}/audit-logs").json()
+        audit = self.manager.get(f"{prefix}/audit-logs").json()
         self.assertEqual(audit["total"], 1)
         self.assertEqual(audit["items"][0]["action_type"], "send_reply")
         self.assertEqual(self.db.scalar(select(func.count()).select_from(AuditLog).where(AuditLog.batch_id == batch["batch_id"])), 1)
