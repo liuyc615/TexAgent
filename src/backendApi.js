@@ -128,6 +128,12 @@ export const backendApi = {
       body: JSON.stringify({ action_id: actionId, expected_version: expectedVersion, action, note: note || undefined, evidence_refs: [] }),
     })
   },
+  async createKnowledgeCandidate(ticketId, actionId, solution) {
+    const batchId = this.ensureBatch()
+    return request(`/batches/${batchId}/tickets/${encodeURIComponent(ticketId)}:knowledge-candidate`, {
+      method: 'POST', body: JSON.stringify({ action_id: actionId, solution, redacted: true }),
+    })
+  },
   async getConversation(conversationId) {
     const batchId = this.ensureBatch()
     return request(`/batches/${batchId}/conversations/${conversationId}`)

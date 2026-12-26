@@ -217,6 +217,12 @@ class TicketTransitionRequest(StrictRequest):
     evidence_refs: list[str] = Field(default_factory=list, max_length=20)
 
 
+class TicketKnowledgeCandidateRequest(StrictRequest):
+    solution: str = Field(min_length=4, max_length=3000)
+    redacted: Literal[True]
+    action_id: str = Field(min_length=1, max_length=100)
+
+
 class TicketConfirmRequest(StrictRequest):
     action_id: str = Field(min_length=1, max_length=100)
     confirm: bool = True

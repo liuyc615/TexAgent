@@ -1,5 +1,6 @@
 import hashlib
 import json
+import re
 from datetime import timedelta
 from uuid import UUID, uuid4
 
@@ -10,14 +11,15 @@ from sqlalchemy.orm import Session
 from app.db.models import (
     AiRun, AuditLog, CustomerOrder, User, Membership, IdempotencyRecord, Message, Ticket,
     TicketDraft, TicketDraftVersion, TicketEvent,
+    KnowledgeDocument, KnowledgeVersion,
 )
 from app.db.session import get_db
-from app.dependencies.auth import Actor, require
-from app.services.authorization import conversation_for, ticket_for_update
+from app.dependencies.auth import Actor, current_actor, require
+from app.services.authorization import conversation_for, ticket_for_update, ticket_filter
 from app.schemas import (
     ActionConfirmRequest, CopilotToggleRequest, TakeoverRequest, TicketAssignRequest,
     TicketConfirmRequest, TicketDraftConfirmRequest, TicketDraftCreateRequest,
-    TicketDraftVersionRequest, TicketTransitionRequest,
+    TicketDraftVersionRequest, TicketKnowledgeCandidateRequest, TicketTransitionRequest,
 )
 
 router = APIRouter(tags=["Human workflow"])
@@ -493,3 +495,59 @@ def transition_ticket(batch_id: UUID, ticket_id: str, body: TicketTransitionRequ
     _audit(db, batch_id=batch_id, action_id=body.action_id, actor=actor, action_type=f"ticket_{body.action}", resource_type="ticket", resource_id=ticket.id, result="succeeded", details={"note": body.note, "evidence_refs": body.evidence_refs, "from_status": previous_status, "to_status": next_status})
     db.commit()
     return {"ticket_id": ticket.id, "status": ticket.status, "row_version": ticket.row_version, "duplicate": False}
+
+
+@router.post("/batches/{batch_id}/tickets/{ticket_id}:knowledge-candidate", status_code=201, summary="从已解决工单创建知识候选")
+def create_ticket_knowledge_candidate(batch_id: UUID, ticket_id: str, body: TicketKnowledgeCandidateRequest,
+                                      actor: Actor = Depends(current_actor), db: Session = Depends(get_db)) -> dict:
+    if "ticket:process" not in actor.grants and "knowledge:publish" not in actor.grants:
+        raise HTTPException(403, detail={"code": "FORBIDDEN", "message": "当前角色不能提交知识候选"})
+    stmt = select(Ticket).where(Ticket.batch_id == batch_id, Ticket.id == ticket_id, ticket_filter(actor)).with_for_update()
+    ticket = db.scalar(stmt)
+    if not ticket:
+        raise HTTPException(404, detail={"code": "TICKET_NOT_FOUND", "message": "工单不可用"})
+    payload = {"ticket_id": ticket_id, **body.model_dump()}
+    existing = _action(actor, db, "create_ticket_knowledge_candidate", body.action_id, payload)
+    if existing and existing.resource_id != "pending":
+        version = db.get(KnowledgeVersion, (batch_id, existing.resource_id))
+        if version:
+            return {"document_id": version.document_id, "version": version.version, "status": version.status, "duplicate": True}
+    if ticket.status not in {"resolved", "closed"}:
+        raise HTTPException(409, {"code": "TICKET_NOT_RESOLVED", "message": "请先解决工单"})
+    if db.scalar(select(KnowledgeVersion.id).where(
+        KnowledgeVersion.batch_id == batch_id, KnowledgeVersion.source_ticket_id == ticket.id,
+        KnowledgeVersion.status.in_(["draft", "published"]),
+    )):
+        raise HTTPException(409, {"code": "CANDIDATE_EXISTS", "message": "已提交过知识候选"})
+    body_text = body.solution.strip()
+    from app.db.models import Customer, Contact
+    customer = db.get(Customer, (batch_id, ticket.customer_id))
+    contact = db.get(Contact, (batch_id, ticket.contact_id))
+    identifiers = [ticket.customer_id, ticket.contact_id, ticket.id, ticket.order_id,
+                   customer and customer.name, contact and contact.display_name]
+    if len(body_text) < 4 or any(i and i.casefold() in body_text.casefold() for i in identifiers) or re.search(
+        r"TX-\d+|1\d{10}|@|https?://", body_text, re.I
+    ):
+        raise HTTPException(422, {"code": "REDACTION_REQUIRED", "message": "请移除客户、联系方式及订单标识"})
+    document_id = f"KC-{uuid4().hex[:12]}"
+    db.add(KnowledgeDocument(batch_id=batch_id, id=document_id, title="处理经验 · " + body_text[:24]))
+    db.flush()
+    version = KnowledgeVersion(
+        batch_id=batch_id, id=f"{document_id}@1", document_id=document_id, version=1,
+        product_id=None, visibility="internal", status="draft", valid_from=actor.batch.initial_time,
+        valid_to=None, body=body_text, category="case", source_type="ticket",
+        source_ticket_id=ticket.id,
+    )
+    db.add(version)
+    record = db.scalar(select(IdempotencyRecord).where(
+        IdempotencyRecord.operation == _operation(actor, "create_ticket_knowledge_candidate"),
+        IdempotencyRecord.key == body.action_id,
+    ))
+    if record:
+        record.resource_id = version.id
+    _audit(db, batch_id=batch_id, action_id=body.action_id, actor=actor,
+           action_type="knowledge_candidate_created", resource_type="knowledge",
+           resource_id=version.id, result="succeeded",
+           details={"ticket_id": ticket.id, "status": "draft"})
+    db.commit()
+    return {"document_id": document_id, "version": 1, "status": "draft", "source_ticket_id": ticket.id, "duplicate": False}

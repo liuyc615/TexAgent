@@ -189,6 +189,27 @@ class AuthTests(unittest.TestCase):
         self.assertEqual(self.admin.post(path + ":transition", json=action).status_code, 403)
         self.assertEqual(quality.post(path + ":transition", json=action).status_code, 200)
 
+    def test_candidate_requires_redaction_and_review(self):
+        from app.db.models import Ticket
+        _, agent = self.member("agent")
+        res = agent.post(self.prefix + "/conversations/V03/tickets:confirm", json={"action_id":"candidate", "confirm":True})
+        ticket = self.db.get(Ticket, (self.batch.id, res.json()["ticket_id"]))
+        path = self.prefix + "/tickets/" + ticket.id + ":knowledge-candidate"
+        body = {"action_id":"candidate", "solution":"统一光源复查留样", "redacted":True}
+        self.assertEqual(agent.post(path,json=body).status_code,409)
+        ticket.status="resolved"
+        self.db.commit()
+        self.assertEqual(agent.post(path,json=dict(body,action_id="bad",solution="请联系13812345678")).status_code,422)
+        result = agent.post(path,json=dict(body,action_id="valid"))
+        self.assertEqual(result.status_code,201,result.text)
+        self.assertTrue(agent.post(path,json=dict(body,action_id="valid")).json()["duplicate"])
+        base=self.prefix+"/knowledge/documents/"+result.json()["document_id"]+"/versions"
+        self.assertEqual(agent.get(base).json()["items"],[])
+        self.assertEqual(self.admin.post(base+"/1:publish?visibility=public").status_code,409)
+        self.assertEqual(self.admin.post(base+"/1:publish").status_code,200)
+        self.assertEqual(agent.get(base).json()["items"][0]["body"],body["solution"])
+        self.assertEqual(agent.get(self.prefix+"/conversations/V03/context").status_code,200)
+
     def test_demo_local_only_and_separate_batch(self):
         client = self.client()
         result = client.post(API + "/auth/demo", json={"role": "sales"})

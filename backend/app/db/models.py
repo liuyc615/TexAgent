@@ -221,6 +221,8 @@ class KnowledgeVersion(Base):
         UniqueConstraint("batch_id", "document_id", "version", name="uq_knowledge_document_version"),
         CheckConstraint("visibility IN ('public', 'internal')", name="ck_knowledge_visibility"),
         CheckConstraint("status IN ('draft', 'published', 'disabled', 'expired')", name="ck_knowledge_status"),
+        Index("ix_knowledge_versions_source_ticket", "batch_id", "source_ticket_id"),
+        ForeignKeyConstraint(["batch_id","source_ticket_id"], ["tickets.batch_id","tickets.id"], name="fk_candidate_ticket"),
         Index("ix_knowledge_batch_status_visibility", "batch_id", "status", "visibility"),
         Index(
             "ix_knowledge_embedding_hnsw",
@@ -241,6 +243,9 @@ class KnowledgeVersion(Base):
     valid_from: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
     valid_to: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     body: Mapped[str] = mapped_column(Text, nullable=False)
+    category: Mapped[str | None] = mapped_column(String)
+    source_type: Mapped[str | None] = mapped_column(String)
+    source_ticket_id: Mapped[str | None] = mapped_column(String)
     embedding: Mapped[list[float] | None] = mapped_column(Vector(512), nullable=True)
     embedding_model: Mapped[str | None] = mapped_column(String)
 

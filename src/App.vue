@@ -246,6 +246,7 @@ async function refreshBackendState() {
     simulatedNow.value = Math.max(Date.parse(batch.initial_time), ...items.map((i) => Date.parse(i.time)))
     backendOverview.value = overview
     backendAIConfig.value = config
+    newTickets.length = historyTickets.length = 0
     for (const remote of tickets.items) {
       const target = remote.source_type === 'created' ? newTickets : historyTickets
       let details = {}
@@ -257,7 +258,7 @@ async function refreshBackendState() {
       const conversation = items.find((item) => item.id === remote.conversation_id)
       if (conversation && remote.source_type === 'created') {
         conversation.ticket = ticket
-        if (conversation.ticketDraft) conversation.ticketDraft.status = 'confirmed'
+
       }
     }
     backendReady.value = true
@@ -474,6 +475,25 @@ async function confirmTicket() {
   addTrace(item, 'ticket_confirmed', 'succeeded', `客服确认创建工单 ${ticket.id}，已记录 created 事件，未自动分派或发送消息`)
   toast(`工单 ${ticket.id} 已创建，当前待分派`)
 }
+const candidate = reactive({ ticket: null, solution: '', checked: false, busy: false })
+function openCandidate(ticket) {
+  Object.assign(candidate, { ticket, solution: '', checked: false, id: crypto.randomUUID() })
+  modal.value = 'candidate'
+}
+async function saveCandidate() {
+  if (candidate.busy || !candidate.checked) return
+  candidate.busy = true
+  try {
+    const result = await backendApi.createKnowledgeCandidate(candidate.ticket.id, candidate.id, candidate.solution.trim())
+    modal.value = ''
+    await savedDraftsIfManager(result)
+  } catch (error) { toast(error.message) }
+  finally { candidate.busy = false }
+}
+function savedDraftsIfManager(result) {
+  if (isManager.value) return savedDrafts([result])
+  toast('已提交内部知识候选，等待管理层审核')
+}
 function openAssign(ticket = current.value?.ticket) {
   if (!ticket) return toast('请先由客服确认创建工单')
   if (!isAgent.value) return toast('当前角色没有工单分派权限')
@@ -607,7 +627,7 @@ refreshBackendState()
           <section class="metrics-grid"><article class="metric-card"><div class="metric-top"><span>演示会话</span></div><div class="metric-value">{{ conversations.length }}</div><div class="metric-foot">本批次固定场景</div></article><article class="metric-card"><div class="metric-top"><span>自动回复</span></div><div class="metric-value">{{ autoReplyCount }}</div><div class="metric-foot">成功写入 Mock 对话</div></article><article class="metric-card"><div class="metric-top"><span>人工接管</span></div><div class="metric-value">{{ takeoverCount }}</div><div class="metric-foot">客服明确接管</div></article><article class="metric-card"><div class="metric-top"><span>本轮新建工单</span></div><div class="metric-value">{{ createdTicketCount }}</div><div class="metric-foot">须客服确认创建</div></article></section>
           <section class="panel module-card"><div class="panel-header"><div><h2>本批次演示路径</h2><span class="subtle-text">不代表企业实际经营数据</span></div></div><div class="module-list"><button v-for="item in conversations" :key="item.id" class="module-row" @click="selectConversation(item.id); activeView = 'inbox'"><span class="scenario-pill">{{ item.scenarioId }}</span><span>{{ item.preview }}</span><span class="status-chip" :class="item.route === 'review' ? 'warning' : 'success'">{{ item.route === 'review' ? '客服审核' : 'Mock 回复' }}</span></button></div></section>
         </template>
-        <template v-else-if="activeView === 'tickets'"><section class="panel module-card"><div class="panel-header"><div><h2>工单列表</h2><span class="subtle-text">{{ isAgent || isManager ? '正式工单只在客服确认后创建' : '只显示分派给本人的工单' }} · {{ visibleTickets.length }} 条</span></div><button class="button button-primary" v-if="isAgent && current" @click="activeView = 'inbox'; openTicketDraft()">从当前会话创建草稿</button></div><div class="list-filters"><input v-model="ticketSearch" class="module-search" type="search" aria-label="搜索工单" placeholder="搜索工单号、标题、客户或负责人" /><select v-model="ticketStatusFilter" aria-label="按工单状态筛选"><option value="all">全部状态</option><option value="pending">待处理</option><option value="assigned">已分派</option><option value="in_progress">处理中</option><option value="awaiting_customer">等待客户</option><option value="resolved">已解决</option><option value="closed">已关闭</option></select></div><div class="ticket-table ticket-table-wide"><div class="ticket-row ticket-head"><span>工单</span><span>客户</span><span>负责人</span><span>状态</span><span>来源</span><span>操作</span></div><div v-for="ticket in visibleTickets" :key="ticket.id" class="ticket-row"><span><b>{{ ticket.id }}</b><small>{{ ticket.title }}</small><small v-if="ticket.description">{{ ticket.description }}</small></span><span>{{ template.customers.find((item) => item.id === ticket.customer_id)?.name || ticket.customer_id }}</span><span>{{ ticketAssignee(ticket.assigned_to || ticket.assignee_id) }}</span><span><span class="status-chip" :class="ticket.status === 'closed' || ticket.status === 'resolved' ? 'success' : 'warning'">{{ ticketStatus(ticket.status) }}</span></span><span>AI 生成 / Mock</span><span><button v-if="!isAgent && !isManager && ticket.status === 'assigned'" class="text-button primary" @click="processTicket(ticket, 'accept')">接受工单</button><button v-else-if="!isManager && ['in_progress', 'awaiting_customer'].includes(ticket.status)" class="text-button primary" @click="processTicket(ticket, 'resolve')">标记解决</button><button v-else-if="isAgent && ticket.status === 'resolved'" class="text-button primary" @click="processTicket(ticket, 'close')">关闭工单</button><button v-else-if="ticket.status === 'pending' && isAgent" class="text-button primary" @click="openAssign(ticket)">分派</button><span v-else class="subtle-text">—</span></span></div><div v-if="visibleTickets.length === 0" class="empty-note">没有匹配的工单，请更换搜索词或状态筛选。</div></div></section></template>
+        <template v-else-if="activeView === 'tickets'"><section class="panel module-card"><div class="panel-header"><div><h2>工单列表</h2><span class="subtle-text">{{ isAgent || isManager ? '正式工单只在客服确认后创建' : '只显示分派给本人的工单' }} · {{ visibleTickets.length }} 条</span></div><button class="button button-primary" v-if="isAgent && current" @click="activeView = 'inbox'; openTicketDraft()">从当前会话创建草稿</button></div><div class="list-filters"><input v-model="ticketSearch" class="module-search" type="search" aria-label="搜索工单" placeholder="搜索工单号、标题、客户或负责人" /><select v-model="ticketStatusFilter" aria-label="按工单状态筛选"><option value="all">全部状态</option><option value="pending">待处理</option><option value="assigned">已分派</option><option value="in_progress">处理中</option><option value="awaiting_customer">等待客户</option><option value="resolved">已解决</option><option value="closed">已关闭</option></select></div><div class="ticket-table ticket-table-wide"><div class="ticket-row ticket-head"><span>工单</span><span>客户</span><span>负责人</span><span>状态</span><span>来源</span><span>操作</span></div><div v-for="ticket in visibleTickets" :key="ticket.id" class="ticket-row"><span><b>{{ ticket.id }}</b><button v-if="['resolved','closed'].includes(ticket.status)" class="text-button primary" @click="openCandidate(ticket)">提交知识候选</button><small>{{ ticket.title }}</small><small v-if="ticket.description">{{ ticket.description }}</small></span><span>{{ template.customers.find((item) => item.id === ticket.customer_id)?.name || ticket.customer_id }}</span><span>{{ ticketAssignee(ticket.assigned_to || ticket.assignee_id) }}</span><span><span class="status-chip" :class="ticket.status === 'closed' || ticket.status === 'resolved' ? 'success' : 'warning'">{{ ticketStatus(ticket.status) }}</span></span><span>AI 生成 / Mock</span><span><button v-if="!isAgent && !isManager && ticket.status === 'assigned'" class="text-button primary" @click="processTicket(ticket, 'accept')">接受工单</button><button v-else-if="!isManager && ['in_progress', 'awaiting_customer'].includes(ticket.status)" class="text-button primary" @click="processTicket(ticket, 'resolve')">标记解决</button><button v-else-if="isAgent && ticket.status === 'resolved'" class="text-button primary" @click="processTicket(ticket, 'close')">关闭工单</button><button v-else-if="ticket.status === 'pending' && isAgent" class="text-button primary" @click="openAssign(ticket)">分派</button><span v-else class="subtle-text">—</span></span></div><div v-if="visibleTickets.length === 0" class="empty-note">没有匹配的工单，请更换搜索词或状态筛选。</div></div></section></template>
         <template v-else-if="activeView === 'knowledge'">
           <KnowledgeImport v-if="can('knowledge:publish')" :batch-id="me.batch_id" :documents="template.knowledge"
             :drafts="knowledgeDrafts" @saved="savedDrafts" />
@@ -620,7 +640,7 @@ refreshBackendState()
                 <span class="scenario-pill">{{ doc.id }}@{{ doc.version }}</span>
                 <h3>{{ doc.title }}</h3><p tabindex="0">{{ doc.body }}</p>
                 <div>
-                  <small>{{ doc.imported ? '文件导入' : 'AI 生成示例' }} · {{ doc.visibility === 'internal' ? '内部草稿' : '公开草稿' }}</small>
+                  <small>{{ doc.source_ticket_id ? '工单经验 · ' + doc.source_ticket_id : doc.imported ? '文件导入' : '模拟知识' }} · {{ doc.visibility === 'internal' ? '内部草稿' : '公开草稿' }}</small>
                   <button class="button button-secondary" @click="reviewDraft(doc)">审核发布</button>
                 </div>
               </article>
@@ -636,7 +656,7 @@ refreshBackendState()
                 <div><span class="scenario-pill">{{ doc.id }}@{{ doc.version }}</span><span class="status-chip success">已发布</span></div>
                 <h3>{{ doc.title }}</h3>
                 <p tabindex="0">{{ doc.body }}</p>
-                <div class="knowledge-card-actions"><small>{{ doc.visibility === 'internal' ? '内部可见' : '公开知识' }} · {{ doc.imported ? '文件导入' : 'AI 生成示例' }}</small><button v-if="isManager" class="button button-secondary" @click="disableKnowledge(doc)">停用版本</button></div>
+                <div class="knowledge-card-actions"><small>{{ doc.visibility === 'internal' ? '内部可见' : '公开知识' }} · {{ doc.source_ticket_id ? '工单经验 · ' + doc.source_ticket_id : doc.imported ? '文件导入' : '模拟知识' }}</small><button v-if="isManager" class="button button-secondary" @click="disableKnowledge(doc)">停用版本</button></div>
               </article>
             </div>
             <p v-if="backendReady && !publishedKnowledge.length" class="empty-note">没有符合条件的已发布知识。</p>
@@ -692,6 +712,13 @@ refreshBackendState()
         </footer>
       </section>
       <section v-else-if="modal === 'send'" class="modal" role="dialog" aria-modal="true"><header class="modal-header"><div><span class="eyebrow">SEND CONFIRMATION</span><h2>确认发送这条回复</h2></div><button class="icon-button" @click="modal = ''">×</button></header><div class="modal-body"><p class="confirm-copy">确认后会将当前文本写入当前批次的模拟对话。没有真实渠道发送。</p><blockquote>{{ modalText }}</blockquote><p class="module-disclaimer">请确认内容没有未经核实的质量结论、交期承诺或赔付承诺。</p></div><footer class="modal-footer"><button class="button button-secondary" @click="modal = ''">返回修改</button><button class="button button-primary" @click="confirmSend">确认发送</button></footer></section>
+      <section v-else-if="modal === 'candidate'" class="modal" role="dialog" aria-modal="true">
+        <header class="modal-header"><h2>提交内部知识候选</h2></header>
+        <div class="modal-body"><label>解决方案<textarea v-model="candidate.solution" rows="5" maxlength="3000" placeholder="概括排查步骤和处理结论，移除客户信息和订单号"></textarea></label>
+          <label><input type="checkbox" v-model="candidate.checked">我已核对并脱敏，提交后由管理层审核</label></div>
+        <footer class="modal-footer"><button class="button" @click="modal = ''">取消</button>
+          <button class="button button-primary" :disabled="candidate.busy || !candidate.checked || candidate.solution.trim().length < 4" @click="saveCandidate">提交候选</button></footer>
+      </section>
       <section v-else-if="modal === 'ticket'" class="modal" role="dialog" aria-modal="true"><header class="modal-header"><div><span class="eyebrow">TICKET DRAFT</span><h2>{{ ticketForm.draftId ? `编辑工单草稿 v${ticketForm.baseVersion}` : '保存工单草稿' }}</h2></div><button class="icon-button" @click="modal = ''">×</button></header><div class="modal-body"><label>工单标题<input v-model="ticketForm.title" /></label><label>问题描述<textarea v-model="ticketForm.note" rows="4"></textarea></label><label>建议优先级<select v-model="ticketForm.priority"><option value="normal">普通</option><option value="high">高</option><option value="urgent">紧急</option></select></label><p class="module-disclaimer">保存后仍是草稿。下一步需要客服单独确认创建，之后再单独分派。</p></div><footer class="modal-footer"><button class="button button-secondary" @click="modal = ''">取消</button><button class="button button-primary" @click="saveTicketDraft">保存草稿</button></footer></section>
       <section v-else-if="modal === 'assign'" class="modal" role="dialog" aria-modal="true"><header class="modal-header"><div><span class="eyebrow">ASSIGN TICKET</span><h2>单独分派工单</h2></div><button class="icon-button" @click="modal = ''">×</button></header><div class="modal-body"><p>工单 {{ modalText }} 已由客服确认创建。请选择协作负责人。</p><label>负责人<select v-model="assignTo"><option v-for="user in template.users" :key="user.id" :value="user.id">{{ roles[user.role] }} · {{ user.display_name }}</option></select></label></div><footer class="modal-footer"><button class="button button-secondary" @click="modal = ''">取消</button><button class="button button-primary" @click="confirmAssign">确认分派</button></footer></section>
       <section v-else-if="modal === 'trace'" class="modal trace-modal" role="dialog" aria-modal="true" aria-labelledby="trace-title" @keydown.esc="modal = ''">

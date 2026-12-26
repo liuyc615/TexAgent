@@ -83,13 +83,6 @@ def conversations(
 def conversation_detail(batch_id: UUID, conversation_id: str, actor: Actor = Depends(require("conversation:read")), db: Session = Depends(get_db)) -> dict:
     row = conversation_for(db, actor, conversation_id)
     latest_run = db.scalar(select(AiRun).where(AiRun.batch_id == batch_id, AiRun.conversation_id == conversation_id).order_by(AiRun.created_at.desc()).limit(1))
-    draft = db.scalar(select(TicketDraft).where(
-        TicketDraft.batch_id == batch_id, TicketDraft.conversation_id == conversation_id,
-    ).order_by(TicketDraft.updated_at.desc()).limit(1))
-    draft_version = db.scalar(select(TicketDraftVersion).where(
-        TicketDraftVersion.batch_id == batch_id, TicketDraftVersion.draft_id == draft.id,
-        TicketDraftVersion.version == draft.current_version,
-    )) if draft else None
     return {
         "conversation_id": row.id,
         "customer_id": row.customer_id,
@@ -139,6 +132,13 @@ def conversation_context(batch_id: UUID, conversation_id: str, actor: Actor = De
     customer = db.get(Customer, (batch_id, conv.customer_id)) if conv.customer_id else None
     orders = db.execute(select(CustomerOrder, Product).join(Product, (Product.batch_id == CustomerOrder.batch_id) & (Product.id == CustomerOrder.product_id)).where(CustomerOrder.batch_id == batch_id, CustomerOrder.customer_id == conv.customer_id)).all()
     latest_run = db.scalar(select(AiRun).where(AiRun.batch_id == batch_id, AiRun.conversation_id == conversation_id).order_by(AiRun.created_at.desc()).limit(1))
+    draft = db.scalar(select(TicketDraft).where(
+        TicketDraft.batch_id == batch_id, TicketDraft.conversation_id == conversation_id, TicketDraft.status == "draft",
+    ).order_by(TicketDraft.updated_at.desc()).limit(1))
+    draft_version = db.scalar(select(TicketDraftVersion).where(
+        TicketDraftVersion.batch_id == batch_id, TicketDraftVersion.draft_id == draft.id,
+        TicketDraftVersion.version == draft.current_version,
+    )) if draft else None
     return {"conversation_id": conv.id, "contact": ({"id": contact.id, "display_name": contact.display_name} if contact else None), "customer": ({"customer_id": customer.id, "name": customer.name, "tier": customer.tier} if customer else None),
         "orders": [{"order_id": o.id, "product_id": o.product_id, "product_name": p.name, "color_code": o.color_code, "quantity_m": o.quantity_m, "stage": o.stage, "estimated_date": o.estimated_date} for o, p in orders],
         "latest_run": visible_run(actor, latest_run) if latest_run else None,
@@ -386,6 +386,8 @@ def knowledge_drafts(batch_id: UUID, actor: Actor = Depends(require("knowledge:p
             KnowledgeVersion.valid_to.is_(None) | (KnowledgeVersion.valid_to >= actor.batch.initial_time)))
     return {"items": [{"id": doc.id, "title": doc.title, "body": version.body, "version": version.version,
                        "visibility": version.visibility, "product_id": version.product_id,
+                       "category": version.category, "source_type": version.source_type,
+                       "source_ticket_id": version.source_ticket_id,
                        "imported": imported is not None} for version, doc, imported in rows]}
 
 
@@ -401,6 +403,8 @@ def publish(batch_id: UUID, document_id: str, version: int, actor: Actor = Depen
     if (row.status != "draft" or row.valid_from > actor.batch.initial_time
             or (row.valid_to and row.valid_to < actor.batch.initial_time)):
         raise HTTPException(409, {"code": "INVALID_VERSION", "message": "只能发布有效期内的草稿"})
+    if row.source_type == "ticket" and visibility == "public":
+        raise HTTPException(409, {"code":"INTERNAL_ONLY", "message":"工单经验仅供内部参考"})
     chunks = list(db.scalars(select(KnowledgeChunk).where(
         KnowledgeChunk.batch_id == batch_id, KnowledgeChunk.version_id == row.id,
     ).order_by(KnowledgeChunk.ordinal)))
