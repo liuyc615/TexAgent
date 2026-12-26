@@ -303,6 +303,32 @@ class DeepSeekDatabaseTests(unittest.TestCase):
         self.assertEqual(accepted.status_code, 200, accepted.text)
         events = self.client.get(prefix + f"/tickets/{ticket_id}").json()["events"]
         self.assertEqual([event["event_type"] for event in events], ["created", "assigned", "ticket_accept"])
+        ticket_detail = self.client.get(prefix + f"/tickets/{ticket_id}").json()
+        original_due = ticket_detail["sla_due_at"]
+        for action, note, evidence in [
+            ("request_confirmation", "已向客户反馈处理方案。", ["MSG-CUSTOMER-1"]),
+            ("customer_object", "客户要求补充核对。", ["MSG-CUSTOMER-2"]),
+            ("request_confirmation", "补充核对后再次反馈。", ["MSG-CUSTOMER-3"]),
+            ("customer_confirm", "客户确认处理完成。", ["MSG-CUSTOMER-4"]),
+        ]:
+            transitioned = self.client.post(prefix + f"/tickets/{ticket_id}:transition", json={
+                "action_id": str(uuid4()), "expected_version": ticket_detail["row_version"],
+                "action": action, "note": note, "evidence_refs": evidence,
+            })
+            self.assertEqual(transitioned.status_code, 200, transitioned.text)
+            ticket_detail = self.client.get(prefix + f"/tickets/{ticket_id}").json()
+        self.assertEqual(ticket_detail["status"], "resolved")
+        self.assertEqual(ticket_detail["sla_due_at"], original_due)
+        missing_closure = self.client.post(prefix + f"/tickets/{ticket_id}:transition", json={
+            "action_id": str(uuid4()), "expected_version": ticket_detail["row_version"], "action": "close",
+        })
+        self.assertEqual(missing_closure.status_code, 409)
+        closed = self.client.post(prefix + f"/tickets/{ticket_id}:transition", json={
+            "action_id": str(uuid4()), "expected_version": ticket_detail["row_version"], "action": "close",
+            "note": "客服已确认客户认可处理方案。", "evidence_refs": ["MSG-CUSTOMER-4"],
+        })
+        self.assertEqual(closed.status_code, 200, closed.text)
+        self.assertEqual(closed.json()["status"], "closed")
 
     def test_human_takeover_stops_further_cloud_calls(self):
         batch = self.batch()

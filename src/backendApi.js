@@ -127,11 +127,11 @@ export const backendApi = {
       body: JSON.stringify({ action_id: actionId, assignee_id: assigneeId, role, expected_version: expectedVersion }),
     })
   },
-  async transitionTicket(ticketId, actionId, expectedVersion, action, note = '') {
+  async transitionTicket(ticketId, actionId, expectedVersion, action, note = '', evidenceRefs = []) {
     const batchId = this.ensureBatch()
     return request(`/batches/${batchId}/tickets/${ticketId}:transition`, {
       method: 'POST',
-      body: JSON.stringify({ action_id: actionId, expected_version: expectedVersion, action, note: note || undefined, evidence_refs: [] }),
+      body: JSON.stringify({ action_id: actionId, expected_version: expectedVersion, action, note: note || undefined, evidence_refs: evidenceRefs }),
     })
   },
   async createKnowledgeCandidate(ticketId, actionId, solution) {

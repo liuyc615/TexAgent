@@ -501,13 +501,17 @@ def transition_ticket(batch_id: UUID, ticket_id: str, body: TicketTransitionRequ
         return {"ticket_id": ticket.id, "status": ticket.status, "row_version": ticket.row_version, "duplicate": True}
     if body.action == "close" and actor.user.role != "agent":
         raise HTTPException(403, {"code": "CLOSE_FORBIDDEN", "message": "只有负责客服可以关闭工单"})
+    if body.action == "close" and (not body.note or not body.evidence_refs):
+        raise HTTPException(409, {"code": "CLOSURE_EVIDENCE_REQUIRED", "message": "关闭工单需要处理结论和反馈依据"})
     if ticket.row_version != body.expected_version:
         raise HTTPException(409, detail={"code": "TICKET_VERSION_CONFLICT", "message": "工单已更新，请刷新后重试"})
     transitions = {
         "accept": {"assigned": "in_progress"},
         "request_confirmation": {"in_progress": "awaiting_customer"},
         "return_to_progress": {"awaiting_customer": "in_progress"},
-        "resolve": {"in_progress": "resolved", "awaiting_customer": "resolved"},
+        "resolve": {"in_progress": "resolved"},
+        "customer_confirm": {"awaiting_customer": "resolved"},
+        "customer_object": {"awaiting_customer": "in_progress"},
         "close": {"resolved": "closed"},
         "note": {"pending": "pending", "assigned": "assigned", "in_progress": "in_progress", "awaiting_customer": "awaiting_customer", "resolved": "resolved", "closed": "closed"},
     }
