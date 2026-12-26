@@ -137,6 +137,12 @@ def takeover(batch_id: UUID, conversation_id: str, body: TakeoverRequest, actor:
     existing = _action(actor, db, "takeover", body.action_id, action_payload)
     if existing and existing.resource_id != "pending":
         return {"conversation_id": conversation.id, "owner_mode": "human_copilot", "status": "agent_processing", "current_message_version": conversation.current_message_version, "duplicate": True}
+    stale_runs = db.scalars(select(AiRun).where(
+        AiRun.batch_id == batch_id, AiRun.conversation_id == conversation.id,
+        AiRun.state == "waiting_review", AiRun.reply_draft.is_not(None),
+    ).with_for_update()).all()
+    for stale_run in stale_runs:
+        stale_run.state = "invalidated"
     conversation.owner_mode = "human_copilot"
     conversation.status = "agent_processing"
     conversation.assignee_id = actor.user.id

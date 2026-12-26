@@ -747,6 +747,42 @@ class DeepSeekDatabaseTests(unittest.TestCase):
         self.assertEqual(datetime.fromisoformat(refreshed["sla_due_at"].replace("Z", "+00:00")), due_at)
         self.assertEqual(refreshed["events"][-1]["details"]["previous_priority"], "normal")
 
+    def test_takeover_invalidates_old_pending_reply_draft(self):
+        batch = self.batch()
+        batch_id = batch["batch_id"]
+        now = self.db.get(DemoBatch, batch_id).clock_now
+        identity = self.db.scalar(select(ContactIdentity).where(
+            ContactIdentity.batch_id == batch_id, ContactIdentity.channel == "web",
+            ContactIdentity.account == "WEB-DEMO", ContactIdentity.external_id == "web-C01",
+        ))
+        conversation_id, message_id, run_id = "CV-takeover-stale", "MSG-takeover-stale", "RUN-takeover-stale"
+        self.db.add(Conversation(batch_id=batch_id, id=conversation_id, customer_id="C01", contact_id=identity.contact_id,
+                                 channel="web", channel_account="WEB-DEMO", status="pending_agent",
+                                 owner_mode="pending_takeover", current_message_version=1, last_message_at=now))
+        self.db.flush()
+        self.db.add(Message(batch_id=batch_id, id=message_id, conversation_id=conversation_id, channel="web",
+                            channel_account="WEB-DEMO", source_message_id="takeover-stale-in", direction="inbound",
+                            status="received", content="待审消息", attachment_refs=[], created_at=now))
+        self.db.flush()
+        run = AiRun(batch_id=batch_id, id=run_id, trace_id="TR-takeover-stale", conversation_id=conversation_id,
+                    message_id=message_id, intent="quality", additional_intents=[], entities={}, route="review",
+                    risk_level="high", required_queries=[], evidence_refs=[], staff_evidence_refs=[],
+                    state="waiting_review", reply_draft="待审回复", reply_draft_version=1,
+                    model_mode="mock", model_metadata={})
+        self.db.add(run)
+        self.db.commit()
+        takeover = self.client.post(f"/api/v1/batches/{batch_id}/conversations/{conversation_id}/takeover", json={
+            "action_id": "takeover-stale-1", "expected_version": 1, "reason": "客服接管重新核对",
+        })
+        self.assertEqual(takeover.status_code, 200, takeover.text)
+        self.assertEqual(run.state, "invalidated")
+        rejected = self.client.post(f"/api/v1/batches/{batch_id}/runs/{run_id}:send", json={
+            "action_id": "takeover-stale-send", "confirm": True, "conversation_version": 1,
+            "expected_draft_version": 1, "body": "待审回复",
+        })
+        self.assertEqual(rejected.status_code, 409, rejected.text)
+        self.assertIn("DRAFT_INVALIDATED", rejected.text)
+
 
 if __name__ == "__main__":
     unittest.main()
