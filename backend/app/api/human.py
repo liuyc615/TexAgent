@@ -17,7 +17,7 @@ from app.db.session import get_db
 from app.dependencies.auth import Actor, current_actor, require
 from app.services.authorization import conversation_for, ticket_for_update, ticket_filter
 from app.schemas import (
-    WorkspaceChange, ActionConfirmRequest, CopilotToggleRequest, TakeoverRequest, TicketAssignRequest,
+    WorkspaceChange, DeliveryReceiptRequest, ActionConfirmRequest, CopilotToggleRequest, TakeoverRequest, TicketAssignRequest,
     TicketConfirmRequest, TicketDraftConfirmRequest, TicketDraftCreateRequest,
     TicketDraftVersionRequest, TicketKnowledgeCandidateRequest, TicketTransitionRequest,
 )
@@ -619,6 +619,48 @@ def update_workspace(batch_id: UUID, body: WorkspaceChange, actor: Actor = Depen
            details={"previous": previous, "new": policy, "minutes": body.advance_minutes})
     db.commit()
     return {"workspace": policy, "clock_now": now, "duplicate": False}
+
+
+@router.post("/batches/{batch_id}/messages/{message_id}:receipt", summary="核对模拟渠道发送回执")
+def delivery_receipt(batch_id: UUID, message_id: str, body: DeliveryReceiptRequest,
+                     actor: Actor = Depends(require("message:send")), db: Session = Depends(get_db)) -> dict:
+    message = db.scalar(select(Message).where(
+        Message.batch_id == batch_id, Message.id == message_id,
+        Message.direction == "outbound",
+    ).with_for_update())
+    if not message:
+        raise HTTPException(404, detail={"code": "OUTBOUND_MESSAGE_NOT_FOUND", "message": "出站消息不存在"})
+    conversation = conversation_for(db, actor, message.conversation_id, lock=True)
+    if message.status == "sent":
+        return {"message_id": message.id, "status": message.status, "duplicate": True}
+    if message.status not in {"unknown", "processing"}:
+        raise HTTPException(409, detail={"code": "RECEIPT_NOT_PENDING", "message": "当前消息没有待核对的发送结果"})
+    existing = _action(actor, db, "delivery_receipt", body.action_id,
+                       {"message_id": message_id, **body.model_dump()})
+    if existing and existing.resource_id != "pending":
+        return {"message_id": message.id, "status": message.status, "duplicate": True}
+    message.status = body.status
+    run = db.scalar(select(AiRun).where(
+        AiRun.batch_id == batch_id, AiRun.conversation_id == conversation.id,
+        AiRun.id == message.id.removesuffix("-AI"),
+    ))
+    if run:
+        run.state = "succeeded" if body.status == "sent" else "failed" if body.status == "failed" else "waiting_review"
+    if body.status == "sent":
+        conversation.status = "waiting_customer"
+    elif body.status == "failed":
+        conversation.status = "pending_agent"
+    record = db.scalar(select(IdempotencyRecord).where(
+        IdempotencyRecord.operation == _operation(actor, "delivery_receipt"),
+        IdempotencyRecord.key == body.action_id,
+    ))
+    if record:
+        record.resource_id = message.id
+    _audit(db, batch_id=batch_id, action_id=body.action_id, actor=actor,
+           action_type="delivery_receipt", resource_type="message", resource_id=message.id,
+           result="succeeded", details={"status": body.status, "external_message_id": body.external_message_id})
+    db.commit()
+    return {"message_id": message.id, "status": message.status, "duplicate": False}
 
 
 @router.get("/batches/{batch_id}/notifications", summary="授权范围内的工单提醒")

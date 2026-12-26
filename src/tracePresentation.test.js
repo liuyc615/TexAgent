@@ -82,3 +82,8 @@ test('keeps internal references labeled as staff-only in the evidence presentati
   assert.equal(trace.evidence[0].visibility, 'internal')
   assert.equal(trace.evidence[0].adopted, false)
 })
+
+test('shows unknown delivery receipts as pending reconciliation', () => {
+  const event = presentTraceEvent({ node: 'mock_send', status: 'failed', input: {}, output: { send_status: 'unknown' }, duration_ms: 1 })
+  assert.equal(event.summary, '发送结果待核对')
+})

@@ -59,6 +59,7 @@ class DemoBatch(Base):
     def policy(self):
         return {"normal_hours": 24, "high_hours": 4, "auto_paused": False,
                 "suggest_only": False, "auto_intents": ["stock", "spec", "greeting", "order"],
+                "receipt_mode": "success",
                 "version": 1, **(self.configuration or {}).get("workspace", {})}
 
 

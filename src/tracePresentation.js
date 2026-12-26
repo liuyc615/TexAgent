@@ -113,7 +113,7 @@ function describeNode(node, input, output) {
     case 'copilot_suggest':
       return '仅客服可见，未自动发送'
     case 'mock_send':
-      return '已写入模拟出站消息'
+      return output.send_status === 'unknown' ? '发送结果待核对' : output.send_status === 'failed' ? '模拟发送失败，保留待处理记录' : '已写入模拟出站消息'
     default:
       return '查看节点详情'
   }

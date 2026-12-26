@@ -2880,6 +2880,75 @@
         }
       }
     },
+    "/api/v1/batches/{batch_id}/messages/{message_id}:receipt": {
+      "post": {
+        "tags": [
+          "Human workflow"
+        ],
+        "summary": "核对模拟渠道发送回执",
+        "operationId": "delivery_receipt_api_v1_batches__batch_id__messages__message_id__receipt_post",
+        "security": [
+          {
+            "Session": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "batch_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "title": "Batch Id"
+            }
+          },
+          {
+            "name": "message_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Message Id"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/DeliveryReceiptRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "additionalProperties": true,
+                  "title": "Response Delivery Receipt Api V1 Batches  Batch Id  Messages  Message Id  Receipt Post"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/batches/{batch_id}/notifications": {
       "get": {
         "tags": [
@@ -3396,6 +3465,44 @@
           "purpose"
         ],
         "title": "CreateBatchRequest"
+      },
+      "DeliveryReceiptRequest": {
+        "properties": {
+          "action_id": {
+            "type": "string",
+            "maxLength": 100,
+            "minLength": 1,
+            "title": "Action Id"
+          },
+          "status": {
+            "type": "string",
+            "enum": [
+              "sent",
+              "failed",
+              "unknown"
+            ],
+            "title": "Status"
+          },
+          "external_message_id": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 200
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "External Message Id"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "action_id",
+          "status"
+        ],
+        "title": "DeliveryReceiptRequest"
       },
       "DemoLogin": {
         "properties": {
@@ -4850,6 +4957,22 @@
               }
             ],
             "title": "Auto Intents"
+          },
+          "receipt_mode": {
+            "anyOf": [
+              {
+                "type": "string",
+                "enum": [
+                  "success",
+                  "unknown",
+                  "failed"
+                ]
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Receipt Mode"
           }
         },
         "additionalProperties": false,

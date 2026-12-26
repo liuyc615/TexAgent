@@ -277,3 +277,10 @@ class WorkspaceChange(StrictRequest):
     suggest_only: bool | None = None
     auto_paused: bool | None = None
     auto_intents: list[Literal["stock", "spec", "greeting", "order"]] | None = None
+    receipt_mode: Literal["success", "unknown", "failed"] | None = None
+
+
+class DeliveryReceiptRequest(StrictRequest):
+    action_id: str = Field(min_length=1, max_length=100)
+    status: Literal["sent", "failed", "unknown"]
+    external_message_id: str | None = Field(default=None, max_length=200)

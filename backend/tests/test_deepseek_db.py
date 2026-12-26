@@ -432,6 +432,34 @@ class DeepSeekDatabaseTests(unittest.TestCase):
         policy_event = next(event for event in trace["events"] if event["node"] == "policy_check")
         self.assertEqual(policy_event["output"]["reason_code"], "AUTO_PAUSED")
 
+    def test_unknown_delivery_receipt_requires_reconciliation_before_sent(self):
+        batch = self.batch()
+        prefix = f"/api/v1/batches/{batch['batch_id']}"
+        configured = self.manager.post(prefix + "/workspace", json={
+            "action_id": str(uuid4()), "expected_version": 1, "receipt_mode": "unknown",
+        })
+        self.assertEqual(configured.status_code, 200, configured.text)
+        result = self.ingest(batch, text="您好，第一次来咨询。")
+        self.assertEqual(result["ai_run"]["route"], "auto")
+        self.assertEqual(result["ai_run"]["state"], "waiting_review")
+        timeline = self.client.get(prefix + f"/conversations/{result['conversation_id']}/messages").json()
+        outbound = [item for item in timeline["items"] if item["direction"] == "outbound"]
+        self.assertEqual(len(outbound), 1)
+        self.assertEqual(outbound[0]["status"], "unknown")
+        message_id = outbound[0]["message_id"]
+        receipt = self.client.post(prefix + f"/messages/{message_id}:receipt", json={
+            "action_id": str(uuid4()), "status": "sent", "external_message_id": "MOCK-ACK-1",
+        })
+        self.assertEqual(receipt.status_code, 200, receipt.text)
+        self.assertEqual(receipt.json()["status"], "sent")
+        again = self.client.post(prefix + f"/messages/{message_id}:receipt", json={
+            "action_id": str(uuid4()), "status": "sent",
+        })
+        self.assertEqual(again.status_code, 200)
+        self.assertTrue(again.json()["duplicate"])
+        final = self.client.get(prefix + f"/conversations/{result['conversation_id']}/messages").json()
+        self.assertEqual(len([item for item in final["items"] if item["direction"] == "outbound"]), 1)
+
     def test_selected_frontend_conversation_is_respected(self):
         batch = self.batch(purpose="demo")
         response = self.ingest(batch, text="JX-220 色号 19-4024 还有多少库存？", conversation_id="V02", channel="wecom")

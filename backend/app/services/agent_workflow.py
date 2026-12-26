@@ -61,6 +61,18 @@ PRODUCT_ALIASES = {
 }
 
 
+def _batch_clock(batch):
+    return getattr(batch, "clock_now", batch.initial_time)
+
+
+def _batch_policy(batch):
+    return getattr(batch, "policy", {
+        "auto_paused": False, "suggest_only": False,
+        "auto_intents": ["stock", "spec", "greeting", "order"],
+        "receipt_mode": "success",
+    })
+
+
 def _entities(text: str) -> dict[str, str]:
     found: dict[str, str] = {}
     product = re.search(r"(?<![A-Za-z0-9-])JX-\d{3}(?![A-Za-z0-9-])", text, re.IGNORECASE)
@@ -311,7 +323,7 @@ def build_workflow(db: Session):
                     result: dict[str, object] = {"kind": "stock", "status": "not_found"}
                 elif batch.configuration.get("evaluation_fault") == "stock_timeout":
                     result = {"kind": "stock", "status": "timeout"}
-                elif row.updated_at < batch.clock_now - timedelta(minutes=max_age):
+                elif row.updated_at < _batch_clock(batch) - timedelta(minutes=max_age):
                     result = {"kind": "stock", "status": "stale"}
                 else:
                     updated_at = row.updated_at.astimezone(ZoneInfo(batch.timezone))
@@ -628,7 +640,7 @@ def run_message(db: Session, batch: DemoBatch, message: Message, conversation: C
     }
     result = build_workflow(db).invoke(state)
     route_name = result["route"]
-    policy = batch.policy
+    policy = _batch_policy(batch)
     policy_reason = None
     if route_name in {"auto", "clarify"}:
         if policy.get("auto_paused"):
@@ -711,10 +723,12 @@ def run_message(db: Session, batch: DemoBatch, message: Message, conversation: C
     elif route_name in {"auto", "clarify"} and run.reply_draft:
         send_started = time.perf_counter()
         outbound_id = f"{run_id}-AI"
+        receipt_mode = policy.get("receipt_mode", "success")
+        outbound_status = "sent" if receipt_mode == "success" else receipt_mode
         outbound = Message(
             batch_id=batch.id, id=outbound_id, conversation_id=conversation.id,
             channel=conversation.channel, channel_account=conversation.channel_account,
-            source_message_id=None, direction="outbound", status="sent",
+            source_message_id=None, direction="outbound", status=outbound_status,
             content=run.reply_draft, attachment_refs=[],
             created_at=message.created_at + timedelta(microseconds=1),
         )
@@ -724,11 +738,17 @@ def run_message(db: Session, batch: DemoBatch, message: Message, conversation: C
         db.add(TraceEvent(
             batch_id=batch.id, id=f"{run_id}-mock-send", run_id=run_id,
             sequence_no=len(result["trace_events"]) + 1, node="mock_send",
-            status="succeeded", input_summary={"route": route_name},
-            output_summary={"outbound_message_id": outbound_id, "channel_mode": "mock", "_duration_us": send_us},
+            status="succeeded" if outbound_status == "sent" else "failed",
+            input_summary={"route": route_name},
+            output_summary={"outbound_message_id": outbound_id, "channel_mode": "mock",
+                            "send_status": outbound_status, "_duration_us": send_us},
             duration_ms=round(send_us / 1000),
         ))
-        conversation.status = "waiting_customer"
+        if outbound_status == "sent":
+            conversation.status = "waiting_customer"
+        else:
+            run.state = "waiting_review" if outbound_status == "unknown" else "failed"
+            conversation.status = "pending_agent"
     run.duration_ms = max(0, round((time.perf_counter() - started) * 1000))
     db.commit()
     db.refresh(run)

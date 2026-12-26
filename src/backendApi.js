@@ -80,6 +80,12 @@ export const backendApi = {
       body: JSON.stringify({ action_id: actionId, confirm: true, conversation_version: conversationVersion, body }),
     })
   },
+  async confirmDeliveryReceipt(messageId, actionId, status, externalMessageId = undefined) {
+    const batchId = this.ensureBatch()
+    return request(`/batches/${batchId}/messages/${encodeURIComponent(messageId)}:receipt`, {
+      method: 'POST', body: JSON.stringify({ action_id: actionId, status, external_message_id: externalMessageId }),
+    })
+  },
   async confirmTicket(conversationId, actionId, priority, title, description, customerText, orderId) {
     const batchId = this.ensureBatch()
     return request(`/batches/${batchId}/conversations/${conversationId}/tickets:confirm`, {
