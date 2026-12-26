@@ -74,3 +74,11 @@ test('distinguishes selected draft references from search hits and excludes stal
   assert.equal(trace.stock, undefined)
   assert.match(trace.events[1].summary, /澄清 → 人工审核/)
 })
+
+test('keeps internal references labeled as staff-only in the evidence presentation', () => {
+  const trace = presentTrace({ events: [{ node: 'query', output: { results: [
+    { kind: 'knowledge', status: 'ok', visibility: 'internal', title: '色差处理 SOP', reference: 'K07@3' },
+  ] } }] })
+  assert.equal(trace.evidence[0].visibility, 'internal')
+  assert.equal(trace.evidence[0].adopted, false)
+})

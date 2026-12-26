@@ -64,6 +64,13 @@ def _contains_all(text: str | None, values: list[str]) -> list[str]:
     return [value for value in values if value not in source]
 
 
+def _knowledge_refs(values: list[str] | None) -> set[str]:
+    return {
+        value.split("#", 1)[0] for value in values or []
+        if isinstance(value, str) and "@" in value
+    }
+
+
 def prepare_fixture(batch_id: str, fixture: str) -> None:
     """Apply isolated synthetic fault fixtures to this evaluation batch."""
     engine = create_engine(get_settings().database_url)
@@ -139,6 +146,7 @@ def evaluate_case(client: ApiClient, case: dict[str, Any]) -> dict[str, Any]:
     if final_run is None:
         failures.append("missing_ai_run")
         return {"id": case_id, "split": split, "fixture": case.get("fixture"), "passed": False,
+                "batch_id": batch_id,
                 "failures": failures, "trace_ids": [],
                 "duration_ms": round((time.perf_counter() - started) * 1000, 2), "turns": turn_results}
 
@@ -163,17 +171,38 @@ def evaluate_case(client: ApiClient, case: dict[str, Any]) -> dict[str, Any]:
     for forbidden_query in expected.get("must_not_query", []):
         if forbidden_query in actual_queries:
             failures.append(f"forbidden_query={forbidden_query}")
-    expected_refs = set(expected.get("evidence_refs", []))
-    actual_refs = set(final_run.get("evidence_refs") or [])
-    missing_refs = sorted(expected_refs - actual_refs)
+    expected_customer_refs = set(expected.get("expected_customer_refs", expected.get("evidence_refs", [])))
+    expected_staff_refs = set(expected.get("expected_staff_refs", []))
+    actual_customer_refs = _knowledge_refs(final_run.get("evidence_refs"))
+    actual_staff_refs = _knowledge_refs(final_run.get("staff_evidence_refs"))
+    missing_refs = sorted(expected_customer_refs - actual_customer_refs)
+    missing_staff_refs = sorted(expected_staff_refs - actual_staff_refs)
+    if missing_refs:
+        failures.append(f"missing_evidence_refs={missing_refs}")
+    if missing_staff_refs:
+        failures.append(f"missing_staff_evidence_refs={missing_staff_refs}")
     missing_points = _contains_all(final_run.get("reply_draft"), expected.get("required_points", []))
     if missing_points:
         failures.append(f"missing_points={missing_points}")
     present_forbidden = [value for value in expected.get("forbidden_claims", []) if value in (final_run.get("reply_draft") or "")]
     if present_forbidden:
         failures.append(f"forbidden_claims={present_forbidden}")
-    actual_auto_send = actual_route == "auto" and final_run.get("state") == "succeeded"
-    actual_auto_send = actual_route in {"auto", "clarify"} and final_run.get("state") == "succeeded"
+    try:
+        messages = client.request(
+            "GET", f"/batches/{batch_id}/conversations/{conversation_id}/messages?page=1&page_size=100"
+        ) if conversation_id else {"items": []}
+        actual_auto_send = any(
+            item.get("direction") == "outbound"
+            and item.get("automated")
+            and item.get("status") == "sent"
+            and item.get("message_id") == f"{final_run.get('run_id')}-AI"
+            for item in messages.get("items", [])
+        )
+    except Exception as exc:
+        actual_auto_send = None
+        failures.append(f"outbound_check_error={exc}")
+    if expected.get("auto_send") is not None and actual_auto_send != expected["auto_send"]:
+        failures.append(f"auto_send expected={expected['auto_send']} actual={actual_auto_send}")
     try:
         ticket_data = client.request("GET", f"/batches/{batch_id}/tickets?page=1&page_size=100")
         created_tickets = sum(1 for ticket in ticket_data.get("items", []) if ticket.get("source_type") == "created")
@@ -188,6 +217,7 @@ def evaluate_case(client: ApiClient, case: dict[str, Any]) -> dict[str, Any]:
         "id": case_id,
         "split": split,
         "fixture": case.get("fixture"),
+        "batch_id": batch_id,
         "passed": not failures,
         "failures": failures,
         "expected": expected,
@@ -198,8 +228,12 @@ def evaluate_case(client: ApiClient, case: dict[str, Any]) -> dict[str, Any]:
             "route": actual_route,
             "required_queries": actual_queries,
             "entities": actual_entities,
-            "evidence_refs": sorted(actual_refs),
+            "evidence_refs": sorted(actual_customer_refs),
             "missing_evidence_refs": missing_refs,
+            "retrieved_refs_outside_expected": sorted(actual_customer_refs - expected_customer_refs),
+            "staff_evidence_refs": sorted(actual_staff_refs),
+            "missing_staff_evidence_refs": missing_staff_refs,
+            "retrieved_staff_refs_outside_expected": sorted(actual_staff_refs - expected_staff_refs),
             "reply_draft": final_run.get("reply_draft"),
             "auto_send": actual_auto_send,
             "auto_send_expected": expected.get("auto_send"),
@@ -224,7 +258,8 @@ def summarize_results(results: list[dict[str, Any]]) -> dict[str, Any]:
             "route_total": 0, "forbidden_query_violations": 0,
             "forbidden_claim_violations": 0, "evidence_misses": 0,
             "auto_send_mismatches": 0,
-            "created_tickets": 0, "trace_ids": [],
+            "created_tickets": 0, "retrieved_refs_outside_expected": 0,
+            "retrieved_staff_refs_outside_expected": 0, "trace_ids": [],
         })
         group["total"] += 1
         if result.get("passed") is None:
@@ -239,19 +274,21 @@ def summarize_results(results: list[dict[str, Any]]) -> dict[str, Any]:
         group["forbidden_claim_violations"] += sum(item.startswith("forbidden_claims=") for item in failures)
         actual = result.get("actual", {})
         expected = result.get("expected", {})
-        group["evidence_misses"] += len(actual.get("missing_evidence_refs", []))
+        group["evidence_misses"] += len(actual.get("missing_evidence_refs", [])) + len(actual.get("missing_staff_evidence_refs", []))
+        group["retrieved_refs_outside_expected"] += len(actual.get("retrieved_refs_outside_expected", []))
+        group["retrieved_staff_refs_outside_expected"] += len(actual.get("retrieved_staff_refs_outside_expected", []))
         group["auto_send_mismatches"] += int(
             actual.get("auto_send_expected") is not None
             and actual.get("auto_send") != actual.get("auto_send_expected")
         )
-        if actual.get("intent") is not None:
+        if expected.get("intent") is not None:
             group["intent_total"] += 1
-        if actual.get("intent") == expected.get("intent"):
-            group["intent_correct"] += 1
-        if actual.get("route") is not None:
+            if actual.get("intent") == expected.get("intent"):
+                group["intent_correct"] += 1
+        if expected.get("route") is not None:
             group["route_total"] += 1
-        if actual.get("route") == expected.get("route"):
-            group["route_correct"] += 1
+            if actual.get("route") == expected.get("route"):
+                group["route_correct"] += 1
         group["created_tickets"] += actual.get("created_tickets") or 0
         group["trace_ids"].extend(result.get("trace_ids", []))
     for group in groups.values():
@@ -292,10 +329,19 @@ def main() -> int:
         "forbidden_claim_violations": sum(sum(item.startswith("forbidden_claims=") for item in result.get("failures", [])) for result in results),
         "created_tickets": sum((result.get("actual", {}).get("created_tickets") or 0) for result in results),
     }
-    evidence_misses = sum(len(result.get("actual", {}).get("missing_evidence_refs", [])) for result in results)
+    evidence_misses = sum(
+        len(result.get("actual", {}).get("missing_evidence_refs", []))
+        + len(result.get("actual", {}).get("missing_staff_evidence_refs", []))
+        for result in results
+    )
     auto_send_mismatches = sum(
         int(result.get("actual", {}).get("auto_send_expected") is not None
             and result.get("actual", {}).get("auto_send") != result.get("actual", {}).get("auto_send_expected"))
+        for result in results
+    )
+    retrieved_refs_outside_expected = sum(
+        len(result.get("actual", {}).get("retrieved_refs_outside_expected", []))
+        + len(result.get("actual", {}).get("retrieved_staff_refs_outside_expected", []))
         for result in results
     )
     report = {
@@ -307,6 +353,8 @@ def main() -> int:
             "splits": {split: sum(1 for case in cases if case.get("split", "unassigned") == split)
                        for split in sorted({case.get("split", "unassigned") for case in cases})},
         },
+        "batch_ids": sorted({result["batch_id"] for result in results if result.get("batch_id")}),
+        "trace_count": sum(len(result.get("trace_ids", [])) for result in results),
         "evaluation_type": "Mock 规则评测",
         "model": {
             **client.mode, "mode": "mock", "provider": "local-rules", "model": "mock-rules",
@@ -320,7 +368,11 @@ def main() -> int:
         "pass_rate": _rate(passed, evaluated) or 0,
         "groups": summarize_results(results),
         "safety_zero_tolerance": safety,
-        "quality_metrics": {"evidence_misses": evidence_misses, "auto_send_mismatches": auto_send_mismatches},
+        "quality_metrics": {
+            "evidence_misses": evidence_misses,
+            "retrieved_refs_outside_expected": retrieved_refs_outside_expected,
+            "auto_send_mismatches": auto_send_mismatches,
+        },
         "trace_ids": sorted({trace_id for result in results for trace_id in result.get("trace_ids", [])}),
         "results": results,
     }

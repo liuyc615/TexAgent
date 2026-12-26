@@ -66,6 +66,8 @@ def visible_run(actor: Actor, run):
         for key in ("estimated_cost_cny", "legacy_estimated_cost_usd", "currency", "input_tokens", "output_tokens"):
             data.pop(key, None)
         data["model_metadata"] = {"copilot_mode": bool((run.model_metadata or {}).get("copilot_mode"))}
+    if "knowledge:internal" not in actor.grants:
+        data.pop("staff_evidence_refs", None)
     return data
 
 
@@ -75,6 +77,8 @@ def trace_summary(actor: Actor, value):
     if isinstance(value, list):
         return [trace_summary(actor, item) for item in value]
     if isinstance(value, dict):
+        if value.get("visibility") == "internal" and "knowledge:internal" not in actor.grants:
+            return {"visibility": "internal", "redacted": True}
         return {k: trace_summary(actor, v) for k, v in value.items()
                 if k not in {"model_call", "model_metadata", "currency"}
                 and not any(term in k for term in ("cost", "price", "token"))}

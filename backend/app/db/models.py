@@ -507,6 +507,7 @@ class AiRun(Base):
     risk_level: Mapped[str] = mapped_column(String, nullable=False)
     required_queries: Mapped[list[str]] = mapped_column(JSONB, nullable=False, server_default="[]")
     evidence_refs: Mapped[list[str]] = mapped_column(JSONB, nullable=False, server_default="[]")
+    staff_evidence_refs: Mapped[list[str]] = mapped_column(JSONB, nullable=False, server_default="[]")
     state: Mapped[str] = mapped_column(String, nullable=False)
     reply_draft: Mapped[str | None] = mapped_column(Text)
     prompt_version: Mapped[str] = mapped_column(String, nullable=False, server_default="mock-rules-v1")

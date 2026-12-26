@@ -388,6 +388,26 @@ class DeepSeekDatabaseTests(unittest.TestCase):
         self.assertEqual(set(response.json()), {"available_quantity", "updated_at"})
         self.assertEqual(len(self.requests), 1)
 
+    def test_internal_quality_sop_stays_out_of_customer_model_and_trace(self):
+        batch = self.batch()
+        result = self.ingest(batch, text="这批面料有色差，能判断是不是染错了吗？")
+        run = result["ai_run"]
+        self.assertEqual(run["evidence_refs"], [])
+        self.assertIn("K07@3", run["staff_evidence_refs"])
+        prompt = json.loads(json.loads(self.requests[-1].content)["messages"][1]["content"])
+        self.assertNotIn("K07@3", prompt["allowed_evidence_refs"])
+        self.assertNotIn("色差处理 SOP", str(prompt["evidence"]))
+        manager_run = self.managed_run(batch, result)
+        agent_run = self.client.get(
+            f"/api/v1/batches/{batch['batch_id']}/runs/{run['run_id']}"
+        ).json()
+        self.assertIn("K07@3", manager_run["staff_evidence_refs"])
+        self.assertIn("K07@3", agent_run["staff_evidence_refs"])
+        manager_trace = self.manager.get(f"/api/v1/batches/{batch['batch_id']}/traces/{run['trace_id']}").json()
+        agent_trace = self.client.get(f"/api/v1/batches/{batch['batch_id']}/traces/{run['trace_id']}").json()
+        self.assertIn("K07@3", str(manager_trace))
+        self.assertIn("K07@3", str(agent_trace))
+
     def test_selected_frontend_conversation_is_respected(self):
         batch = self.batch(purpose="demo")
         response = self.ingest(batch, text="JX-220 色号 19-4024 还有多少库存？", conversation_id="V02", channel="wecom")

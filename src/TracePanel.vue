@@ -63,7 +63,7 @@ function shareText(share) {
         <b>本轮依据</b>
         <span v-if="!trace.evidence.length">无可用查询结果</span>
         <div v-for="(source, i) in trace.evidence" :key="i">
-          <span>{{ source.adopted ? '草稿采用' : '查询结果' }}</span>{{ source.label }}
+          <span>{{ source.visibility === 'internal' ? '仅客服可见' : source.adopted ? '草稿采用' : '查询结果' }}</span>{{ source.label }}
         </div>
       </div>
       <p class="note">横条表示步骤耗时占比。总耗时包含流程调度，不含人工等待。</p>

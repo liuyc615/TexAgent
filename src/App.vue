@@ -614,7 +614,7 @@ refreshBackendState()
               <p v-else-if="latestTrace?.error" class="empty-note">{{ latestTrace.error }}</p>
               <p v-else-if="!latestKnowledge.length" class="empty-note">本轮没有可用的知识结果。</p>
               <div v-for="doc in latestKnowledge" :key="doc.label" class="knowledge-item-static">
-                <strong>{{ doc.label }}</strong><span>{{ doc.adopted ? '草稿采用' : '查询结果' }}</span>
+                <strong>{{ doc.label }}</strong><span>{{ doc.visibility === 'internal' ? '仅客服可见' : doc.adopted ? '草稿采用' : '查询结果' }}</span>
               </div>
             </section>
           </aside>

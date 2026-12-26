@@ -36,6 +36,7 @@ class WorkflowState(TypedDict):
     risk_level: str
     required_queries: list[str]
     evidence_refs: list[str]
+    staff_evidence_refs: list[str]
     evidence: list[dict[str, object]]
     trace_events: list[dict[str, object]]
     reply_draft: NotRequired[str | None]
@@ -296,6 +297,7 @@ def build_workflow(db: Session):
         entities = state["entities"]
         evidence: list[dict[str, object]] = []
         references: list[str] = []
+        staff_references: list[str] = []
         knowledge_trace = None
         for query_name in state["required_queries"]:
             if query_name == "stock":
@@ -319,7 +321,15 @@ def build_workflow(db: Session):
                     references.append(f"inventory:{entities['product_id']}:{entities['color_code']}:{row.updated_at.isoformat()}")
             elif query_name == "knowledge":
                 product_id = entities.get("product_id")
-                found = search(db, batch, message.content, product_id, get_settings(),
+                intent_terms = {
+                    "cert": "认证范围 证书 目标市场 认证名称 型号 人工核对",
+                    "after_sales": "售后 退换货 赔付 受理 问题描述 照片 样布标签 客服核实",
+                    "quality": ("缩水 洗涤条件 测试前后尺寸 留样 复核 标准"
+                                if any(term in message.content for term in ("缩水", "水洗", "洗后", "尺寸"))
+                                else "色差 色偏 染色 样卡 留样 同一光源 对比图 复核"),
+                }
+                search_query = f"{message.content} {intent_terms.get(state['intent'], '')}".strip()
+                found = search(db, batch, search_query, product_id, get_settings(),
                                color_code=entities.get("color_code"))
                 knowledge_trace = found.trace()
                 for rank, hit in enumerate(found.hits, 1):
@@ -328,12 +338,23 @@ def build_workflow(db: Session):
                         "body": hit.text, "product_id": hit.version.product_id, "imported": hit.chunk is not None,
                         "search_mode": found.mode, "degraded": bool(found.error),
                     })
-                    references.append(hit.ref)
+                    if state["intent"] != "quality":
+                        references.append(hit.ref)
                 if not found.hits:
                     evidence.append({
                         "kind": "knowledge", "status": "not_found",
                         "search_mode": found.mode, "degraded": bool(found.error),
                     })
+                if state["intent"] == "quality":
+                    staff_found = search(db, batch, search_query, product_id, get_settings(),
+                                         scope="internal", color_code=entities.get("color_code"))
+                    for rank, hit in enumerate(staff_found.hits, 1):
+                        staff_references.append(hit.ref)
+                    evidence.extend({
+                        "kind": "knowledge", "status": "ok", "visibility": "internal", **hit.metadata(rank),
+                        "body": hit.text, "product_id": hit.version.product_id, "imported": hit.chunk is not None,
+                        "search_mode": staff_found.mode, "degraded": bool(staff_found.error),
+                    } for rank, hit in enumerate(staff_found.hits, 1))
             elif query_name == "order":
                 conversation = state["conversation"]
                 order = db.scalar(select(CustomerOrder).where(
@@ -350,6 +371,7 @@ def build_workflow(db: Session):
         return {
             "evidence": evidence,
             "evidence_refs": references,
+            "staff_evidence_refs": staff_references,
             "trace_events": _append_trace(
                 state, "query", started, {"queries": state["required_queries"]},
                 {"results": [{k: v for k, v in item.items() if k != "body"} for item in evidence],
@@ -521,7 +543,8 @@ def build_workflow(db: Session):
         ):
             llm = deepseek_compose(
                 text=state["message"].content, intent=state["intent"], route=route_name,
-                evidence=state["evidence"], evidence_refs=state["evidence_refs"],
+                evidence=[item for item in state["evidence"] if item.get("visibility") != "internal"],
+                evidence_refs=state["evidence_refs"],
             )
             if isinstance(llm.value, ReplyPrediction):
                 prediction = llm.value
@@ -598,6 +621,7 @@ def run_message(db: Session, batch: DemoBatch, message: Message, conversation: C
         "risk_level": "medium",
         "required_queries": [],
         "evidence_refs": [],
+        "staff_evidence_refs": [],
         "evidence": [],
         "trace_events": [],
         "llm_calls": [],
@@ -619,6 +643,7 @@ def run_message(db: Session, batch: DemoBatch, message: Message, conversation: C
         risk_level=result["risk_level"],
         required_queries=result["required_queries"],
         evidence_refs=result["evidence_refs"],
+        staff_evidence_refs=result.get("staff_evidence_refs", []),
         state="waiting_review" if needs_review else "succeeded",
         reply_draft=result.get("reply_draft"),
         prompt_version=PROMPT_VERSION if result.get("llm_calls") else "mock-rules-v1",
@@ -702,6 +727,7 @@ def run_response(run: AiRun) -> dict:
         "risk_level": run.risk_level,
         "required_queries": run.required_queries,
         "evidence_refs": run.evidence_refs,
+        "staff_evidence_refs": run.staff_evidence_refs,
         "reply_draft": run.reply_draft,
         "model_mode": run.model_mode,
         "model_metadata": run.model_metadata,
