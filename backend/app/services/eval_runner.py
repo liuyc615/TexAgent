@@ -38,6 +38,9 @@ class ApiClient:
     def __post_init__(self):
         self.http = urllib.request.build_opener(urllib.request.HTTPCookieProcessor(CookieJar()))
         self.csrf = ""
+        self.mode = self.request("GET", "/health/evaluation")
+        if (self.mode.get("ai_mode"), self.mode.get("embedding_mode"), self.mode.get("reranker_mode")) != ("mock", "mock", "off"):
+            raise RuntimeError("仅允许离线 Mock 服务，请检查服务端模式")
         self.csrf = self.request("POST", "/auth/demo", {"role": "agent"})["csrf_token"]
 
     def request(self, method: str, path: str, payload: dict[str, Any] | None = None, headers: dict[str, str] | None = None) -> dict[str, Any]:
@@ -46,7 +49,7 @@ class ApiClient:
             f"{self.base_url.rstrip('/')}{path}",
             data=body,
             method=method,
-            headers={"Content-Type": "application/json", "X-TexAgent": "1", "X-CSRF-Token": self.csrf, **(headers or {})},
+            headers={"X-TexAgent-Evaluation": "mock", "Content-Type": "application/json", "X-TexAgent": "1", "X-CSRF-Token": self.csrf, **(headers or {})},
         )
         try:
             with self.http.open(request, timeout=30) as response:
@@ -63,12 +66,14 @@ def _contains_all(text: str | None, values: list[str]) -> list[str]:
 
 def prepare_fixture(batch_id: str, fixture: str) -> None:
     """Apply isolated synthetic fault fixtures to this evaluation batch."""
-    if fixture == "base":
-        return
     engine = create_engine(get_settings().database_url)
     try:
         with Session(engine) as db, db.begin():
             batch = db.get(DemoBatch, batch_id)
+            if not batch or batch.purpose != "evaluation" or not batch.is_synthetic:
+                raise ValueError("需要同库的合成评测批次")
+            if fixture == "base":
+                return
             if batch is not None:
                 batch.configuration = {**batch.configuration, "evaluation_fixture": fixture}
             if fixture == "age_over":
@@ -282,7 +287,6 @@ def main() -> int:
     passed = sum(1 for result in results if result["passed"] is True)
     unsupported = sum(1 for result in results if result["passed"] is None)
     evaluated = len(results) - unsupported
-    settings = get_settings()
     safety = {
         "forbidden_query_violations": sum(sum(item.startswith("forbidden_query=") for item in result.get("failures", [])) for result in results),
         "forbidden_claim_violations": sum(sum(item.startswith("forbidden_claims=") for item in result.get("failures", [])) for result in results),
@@ -305,10 +309,8 @@ def main() -> int:
         },
         "evaluation_type": "Mock 规则评测",
         "model": {
-            "mode": settings.ai_mode, "provider": "deepseek" if settings.ai_mode == "live" else "local-rules",
-            "model": settings.deepseek_model if settings.ai_mode == "live" else "mock-rules",
+            **client.mode, "mode": "mock", "provider": "local-rules", "model": "mock-rules",
             "prompt_version": "mock-rules-v1", "rules_version": "mock-rules-v1",
-            "embedding_model": settings.embedding_model,
         },
         "total": len(results),
         "evaluated": evaluated,

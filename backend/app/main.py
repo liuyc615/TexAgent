@@ -47,6 +47,10 @@ app = FastAPI(
 
 @app.middleware("http")
 async def request_context(request: Request, call_next: Any):
+    if request.headers.get("X-TexAgent-Evaluation") == "mock" and (
+        settings.ai_mode != "mock" or settings.reranker_mode != "off" or settings.embedding_mode != "mock"
+    ):
+        return JSONResponse(status_code=409, content=error_body("MOCK_REQUIRED", "评测需要独立的 Mock 服务"))
     incoming_id = request.headers.get("X-Request-Id", "")
     request_id = incoming_id if REQUEST_ID_PATTERN.fullmatch(incoming_id) else str(uuid.uuid4())
     request.state.request_id = request_id

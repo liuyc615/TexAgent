@@ -5,6 +5,7 @@ from sqlalchemy import text
 from sqlalchemy.orm import Session
 
 from app.db.session import get_db
+from app.core.config import get_settings
 
 logger = logging.getLogger(__name__)
 router = APIRouter(tags=["Health"])
@@ -24,3 +25,10 @@ def readiness(response: Response, db: Session = Depends(get_db)) -> dict[str, st
         response.status_code = status.HTTP_503_SERVICE_UNAVAILABLE
         return {"status": "not_ready", "database": "unavailable"}
     return {"status": "ready", "database": "available"}
+
+
+@router.get("/health/evaluation", summary="核对离线评测模式")
+def evaluation_mode() -> dict:
+    cfg = get_settings()
+    return {"ai_mode": cfg.ai_mode, "reranker_mode": cfg.reranker_mode,
+            "embedding_mode": cfg.embedding_mode, "knowledge_top_k": cfg.knowledge_top_k}
