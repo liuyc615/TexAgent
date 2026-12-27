@@ -128,6 +128,51 @@ class DeepSeekDatabaseTests(unittest.TestCase):
         self.assertEqual(sorted(r["scores"]["safety"] for r in reviews[:2]), [0, 1])
         self.assertFalse(self.requests)
 
+    def test_issue_analysis_separates_receipts_and_costs(self):
+        batch = self.batch()
+        prefix = f"/api/v1/batches/{batch['batch_id']}/analytics/issues"
+        self.assertIsNone(self.client.get(prefix).json()["daily"][-1]["rate"])
+        self.config.ai_mode = "mock"
+        self.ingest(batch, "你好")
+        self.ingest(batch, "JX-999 的 19-4024 有库存吗？", customer="C02")
+        data = self.client.get(prefix).json()
+        self.assertNotIn("costs", data)
+        self.assertEqual(data["stock"], {"not_found": 1})
+        self.assertEqual(data["daily"][-1]["rate"], 0.5)
+        self.assertEqual(data["calls"], 0)
+        self.assertEqual(data["issues"][0]["count"], 1)
+        manager_data = self.manager.get(prefix).json()
+        self.assertTrue(manager_data["costs"])
+        self.assertIn("customer", {item["group"] for item in manager_data["costs"]})
+        example = self.manager.get(prefix + "/greeting").json()["items"][0]
+        self.assertEqual(example["delivery"], "sent")
+        self.assertEqual(example["original"], example["final"])
+        self.assertEqual(example["cost"]["calls"], 0)
+        self.assertNotIn("cost", self.client.get(prefix + "/greeting").json()["items"][0])
+        self.assertIsNone(self.client.get(prefix + "/stock").json()["items"][0]["delivery"])
+
+    def test_issue_cost_groups_reconcile_and_pages_do_not_overlap(self):
+        batch = self.batch()
+        prefix = f"/api/v1/batches/{batch['batch_id']}/analytics/issues"
+        result = self.ingest(batch)
+        run = self.db.get(AiRun, (batch["batch_id"], result["ai_run"]["run_id"]))
+        self.assertGreater(run.estimated_cost_cny, 0)
+        self.config.ai_mode = "mock"
+        for _ in range(11):
+            self.ingest(batch, "你好", customer="C02")
+        data = self.manager.get(prefix).json()
+        example = self.manager.get(prefix + "/spec").json()["items"][0]
+        for group in ("customer", "channel", "day"):
+            buckets = [r for r in data["costs"] if r["group"] == group]
+            self.assertEqual(sum(r["calls"] for r in buckets), example["cost"]["calls"])
+            self.assertAlmostEqual(sum(float(r["estimated_cost_cny"]) for r in buckets), float(run.estimated_cost_cny))
+        first = self.client.get(prefix + "/greeting").json()
+        last = self.client.get(prefix + "/greeting?page=2").json()
+        self.assertTrue(first["has_next"])
+        self.assertFalse(last["has_next"])
+        self.assertEqual(len({i["run_id"] for i in first["items"] + last["items"]}), 11)
+        self.assertEqual(self.client.get(prefix + "/greeting?page=0").status_code, 422)
+
     def test_order_lookup_cannot_distinguish_unknown_from_out_of_scope(self):
         self.config.ai_mode = "mock"
         results = []
@@ -973,6 +1018,9 @@ class DeepSeekDatabaseTests(unittest.TestCase):
         })
         self.assertEqual(sent.status_code, 202, sent.text)
         audit = self.db.scalar(select(AuditLog).where(AuditLog.action_id == "send-reply-final"))
+        item = self.manager.get(prefix + "/analytics/issues/spec").json()["items"][0]
+        self.assertEqual(item["delivery"], "sent")
+        self.assertEqual(item["final"], "客服核对后的最终内容")
         self.assertEqual(audit.details["final_body"], "客服核对后的最终内容")
         self.assertEqual(audit.details["draft_version"], 2)
 

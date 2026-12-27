@@ -11,9 +11,22 @@ from sqlalchemy.orm import Session
 from app.db.models import AiRun, AuditLog, Conversation, Customer, CustomerFeedback, CustomerOrder, KnowledgeCitation, Message, MessageKnowledgeRef, Ticket, TicketEvent, TraceEvent
 from app.db.session import get_db
 from app.dependencies.auth import Actor, require
+from app.services import issue_analysis
 from app.services.authorization import conversation_filter, ticket_filter
 
 router = APIRouter(tags=["Analytics"])
+
+
+@router.get("/batches/{batch_id}/analytics/issues", summary="问题分布、库存查询结果与自动回复趋势")
+def issues(batch_id: UUID, actor: Actor = Depends(require("analytics:read")), db: Session = Depends(get_db)) -> dict:
+    return issue_analysis.issues(db, actor)
+
+
+@router.get("/batches/{batch_id}/analytics/issues/{intent}", summary="按问题类型复查原始建议和最终回执")
+def examples(batch_id: UUID, intent: str, page: int = Query(1, ge=1),
+             actor: Actor = Depends(require("analytics:read")), db: Session = Depends(get_db)) -> dict:
+    actor.require("trace:read")
+    return issue_analysis.examples(db, actor, intent, page)
 
 
 @router.get("/batches/{batch_id}/analytics/drilldown", summary="按授权范围筛选会话或工单明细")
