@@ -1,7 +1,7 @@
 {
   "openapi": "3.1.0",
   "info": {
-    "title": "TexAgent API",
+    "title": "TexAgentApi",
     "description": "AI-generated demo data only. Mock mode is enabled by default.",
     "version": "0.1.0"
   },
@@ -3215,6 +3215,75 @@
                   "type": "object",
                   "additionalProperties": true,
                   "title": "Response Citation Feedback Api V1 Batches  Batch Id  Knowledge Citations  Citation Id  Feedback Post"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/batches/{batch_id}/customers/{customer_id}/conversations": {
+      "post": {
+        "tags": [
+          "Human workflow"
+        ],
+        "summary": "从客户档案发起模拟外发会话",
+        "operationId": "start_customer_conversation_api_v1_batches__batch_id__customers__customer_id__conversations_post",
+        "security": [
+          {
+            "Session": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "batch_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "title": "Batch Id"
+            }
+          },
+          {
+            "name": "customer_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Customer Id"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/StartCustomerConversationRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "additionalProperties": true,
+                  "title": "Response Start Customer Conversation Api V1 Batches  Batch Id  Customers  Customer Id  Conversations Post"
                 }
               }
             }
@@ -8254,6 +8323,59 @@
           "visibility"
         ],
         "title": "SavedDraft"
+      },
+      "StartCustomerConversationRequest": {
+        "properties": {
+          "action_id": {
+            "type": "string",
+            "maxLength": 100,
+            "minLength": 1,
+            "title": "Action Id"
+          },
+          "confirm": {
+            "type": "boolean",
+            "const": true,
+            "title": "Confirm"
+          },
+          "contact_id": {
+            "type": "string",
+            "maxLength": 100,
+            "minLength": 1,
+            "title": "Contact Id"
+          },
+          "channel": {
+            "type": "string",
+            "enum": [
+              "web",
+              "wecom"
+            ],
+            "title": "Channel"
+          },
+          "channel_account": {
+            "type": "string",
+            "maxLength": 100,
+            "minLength": 1,
+            "title": "Channel Account"
+          },
+          "body": {
+            "type": "string",
+            "maxLength": 10000,
+            "minLength": 1,
+            "pattern": "\\S",
+            "title": "Body"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "action_id",
+          "confirm",
+          "contact_id",
+          "channel",
+          "channel_account",
+          "body"
+        ],
+        "title": "StartCustomerConversationRequest"
       },
       "TakeoverRequest": {
         "properties": {
