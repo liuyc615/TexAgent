@@ -6295,6 +6295,13 @@
       },
       "KnowledgeHit": {
         "properties": {
+          "supported_fields": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Supported Fields"
+          },
           "document_id": {
             "type": "string",
             "title": "Document Id"
@@ -6990,6 +6997,20 @@
             "type": "integer",
             "minimum": 1.0,
             "title": "Expected Row Version"
+          },
+          "approved_fields": {
+            "items": {
+              "type": "string",
+              "enum": [
+                "composition",
+                "weight_gsm",
+                "width_cm",
+                "abrasion_cycles"
+              ]
+            },
+            "type": "array",
+            "maxItems": 4,
+            "title": "Approved Fields"
           },
           "profile": {
             "anyOf": [

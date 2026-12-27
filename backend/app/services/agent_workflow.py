@@ -23,7 +23,7 @@ from app.services.deepseek import compose as deepseek_compose
 from app.services.deepseek import understand as deepseek_understand
 from app.services.deepseek import IntentPrediction, PROMPT_VERSION, ReplyPrediction, summarize_calls
 from app.services.knowledge_search import search
-from app.services import citations
+from app.services import citations, specifications
 
 
 class WorkflowState(TypedDict):
@@ -40,6 +40,7 @@ class WorkflowState(TypedDict):
     staff_evidence_refs: list[str]
     evidence: list[dict[str, object]]
     trace_events: list[dict[str, object]]
+    spec_check: NotRequired[dict]
     reply_draft: NotRequired[str | None]
     llm_calls: NotRequired[list[dict[str, object]]]
 
@@ -51,7 +52,7 @@ DELIVERY_TERMS = ("预计日期", "哪天能交", "交付", "到货", "送到", 
 CERT_TERMS = ("认证", "证书", "检测报告", "检测项目", "欧盟", "出口")
 AFTER_SALES_TERMS = ("售后", "退全款", "换掉", "赔我", "售后工单")
 HANDOFF_TERMS = ("转人工", "真人", "人工处理", "不要机器人", "非常不满意", "别再给我发")
-SPEC_TERMS = ("成分", "门幅", "幅宽", "克重", "每平方米", "比例", "各占", "规格", "参数", "材质", "哪款面料", "哪种面料", "什么面料", "面料是什么")
+SPEC_TERMS = ("耐磨", "成分", "门幅", "幅宽", "克重", "每平方米", "比例", "各占", "规格", "参数", "材质", "哪款面料", "哪种面料", "什么面料", "面料是什么")
 PRODUCT_ALIASES = {
     "纯棉精梳汗布": "JX-220",
     "棉氨弹力汗布": "JX-180",
@@ -130,6 +131,13 @@ def _reply_validation_error(prediction: ReplyPrediction, state: WorkflowState, f
     allowed_numbers = set(re.findall(r"\d+(?:\.\d+)?", source))
     if not set(re.findall(r"\d+(?:\.\d+)?", prediction.body)).issubset(allowed_numbers):
         return "UNSUPPORTED_NUMERIC_CLAIM"
+    if state["intent"] == "spec" and not specifications.supported_claims(
+        prediction.body, [e.get("approved", {}) for e in state["evidence"]
+                          if e.get("reference") in prediction.evidence_refs],
+    ):
+        return "UNSUPPORTED_SPEC_CLAIM"
+    if state.get("spec_check", {}).get("reason") in {"PARTIAL_SUPPORT", "CONFLICT"}:
+        return "INCOMPLETE_SPEC_EVIDENCE"
     return None
 
 
@@ -312,6 +320,7 @@ def build_workflow(db: Session):
         references: list[str] = []
         staff_references: list[str] = []
         knowledge_trace = None
+        spec_check = {}
         for query_name in state["required_queries"]:
             if query_name == "stock":
                 row = db.scalar(select(InventorySnapshot).where(
@@ -348,9 +357,15 @@ def build_workflow(db: Session):
                 knowledge_trace = found.trace()
                 knowledge_trace["search_ms"] = round((time.perf_counter() - search_started) * 1000, 2)
                 knowledge_trace["vector_requested"] = get_settings().embedding_mode == "local"
+                if state["intent"] == "spec" and product_id:
+                    spec_check = specifications.assess(found, product_id, message.content)
+                    knowledge_trace.update({k: spec_check[k] for k in (
+                        "requested_fields", "missing_fields", "conflict_fields")})
                 for rank, hit in enumerate(found.hits, 1):
                     evidence.append({
                         "kind": "knowledge", "status": "ok", **hit.metadata(rank),
+                        "field_names": spec_check.get("by_ref", {}).get(hit.ref, []),
+                        "approved": specifications.supported(hit),
                         "lexical_score": hit.lexical, "cosine_score": hit.cosine,
                         "body": hit.text, "product_id": hit.version.product_id, "imported": hit.chunk is not None,
                         "manual": getattr(hit.version, "source_type", None) == "manual",
@@ -389,12 +404,12 @@ def build_workflow(db: Session):
                     any_order = db.scalar(select(CustomerOrder.id).where(CustomerOrder.batch_id == batch.id, CustomerOrder.id == entities["order_id"]))
                     evidence.append({"kind": "order", "status": "scope_denied" if any_order else "not_found"})
         return {
-            "evidence": evidence,
+            "evidence": evidence, "spec_check": spec_check,
             "evidence_refs": references,
             "staff_evidence_refs": staff_references,
             "trace_events": _append_trace(
                 state, "query", started, {"queries": state["required_queries"]},
-                {"results": [{k: v for k, v in item.items() if k != "body"} for item in evidence],
+                {"results": [{k: v for k, v in item.items() if k not in {"body", "approved"}} for item in evidence],
                  **({"knowledge": knowledge_trace} if knowledge_trace else {})},
                 status="degraded" if knowledge_trace and knowledge_trace["degraded"] else "succeeded",
                 error_code=knowledge_trace["error_code"] if knowledge_trace else None,
@@ -412,8 +427,12 @@ def build_workflow(db: Session):
                 reason = f"STOCK_{result['status']}".upper()
         if any(item.get("degraded") for item in state["evidence"]):
             route_name, reason = "review", "DEGRADED"
+        elif route_name == "auto" and state.get("spec_check", {}).get("reason") in {"PARTIAL_SUPPORT", "CONFLICT"}:
+            route_name, reason = "review", state["spec_check"]["reason"]
         elif route_name == "auto" and any(item.get("imported") or item.get("manual") for item in state["evidence"]):
             route_name, reason = "review", "IMPORTED_KNOWLEDGE_REVIEW"
+        elif route_name == "auto" and state.get("spec_check", {}).get("reason"):
+            route_name, reason = "review", state["spec_check"]["reason"]
         elif route_name == "auto" and state["intent"] == "spec" and not any(
             item["kind"] == "knowledge" and item["status"] == "ok"
             and item["product_id"] == state["entities"]["product_id"] for item in state["evidence"]
@@ -460,6 +479,9 @@ def build_workflow(db: Session):
                 reply = "库存结果需客服核对，交期承诺需人工确认，暂时无法保证明早到货。"
             else:
                 reply = "您同时提出了多个问题，我已整理相关信息，客服会逐项核对后统一回复。"
+        elif state["intent"] == "spec" and state.get("spec_check") and route_name in {"auto", "review"}:
+            reply = state["spec_check"]["reply"]
+            used_refs = list(state["spec_check"]["by_ref"])
         elif route_name in {"review", "handoff", "human_only"}:
             stock_result = next((item for item in state["evidence"] if item["kind"] == "stock"), None)
             scope_denied = any(item.get("status") == "scope_denied" for item in state["evidence"])
@@ -532,16 +554,8 @@ def build_workflow(db: Session):
             else:
                 reply = f"当前可用库存为 {quantity_text} 米，数据更新时间为 {updated_at}。"
         elif state["intent"] == "spec":
-            result = next((
-                item for item in state["evidence"]
-                if item["kind"] == "knowledge" and item["status"] == "ok"
-                and item["product_id"] == state["entities"].get("product_id")
-            ), None)
-            reply = str(result["body"]) if result else "暂时没有找到可用的规格资料，需要客服核实后再回复。"
-            if result:
-                used_refs = [result["reference"]]
-            if result is None:
-                route_name = "review"
+            reply = "需要核实该规格资料后再回复。"
+            route_name = "review"
         elif state["intent"] == "quality":
             reply = "请提供同一光源下的对比照片和样布标签，方便我们复核留样与质量情况。"
         elif state["intent"] == "cert":

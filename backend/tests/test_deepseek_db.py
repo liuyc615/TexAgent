@@ -583,6 +583,45 @@ class DeepSeekDatabaseTests(unittest.TestCase):
         inbound = self.ingest(batch)
         self._assert_confirmed_send(batch, inbound)
 
+    def test_conflicting_approved_fact_beyond_top_k_blocks_auto_reply(self):
+        from app.db.models import KnowledgeDocument, KnowledgeVersion
+        from app.services.specifications import extract
+        batch = self.batch()
+        self.config.ai_mode = "mock"
+        self.config.knowledge_top_k = 1
+        bid = batch["batch_id"]
+        self.db.add(KnowledgeDocument(batch_id=bid, id="Z99", title="补充说明"))
+        self.db.flush()
+        text = "克重 210 克/平方米。"
+        self.db.add(KnowledgeVersion(batch_id=bid, id="Z99@1", document_id="Z99", version=1,
+            product_id="JX-220", visibility="public", status="published", body=text,
+            valid_from=self.db.get(DemoBatch, bid).clock_now, facts=extract(text), trust_level="authoritative"))
+        self.db.commit()
+        run = self.ingest(batch, text="JX-220 克重？")["ai_run"]
+        self.assertEqual(run["route"], "review")
+        self.assertIn("冲突", run["reply_draft"])
+        self.assertNotIn("克/平方米", run["reply_draft"])
+        self.assertEqual(run["evidence_refs"], ["K01@2"])
+
+    def test_partial_spec_has_only_approved_fields_and_no_automatic_send(self):
+        self.config.ai_mode = "mock"
+        batch = self.batch()
+        data = self.ingest(batch, text="JX-220 的耐磨次数和克重？")
+        run = data["ai_run"]
+        self.assertEqual(run["route"], "review")
+        self.assertIn("220 克/平方米", run["reply_draft"])
+        self.assertIn("耐磨次数需要核实", run["reply_draft"])
+        self.assertNotIn("门幅", run["reply_draft"])
+        base = f"/api/v1/batches/{batch['batch_id']}/runs/{run['run_id']}"
+        refs = self.client.get(base + "/knowledge-citations").json()["items"]
+        self.assertEqual(refs[0]["field_names"], ["weight_gsm"])
+        for text, ids in [("克重为220 克/平方米", []), ("门幅 220 厘米", [refs[0]["citation_id"]])]:
+            reply = self.client.post(base + ":send", json={"body": text, "confirm": True,
+                "citation_ids": ids, "action_id": str(uuid4())})
+            self.assertEqual(reply.json()["error"]["code"], "UNSUPPORTED_SPEC_CLAIM")
+        self.assertEqual(self.db.scalar(select(func.count()).select_from(Message).where(
+            Message.batch_id == batch["batch_id"], Message.direction == "outbound")), 0)
+
     def test_public_citation_is_saved_once_and_survives_disable(self):
         batch = self.batch()
         data = self.ingest(batch)

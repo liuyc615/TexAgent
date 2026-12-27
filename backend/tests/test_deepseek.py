@@ -180,7 +180,10 @@ class WorkflowTests(unittest.TestCase):
         self.configuration = configuration or settings()
         self.db = MagicMock()
         self.db.scalar.return_value = SimpleNamespace(available_quantity=Decimal("1280"), updated_at=datetime(2026, 12, 24, tzinfo=timezone.utc))
-        version = SimpleNamespace(version=1, body="成分为 100% 棉，克重 220。", product_id="JX-220")
+        from app.services.specifications import extract
+        spec = "成分为 100% 棉，克重 220 克/平方米。"
+        version = SimpleNamespace(version=1, body=spec, product_id="JX-220",
+                                  trust_level="authoritative", facts=extract(spec))
         document = SimpleNamespace(id="K01", title="JX-220 规格")
         self.db.execute.return_value.all.return_value = [(version, document, None, version.body)] if knowledge else []
         self.requests = []

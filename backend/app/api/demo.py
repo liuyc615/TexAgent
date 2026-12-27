@@ -20,6 +20,7 @@ from app.services.authorization import conversation_filter, conversation_for, kn
 from app.core.config import get_settings
 from app.schemas import KnowledgeDocumentListResponse, KnowledgeSearchResponse
 from app.services.knowledge_search import search
+from app.services.specifications import supported, requested, TERMS
 from app.services.citations import source_entities, timeline_refs
 from app.api.knowledge_management import metadata
 from typing import Literal
@@ -333,11 +334,13 @@ def knowledge_search(
         scope=body.scope, top_k=body.top_k, color_code=color or body.color_code,
     )
     public = body.scope == "public"
+    fields = requested(query) if any(term in query for words in TERMS.values() for term in words) else []
     return {
         **result.summary(), "trace_id": None,
         "items": [
             {**hit.metadata(rank), "snippet": hit.text if hit.chunk else hit.text[:240],
-             "purpose": "customer" if public else "staff", "usable": public and not result.error}
+             "purpose": "customer" if public else "staff", "supported_fields": list(supported(hit)),
+             "usable": public and not result.error and set(fields).issubset(supported(hit))}
             for rank, hit in enumerate(result.hits, 1)
         ],
     }

@@ -471,6 +471,22 @@ class AuthTests(unittest.TestCase):
         self.assertIn(doc_id + "@2#0", candidates)
         self.assertNotIn(doc_id + "@1#0", candidates)
 
+    def test_reviewed_spec_fields_are_limited_to_original_text(self):
+        base = self.prefix + "/knowledge/documents"
+        reply = self.admin.post(base, headers={"Idempotency-Key": "spec"}, json={
+            "title": "克重说明", "body": "克重 210 克/平方米。", "product_id": "JX-220",
+            "visibility": "public", "action_id": "spec"})
+        path = base + "/" + reply.json()["document_id"] + "/versions/1:prepare"
+        def approve(field):
+            return self.admin.post(path, headers={"Idempotency-Key": field}, json={
+                "expected_row_version": 1, "approved_fields": [field], "action_id": field})
+        self.assertEqual(approve("width_cm").status_code, 422)
+        self.assertEqual(approve("weight_gsm").status_code, 200)
+        draft = next(d for d in self.admin.get(self.prefix + "/knowledge/drafts").json()["items"]
+                     if d["id"] == reply.json()["document_id"])
+        self.assertEqual(draft["facts"]["weight_gsm"]["value"], 210)
+        self.assertNotIn("width_cm", draft["facts"])
+
     def test_manual_knowledge_review_replay_and_atomic_switch(self):
         _, agent = self.member("agent")
         base = self.prefix + "/knowledge/documents"

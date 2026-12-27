@@ -169,6 +169,7 @@ def _insert_template(db: Session, batch: DemoBatch, payload: dict[str, Any], *, 
     db.flush()
 
     documents: dict[str, str] = {}
+    from app.services.specifications import extract
     versions = payload["knowledge"] + payload.get("knowledge_history", [])
     for item in versions:
         documents.setdefault(item["id"], item["title"])
@@ -181,6 +182,9 @@ def _insert_template(db: Session, batch: DemoBatch, payload: dict[str, Any], *, 
                 id=f"{item['id']}@{item['version']}",
                 document_id=item["id"], title_snapshot=item["title"], source_type="template",
                 index_state="ready" if item["status"] == "published" else "pending",
+                **({"category": "spec", "facts": extract(item["body"]), "trust_level": "authoritative"}
+                   if item["id"] in {"K01", "K02", "K03", "K04", "K05", "K06"}
+                   and item["status"] == "published" else {}),
                 version=item["version"],
                 product_id=item.get("product_id"),
                 visibility=item["visibility"],

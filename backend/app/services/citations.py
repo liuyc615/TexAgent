@@ -5,6 +5,7 @@ from uuid import uuid4
 from fastapi import HTTPException
 from sqlalchemy import select
 
+from app.services.specifications import supported_claims
 from app.db.models import (
     AiRun, KnowledgeChunk, KnowledgeCitation as Citation, KnowledgeVersion as Version,
     Message, MessageKnowledgeRef as Link,
@@ -109,6 +110,16 @@ def for_send(db, batch, conversation, body, run=None):
             raise HTTPException(409, {"code": "CITATIONS_REQUIRED", "message": "原稿所用依据未确认，请核对内容"})
     if rows and not eligible(db, batch, rows, source_entities(db, source)):
         raise HTTPException(409, {"code": "EVIDENCE_STALE", "message": "引用已失效或不适用，请重新核对"})
+    facts = []
+    for citation in rows:
+        version = db.get(Version, (batch.id, citation.version_id))
+        if version.trust_level != "authoritative":
+            continue
+        quote = citation.quote_snapshot
+        facts.append({key: value for key, value in version.facts.items()
+                      if quote["start_char"] <= value["span"][0] < value["span"][1] <= quote["end_char"]})
+    if not supported_claims(body.body or run.reply_draft, facts):
+        raise HTTPException(409, {"code": "UNSUPPORTED_SPEC_CLAIM", "message": "规格结论与所选核准依据不一致，请复核"})
     return rows
 
 

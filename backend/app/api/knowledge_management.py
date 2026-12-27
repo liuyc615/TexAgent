@@ -21,6 +21,7 @@ from app.schemas import (
     PrepareAction, PublishAction,
 )
 from app.services.knowledge_index import prepare_chunks
+from app.services.specifications import extract
 
 router = APIRouter(prefix="/batches/{batch_id}/knowledge/documents", tags=["Knowledge review"])
 Manager = Annotated[Actor, Depends(require("knowledge:publish"))]
@@ -33,7 +34,8 @@ def fail(code, message, status=409):
 
 
 def metadata(doc, row):
-    return dict(title=row.title_snapshot or doc.title, row_version=doc.row_version,
+    return dict(proposed_facts=extract(row.body) if row.status == "draft" and row.product_id else {},
+                title=row.title_snapshot or doc.title, row_version=doc.row_version,
                 valid_from=row.valid_from, valid_to=row.valid_to, owner_id=row.owner_id,
                 product_id=row.product_id, color_code=row.color_code, category=row.category,
                 trust_level=row.trust_level, allowed_roles=row.allowed_roles, facts=row.facts,
@@ -211,7 +213,23 @@ def prepare(batch_id: UUID, document_id: str, version: int, body: PrepareAction,
     profile = body.profile or ("hybrid" if get_settings().embedding_mode == "local" else "keyword")
     if profile == "hybrid" and get_settings().embedding_mode != "local":
         fail("INDEX_NOT_READY", "未开启本地向量索引")
+    proposed = extract(row.body)
+    if body.approved_fields:
+        if (not row.product_id or row.source_type == "ticket" or row.trust_level == "reference"
+                or not set(body.approved_fields) <= proposed.keys()):
+            fail("INVALID_FACTS", "请逐项核对产品、事实与原文范围", 422)
+        chunks = list(db.scalars(select(KnowledgeChunk).where(
+            KnowledgeChunk.batch_id == batch_id, KnowledgeChunk.version_id == row.id)))
+        for field in body.approved_fields:
+            start, end = proposed[field]["span"]
+            if chunks and not any(c.start_char <= start < end <= c.end_char
+                                  and c.text[start-c.start_char:end-c.start_char] == proposed[field]["quote"]
+                                  for c in chunks):
+                fail("FACT_OUTSIDE_CHUNK", "核准字段未完整落在同一片段内", 422)
     scope(row, body.visibility)
+    row.facts = {k: proposed[k] for k in body.approved_fields}
+    if row.facts:
+        row.trust_level = "authoritative"
     try:
         count = index(db, doc, row, profile)
     except RuntimeError as exc:
@@ -277,4 +295,3 @@ def disable(batch_id: UUID, document_id: str, version: int, actor: Manager, db: 
     row.status = "disabled"
     doc.row_version += 1
     return finish(db, actor, doc, row, "knowledge_disabled", rec, body.reason if body else None)
-

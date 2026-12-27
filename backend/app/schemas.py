@@ -105,6 +105,7 @@ class KnowledgeSearchRequest(StrictRequest):
 
 
 class KnowledgeHit(BaseModel):
+    supported_fields: list[str] = Field(default_factory=list)
     document_id: str
     version: int
     chunk_id: str
@@ -370,6 +371,7 @@ class ReviewAction(StrictRequest):
 
 
 class PrepareAction(ReviewAction):
+    approved_fields: list[Literal["composition", "weight_gsm", "width_cm", "abrasion_cycles"]] = Field(default_factory=list, max_length=4)
     profile: Literal["keyword", "hybrid"] | None = None
     visibility: Literal["public", "internal"] | None = None
 

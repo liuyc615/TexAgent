@@ -16,6 +16,8 @@ const error = ref('')
 const busy = ref(false)
 const reason = ref('')
 const prepared = ref(null)
+const approvedFields = ref(Object.keys(original.facts || {}))
+const names = { composition: '成分', weight_gsm: '克重', width_cm: '门幅', abrasion_cycles: '耐磨次数' }
 const base = '/batches/' + props.batchId + '/knowledge/documents'
 const versions = base + '/' + encodeURIComponent(original.id) + '/versions'
 const version = versions + '/' + original.version
@@ -36,7 +38,7 @@ async function submit() {
   try {
     if (props.mode === 'publish') {
       if (!prepared.value) {
-        prepared.value = await write(version + ':prepare', { ...revision, visibility: form.visibility })
+        prepared.value = await write(version + ':prepare', { ...revision, visibility: form.visibility, approved_fields: approvedFields.value })
         emit('saved', false)
         return
       }
@@ -69,6 +71,13 @@ async function submit() {
           <blockquote>{{ original.body }}</blockquote>
           <label v-if="mode === 'publish' && original.imported">发布范围<select v-model="form.visibility" :disabled="!!prepared"><option value="public">公开</option><option value="internal">内部</option></select></label>
           <p v-else>{{ form.visibility === 'internal' ? '仅内部参考' : '对客公开' }}</p>
+          <fieldset v-if="mode === 'publish' && original.trust_level !== 'reference' && Object.keys(original.proposed_facts || {}).length">
+            <legend>逐项核准规格 · 未选字段不能用于规格结论</legend>
+            <label v-for="(fact, field) in original.proposed_facts" :key="field" class="fact">
+              <input v-model="approvedFields" type="checkbox" :value="field" :disabled="!!prepared" />
+              {{ names[field] }} · {{ fact.quote }}（原文 {{ fact.span.join('–') }}）
+            </label>
+          </fieldset>
           <p v-if="prepared">{{ prepared.index_profile }} 索引就绪 · {{ prepared.chunk_count }} 段 · {{ prepared.expected_published_version ? '将替换第 ' + prepared.expected_published_version + ' 版' : '当前无在用版本' }}</p>
           <label v-if="prepared || mode === 'disable'">{{ prepared ? '审核说明' : '停用原因' }}<textarea v-model="reason" required maxlength="500" rows="2" /></label>
         </template>
@@ -102,6 +111,7 @@ async function submit() {
 .pair { display:grid; grid-template-columns:repeat(auto-fit,minmax(200px,1fr)); gap:10px }
 label { display:grid; gap:5px; font-size:13px; color:#43566e }
 input,select,textarea { border:1px solid #c9d5df; border-radius:7px; padding:8px; min-width:0; font:inherit }
+.fact { display:flex; align-items:center; gap:6px; margin:6px 0 }
 input[type=checkbox] { justify-self:start }
 blockquote { margin:0; white-space:pre-wrap; max-height:32vh; overflow:auto; overflow-wrap:anywhere }
 [role=alert] { color:#9b4120 }
