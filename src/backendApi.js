@@ -200,6 +200,9 @@ export const backendApi = {
   async getTicketAnalytics() {
     return request(`/batches/${this.ensureBatch()}/analytics/tickets`)
   },
+  async getConversationAnalytics() {
+    return request(`/batches/${this.ensureBatch()}/analytics/conversations`)
+  },
   async getAIConfig() {
     return request('/ai/config')
   },

@@ -57,6 +57,52 @@ def ticket_analytics(batch_id: UUID, actor: Actor = Depends(require("analytics:r
     }
 
 
+@router.get("/batches/{batch_id}/analytics/conversations", summary="查询会话响应与渠道分析")
+def conversation_analytics(batch_id: UUID, actor: Actor = Depends(require("analytics:read")),
+                           db: Session = Depends(get_db)) -> dict:
+    allowed = select(Conversation.id).where(Conversation.batch_id == batch_id, conversation_filter(actor))
+    inbound = select(
+        Message.conversation_id.label("conversation_id"), func.min(Message.created_at).label("first_inbound_at"),
+    ).where(Message.batch_id == batch_id, Message.conversation_id.in_(allowed),
+            Message.direction == "inbound").group_by(Message.conversation_id).subquery()
+    response = select(
+        Message.conversation_id.label("conversation_id"), func.min(Message.created_at).label("first_response_at"),
+    ).join(inbound, inbound.c.conversation_id == Message.conversation_id).where(
+        Message.batch_id == batch_id, Message.direction == "outbound", Message.status == "sent",
+        Message.created_at >= inbound.c.first_inbound_at,
+    ).group_by(Message.conversation_id).subquery()
+    counts = db.execute(select(
+        func.count(inbound.c.conversation_id), func.count(response.c.conversation_id),
+        func.avg(func.extract("epoch", response.c.first_response_at - inbound.c.first_inbound_at)),
+    ).select_from(inbound.outerjoin(response, response.c.conversation_id == inbound.c.conversation_id))).one()
+    total = counts[0] or 0
+    responded = counts[1] or 0
+    average_seconds = float(counts[2]) if counts[2] is not None else None
+    channels = db.execute(select(
+        Conversation.channel, func.count(func.distinct(Conversation.id)),
+    ).join(Message, (Message.batch_id == Conversation.batch_id)
+            & (Message.conversation_id == Conversation.id)
+            & (Message.direction == "inbound")).where(
+        Conversation.batch_id == batch_id, Conversation.id.in_(allowed),
+    ).group_by(Conversation.channel)).all()
+    intents = db.execute(select(AiRun.intent, func.count()).where(
+        AiRun.batch_id == batch_id, AiRun.conversation_id.in_(allowed),
+    ).group_by(AiRun.intent).order_by(func.count().desc()).limit(10)).all()
+    repeated = db.scalar(select(func.count()).select_from(
+        select(Message.conversation_id).where(
+            Message.batch_id == batch_id, Message.conversation_id.in_(allowed), Message.direction == "inbound",
+        ).group_by(Message.conversation_id).having(func.count() > 1).subquery()
+    )) or 0
+    return {
+        "batch_id": batch_id, "conversation_count": total,
+        "responded_conversation_count": responded, "unresponded_conversation_count": total - responded,
+        "average_first_response_seconds": average_seconds,
+        "channel_counts": {channel: count for channel, count in channels},
+        "intent_counts": [{"intent": intent, "count": count} for intent, count in intents],
+        "repeated_consultation_count": repeated, "calculated_at": actor.batch.clock_now,
+    }
+
+
 @router.get("/batches/{batch_id}/analytics/overview", summary="查询演示批次运营概览")
 def overview(
     batch_id: UUID,

@@ -948,6 +948,14 @@ class DeepSeekDatabaseTests(unittest.TestCase):
         self.assertEqual(data["on_time_resolution_rate"], 1)
         self.assertEqual(data["average_resolution_seconds"], 1800)
 
+    def test_conversation_analytics_handles_empty_authorized_scope(self):
+        batch = self.batch()
+        response = self.client.get(f"/api/v1/batches/{batch['batch_id']}/analytics/conversations")
+        self.assertEqual(response.status_code, 200, response.text)
+        self.assertEqual(response.json()["conversation_count"], 0)
+        self.assertEqual(response.json()["unresponded_conversation_count"], 0)
+        self.assertIsNone(response.json()["average_first_response_seconds"])
+
 
 if __name__ == "__main__":
     unittest.main()
