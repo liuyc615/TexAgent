@@ -4628,6 +4628,61 @@
             }
           },
           {
+            "name": "hour",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "integer",
+                  "maximum": 23,
+                  "minimum": 0
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Hour"
+            }
+          },
+          {
+            "name": "response_bucket",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "enum": [
+                    "under_1m",
+                    "1_5m",
+                    "5_15m",
+                    "over_15m",
+                    "unresponded"
+                  ],
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Response Bucket"
+            }
+          },
+          {
+            "name": "date_basis",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "enum": [
+                "created",
+                "closed"
+              ],
+              "type": "string",
+              "default": "created",
+              "title": "Date Basis"
+            }
+          },
+          {
             "name": "page",
             "in": "query",
             "required": false,

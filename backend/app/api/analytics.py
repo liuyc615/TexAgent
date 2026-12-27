@@ -2,6 +2,7 @@ from collections import Counter, defaultdict
 from datetime import date, datetime, time, timedelta
 from zoneinfo import ZoneInfo
 from uuid import UUID
+from typing import Literal
 
 from fastapi import APIRouter, Depends, Query
 from sqlalchemy import func, select
@@ -27,6 +28,9 @@ def analytics_drilldown(
     intent: str | None = None,
     assignee: str | None = None,
     sla: str | None = None,
+    hour: int | None = Query(default=None, ge=0, le=23),
+    response_bucket: Literal["under_1m", "1_5m", "5_15m", "over_15m", "unresponded"] | None = None,
+    date_basis: Literal["created", "closed"] = "created",
     page: int = 1,
     page_size: int = 20,
     actor: Actor = Depends(require("analytics:read")),
@@ -51,6 +55,8 @@ def analytics_drilldown(
 
     if sla and (kind != "tickets" or sla not in {"due", "overdue", "soon"}):
         raise HTTPException(422, {"code": "INVALID_SLA", "message": "工单时限筛选无效"})
+    if kind == "tickets" and (hour is not None or response_bucket):
+        raise HTTPException(422, {"code": "INVALID_FILTER", "message": "入站时间和首响仅适用于会话"})
     if kind == "conversations":
         first_inbound = select(
             Message.conversation_id.label("conversation_id"), func.min(Message.created_at).label("first_inbound_at"),
@@ -63,19 +69,38 @@ def analytics_drilldown(
         ).group_by(Message.conversation_id).subquery()
         first_intent = select(AiRun.intent).where(
             AiRun.batch_id == batch_id, AiRun.conversation_id == Conversation.id,
-        ).order_by(AiRun.created_at.asc()).limit(1).scalar_subquery()
+        ).order_by(AiRun.created_at, AiRun.id).limit(1).scalar_subquery()
+        closed = select(func.max(AuditLog.created_at)).where(
+            AuditLog.batch_id == batch_id, AuditLog.resource_type == "conversation",
+            AuditLog.action_type == "close_conversation", AuditLog.resource_id == Conversation.id,
+        ).scalar_subquery()
+        ticket = select(Ticket.id).where(Ticket.batch_id == batch_id, Ticket.source_type == "created",
+            Ticket.conversation_id == Conversation.id, ticket_filter(actor)).exists()
         stmt = select(Conversation, Customer.name, Customer.tier, first_inbound.c.first_inbound_at,
-                      first_outbound.c.first_response_at, first_intent.label("intent")).join(
+                      first_outbound.c.first_response_at, first_intent.label("intent"), closed.label("closed_at"),
+                      CustomerFeedback.rating, ticket.label("has_ticket")).select_from(Conversation).outerjoin(
             Customer, (Customer.batch_id == Conversation.batch_id) & (Customer.id == Conversation.customer_id),
         ).join(first_inbound, first_inbound.c.conversation_id == Conversation.id).outerjoin(
             first_outbound, first_outbound.c.conversation_id == Conversation.id,
-        ).where(
+        ).outerjoin(CustomerFeedback, (CustomerFeedback.batch_id == Conversation.batch_id)
+                    & (CustomerFeedback.conversation_id == Conversation.id)).where(
             Conversation.batch_id == batch_id, conversation_filter(actor),
         )
-        if start_at:
-            stmt = stmt.where(first_inbound.c.first_inbound_at >= start_at)
-        if end_at:
-            stmt = stmt.where(first_inbound.c.first_inbound_at < end_at)
+        if start_at or end_at or hour is not None:
+            inbound = select(Message.id).where(Message.batch_id == batch_id,
+                Message.conversation_id == Conversation.id, Message.direction == "inbound")
+            if start_at:
+                inbound = inbound.where(Message.created_at >= start_at)
+            if end_at:
+                inbound = inbound.where(Message.created_at < end_at)
+            if hour is not None:
+                inbound = inbound.where(func.extract("hour", func.timezone("Asia/Shanghai", Message.created_at)) == hour)
+            stmt = stmt.where(inbound.exists())
+        if response_bucket:
+            seconds = func.extract("epoch", first_outbound.c.first_response_at - first_inbound.c.first_inbound_at)
+            stmt = stmt.where({"under_1m": seconds < 60, "1_5m": (seconds >= 60) & (seconds < 300),
+                               "5_15m": (seconds >= 300) & (seconds < 900), "over_15m": seconds >= 900,
+                               "unresponded": seconds.is_(None)}[response_bucket])
         if channel:
             stmt = stmt.where(Conversation.channel == channel)
         if customer_tier:
@@ -86,27 +111,38 @@ def analytics_drilldown(
             stmt = stmt.where(Conversation.assignee_id.is_(None) if assignee == "unassigned"
                               else Conversation.assignee_id == assignee)
         if intent:
-            stmt = stmt.where(first_intent == intent)
+            stmt = stmt.where(select(AiRun.id).where(AiRun.batch_id == batch_id,
+                AiRun.conversation_id == Conversation.id, AiRun.intent == intent).exists())
         count_stmt = select(func.count()).select_from(stmt.subquery())
         total = db.scalar(count_stmt) or 0
-        rows = db.execute(stmt.order_by(first_inbound.c.first_inbound_at.desc())
+        rows = db.execute(stmt.order_by(first_inbound.c.first_inbound_at.desc(), Conversation.id)
                           .offset(offset).limit(page_size)).all()
         items = [{
             "id": conversation.id, "customer_id": conversation.customer_id, "customer_name": name,
             "customer_tier": tier, "channel": conversation.channel, "status": conversation.status,
             "intent": row_intent, "first_message_at": first_at, "first_response_at": response_at,
-            "assignee_id": conversation.assignee_id,
-        } for conversation, name, tier, first_at, response_at, row_intent in rows]
+            "assignee_id": conversation.assignee_id, "satisfaction": rating, "has_ticket": has_ticket,
+            "first_response_seconds": (response_at - first_at).total_seconds() if response_at else None,
+            "resolution_seconds": (closed_at - first_at).total_seconds()
+                if conversation.status == "closed" and closed_at and closed_at >= first_at else None,
+        } for conversation, name, tier, first_at, response_at, row_intent, closed_at, rating, has_ticket in rows]
     else:
         stmt = select(Ticket, Customer.name, Customer.tier, AiRun.intent).outerjoin(
             AiRun, (AiRun.batch_id == Ticket.batch_id) & (AiRun.message_id == Ticket.message_id),
         ).join(
             Customer, (Customer.batch_id == Ticket.batch_id) & (Customer.id == Ticket.customer_id),
         ).where(Ticket.batch_id == batch_id, Ticket.source_type == "created", ticket_filter(actor))
+        event_at = Ticket.created_at
+        if date_basis == "closed":
+            event_at = select(func.min(TicketEvent.created_at)).where(
+                TicketEvent.batch_id == batch_id, TicketEvent.ticket_id == Ticket.id,
+                TicketEvent.to_status == "closed", TicketEvent.created_at <= actor.batch.clock_now,
+            ).scalar_subquery()
+            stmt = stmt.where(event_at.is_not(None))
         if start_at:
-            stmt = stmt.where(Ticket.created_at >= start_at)
+            stmt = stmt.where(event_at >= start_at)
         if end_at:
-            stmt = stmt.where(Ticket.created_at < end_at)
+            stmt = stmt.where(event_at < end_at)
         if channel:
             stmt = stmt.where(Ticket.channel == channel)
         if customer_tier:
@@ -137,7 +173,8 @@ def analytics_drilldown(
         } for ticket, name, tier, issue in rows]
     return {"kind": kind, "items": items, "page": page, "page_size": page_size, "total": total,
             "filters": {"from": from_date, "to": to_date, "channel": channel,
-                        "customer_tier": customer_tier, "status": status, "intent": intent, "assignee": assignee, "sla": sla}}
+                        "customer_tier": customer_tier, "status": status, "intent": intent, "assignee": assignee, "sla": sla,
+                        "date_basis": date_basis, "hour": hour, "response_bucket": response_bucket}}
 
 
 @router.get("/batches/{batch_id}/analytics/tickets", summary="查询工单状态与 SLA 分析")
@@ -228,9 +265,9 @@ def conversation_analytics(batch_id: UUID, actor: Actor = Depends(require("analy
             & (Message.direction == "inbound")).where(
         Conversation.batch_id == batch_id, Conversation.id.in_(allowed),
     ).group_by(Conversation.channel)).all()
-    intents = db.execute(select(AiRun.intent, func.count()).where(
+    intents = db.execute(select(AiRun.intent, func.count(func.distinct(AiRun.conversation_id))).where(
         AiRun.batch_id == batch_id, AiRun.conversation_id.in_(allowed),
-    ).group_by(AiRun.intent).order_by(func.count().desc()).limit(10)).all()
+    ).group_by(AiRun.intent).order_by(func.count(func.distinct(AiRun.conversation_id)).desc(), AiRun.intent)).all()
     repeated = db.scalar(select(func.count()).select_from(
         select(Message.conversation_id).where(
             Message.batch_id == batch_id, Message.conversation_id.in_(allowed), Message.direction == "inbound",
@@ -240,6 +277,26 @@ def conversation_analytics(batch_id: UUID, actor: Actor = Depends(require("analy
         func.count(CustomerFeedback.conversation_id), func.avg(CustomerFeedback.rating),
     ).where(CustomerFeedback.batch_id == batch_id,
              CustomerFeedback.conversation_id.in_(allowed))).one()
+    local_hour = func.extract("hour", func.timezone("Asia/Shanghai", Message.created_at))
+    hourly = dict(db.execute(select(local_hour, func.count(func.distinct(Message.conversation_id))).where(
+        Message.batch_id == batch_id, Message.conversation_id.in_(allowed), Message.direction == "inbound",
+    ).group_by(local_hour)).all())
+    seconds = func.extract("epoch", response.c.first_response_at - inbound.c.first_inbound_at)
+    buckets = db.execute(select(
+        func.count().filter(seconds < 60), func.count().filter((seconds >= 60) & (seconds < 300)),
+        func.count().filter((seconds >= 300) & (seconds < 900)), func.count().filter(seconds >= 900),
+    ).select_from(inbound.join(response, response.c.conversation_id == inbound.c.conversation_id))).one()
+    response_buckets = dict(zip(("under_1m", "1_5m", "5_15m", "over_15m"), buckets, strict=True))
+    response_buckets["unresponded"] = total - responded
+    closed = select(AuditLog.resource_id, func.max(AuditLog.created_at).label("at")).where(
+        AuditLog.batch_id == batch_id, AuditLog.resource_type == "conversation",
+        AuditLog.action_type == "close_conversation",
+    ).group_by(AuditLog.resource_id).subquery()
+    resolution = db.scalar(select(func.avg(func.extract("epoch", closed.c.at - inbound.c.first_inbound_at)))
+        .select_from(inbound.join(closed, closed.c.resource_id == inbound.c.conversation_id)
+                     .join(Conversation, Conversation.id == inbound.c.conversation_id))
+        .where(Conversation.batch_id == batch_id, Conversation.status == "closed",
+               closed.c.at >= inbound.c.first_inbound_at))
     return {
         "batch_id": batch_id, "conversation_count": total,
         "responded_conversation_count": responded, "unresponded_conversation_count": total - responded,
@@ -247,6 +304,9 @@ def conversation_analytics(batch_id: UUID, actor: Actor = Depends(require("analy
         "channel_counts": {channel: count for channel, count in channels},
         "intent_counts": [{"intent": intent, "count": count} for intent, count in intents],
         "repeated_consultation_count": repeated, "calculated_at": actor.batch.clock_now,
+        "average_resolution_seconds": float(resolution) if resolution is not None else None,
+        "hourly_counts": {str(hour): hourly.get(hour, 0) for hour in range(24)},
+        "first_response_buckets": response_buckets,
         "satisfaction_count": satisfaction[0] or 0,
         "satisfaction_average": round(float(satisfaction[1]), 2) if satisfaction[1] is not None else None,
     }

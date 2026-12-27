@@ -1247,6 +1247,14 @@ class DeepSeekDatabaseTests(unittest.TestCase):
         self.assertEqual(drilldown.json()["total"], 1)
         self.assertEqual(drilldown.json()["items"][0]["id"], conversation_id)
         self.assertIsNone(drilldown.json()["items"][0]["first_response_at"])
+        stats = self.client.get(f"/api/v1/batches/{batch_id}/analytics/conversations").json()
+        self.assertEqual(stats["hourly_counts"]["12"], 1)
+        self.assertEqual(stats["first_response_buckets"]["unresponded"], 1)
+        for hour, bucket, count in [(12, "unresponded", 1), (13, "unresponded", 0), (12, "1_5m", 0)]:
+            filtered = self.client.get(f"/api/v1/batches/{batch_id}/analytics/drilldown",
+                                       params={"hour": hour, "response_bucket": bucket})
+            self.assertEqual(filtered.status_code, 200, filtered.text)
+            self.assertEqual(filtered.json()["total"], count)
         all_conversations = self.client.get(
             f"/api/v1/batches/{batch_id}/analytics/drilldown",
             params={"kind": "conversations"},
