@@ -23,6 +23,7 @@ from app.services.deepseek import compose as deepseek_compose
 from app.services.deepseek import understand as deepseek_understand
 from app.services.deepseek import IntentPrediction, PROMPT_VERSION, ReplyPrediction, summarize_calls
 from app.services.knowledge_search import search
+from app.services import citations
 
 
 class WorkflowState(TypedDict):
@@ -347,6 +348,7 @@ def build_workflow(db: Session):
                 for rank, hit in enumerate(found.hits, 1):
                     evidence.append({
                         "kind": "knowledge", "status": "ok", **hit.metadata(rank),
+                        "lexical_score": hit.lexical, "cosine_score": hit.cosine,
                         "body": hit.text, "product_id": hit.version.product_id, "imported": hit.chunk is not None,
                         "search_mode": found.mode, "degraded": bool(found.error),
                     })
@@ -364,6 +366,7 @@ def build_workflow(db: Session):
                         staff_references.append(hit.ref)
                     evidence.extend({
                         "kind": "knowledge", "status": "ok", "visibility": "internal", **hit.metadata(rank),
+                        "lexical_score": hit.lexical, "cosine_score": hit.cosine,
                         "body": hit.text, "product_id": hit.version.product_id, "imported": hit.chunk is not None,
                         "search_mode": staff_found.mode, "degraded": bool(staff_found.error),
                     } for rank, hit in enumerate(staff_found.hits, 1))
@@ -692,6 +695,19 @@ def run_message(db: Session, batch: DemoBatch, message: Message, conversation: C
     )
     db.add(run)
     db.flush()
+    captured = citations.capture(run, result)
+    db.add_all(captured)
+    db.flush()
+    adopted = [c for c in captured if c.draft_used]
+    if not needs_review and not citations.eligible(db, batch, adopted, run.entities):
+        needs_review = True
+        run.route = route_name = "review"
+        run.state = "waiting_review"
+        result["trace_events"].append({
+            "sequence_no": len(result["trace_events"]) + 1, "node": "policy_check",
+            "status": "failed", "input_summary": {}, "duration_ms": 0,
+            "output_summary": {"route": "review", "reason_code": "EVIDENCE_STALE"},
+        })
     for event in result["trace_events"]:
         db.add(TraceEvent(
             batch_id=batch.id,
@@ -730,11 +746,12 @@ def run_message(db: Session, batch: DemoBatch, message: Message, conversation: C
             batch_id=batch.id, id=outbound_id, conversation_id=conversation.id,
             channel=conversation.channel, channel_account=conversation.channel_account,
             source_message_id=None, direction="outbound", status=outbound_status,
-            content=run.reply_draft, attachment_refs=[],
+            content=run.reply_draft, attachment_refs=[], evidence_refs=[c.reference for c in adopted],
             created_at=message.created_at + timedelta(microseconds=1),
         )
         db.add(outbound)
         db.flush([outbound])
+        citations.link(db, outbound, adopted, "system")
         send_us = max(0, round((time.perf_counter() - send_started) * 1_000_000))
         db.add(TraceEvent(
             batch_id=batch.id, id=f"{run_id}-mock-send", run_id=run_id,

@@ -15,6 +15,7 @@ from app.db.models import (
 )
 from app.db.session import get_db
 from app.dependencies.auth import Actor, current_actor, require
+from app.services import citations
 from app.services.authorization import conversation_for, ticket_for_update, ticket_filter
 from app.schemas import (
     WorkspaceChange, DeliveryReceiptRequest, EndConversationRequest, ActionConfirmRequest, CopilotToggleRequest, TakeoverRequest, TicketAssignRequest,
@@ -299,6 +300,7 @@ def send_reply(batch_id: UUID, run_id: str, body: ActionConfirmRequest, actor: A
     if run is None:
         raise HTTPException(404, detail={"code": "AI_RUN_NOT_FOUND", "message": "AI 运行记录不存在"})
     conversation = conversation_for(db, actor, run.conversation_id, lock=True)
+    db.refresh(run, with_for_update=True)
     if not body.confirm:
         raise HTTPException(400, detail={"code": "CONFIRM_REQUIRED", "message": "发送前必须明确确认"})
     existing = _action(actor, db, "send_reply", body.action_id, {"run_id": run_id, **body.model_dump()})
@@ -316,7 +318,10 @@ def send_reply(batch_id: UUID, run_id: str, body: ActionConfirmRequest, actor: A
     latest_message = db.scalar(select(Message).where(Message.batch_id == batch_id, Message.conversation_id == conversation.id).order_by(Message.created_at.desc()).limit(1))
     message_created_at = latest_message.created_at + timedelta(microseconds=1) if latest_message else batch.clock_now
     message_id = f"MSG-{uuid4().hex[:12]}"
-    db.add(Message(batch_id=batch_id, id=message_id, conversation_id=conversation.id, channel=conversation.channel, channel_account=conversation.channel_account, source_message_id=body.action_id, direction="outbound", status="sent", content=content, attachment_refs=[], created_at=message_created_at))
+    selected = citations.for_send(db, batch, conversation, body, run)
+    outbound = Message(batch_id=batch_id, id=message_id, conversation_id=conversation.id, channel=conversation.channel, channel_account=conversation.channel_account, source_message_id=body.action_id, direction="outbound", status="sent", content=content, attachment_refs=[], evidence_refs=[c.reference for c in selected], created_at=message_created_at)
+    db.add(outbound)
+    citations.link(db, outbound, selected, actor.user.id)
     # A reviewed one-off reply returns a pending review conversation to AI.
     # A consciously taken-over conversation keeps its human ownership.
     if conversation.owner_mode not in {"human", "human_copilot"}:
@@ -327,7 +332,7 @@ def send_reply(batch_id: UUID, run_id: str, body: ActionConfirmRequest, actor: A
     record = db.scalar(select(IdempotencyRecord).where(IdempotencyRecord.operation == _operation(actor, "send_reply"), IdempotencyRecord.key == body.action_id))
     if record:
         record.resource_id = message_id
-    _audit(db, batch_id=batch_id, action_id=body.action_id, actor=actor, action_type="send_reply", resource_type="conversation", resource_id=conversation.id, result="succeeded", details={"run_id": run_id, "message_id": message_id, "draft_version": body.expected_draft_version or run.reply_draft_version, "final_body": content, "conversation_version": body.conversation_version})
+    _audit(db, batch_id=batch_id, action_id=body.action_id, actor=actor, action_type="send_reply", resource_type="conversation", resource_id=conversation.id, result="succeeded", details={"citation_ids": [c.id for c in selected], "run_id": run_id, "message_id": message_id, "draft_version": body.expected_draft_version or run.reply_draft_version, "final_body": content, "conversation_version": body.conversation_version})
     db.commit()
     return {"outbound_message_id": message_id, "outbound_status": "sent", "duplicate": False, "run_id": run_id, "owner_mode": conversation.owner_mode, "current_message_version": conversation.current_message_version}
 
@@ -335,10 +340,11 @@ def send_reply(batch_id: UUID, run_id: str, body: ActionConfirmRequest, actor: A
 @router.put("/batches/{batch_id}/runs/{run_id}/draft", summary="保存客服编辑后的回复草稿")
 def save_reply_draft(batch_id: UUID, run_id: str, body: ReplyDraftSaveRequest,
                      actor: Actor = Depends(require("message:send")), db: Session = Depends(get_db)) -> dict:
-    run = db.scalar(select(AiRun).where(AiRun.batch_id == batch_id, AiRun.id == run_id).with_for_update())
+    run = db.get(AiRun, (batch_id, run_id))
     if run is None:
         raise HTTPException(404, {"code": "AI_RUN_NOT_FOUND", "message": "AI 运行记录不存在"})
     conversation = conversation_for(db, actor, run.conversation_id, lock=True)
+    db.refresh(run, with_for_update=True)
     if conversation.status == "closed" or conversation.current_message_version != body.conversation_version:
         raise HTTPException(409, {"code": "STALE_CONVERSATION", "message": "会话已更新或结束，请刷新后重试"})
     payload = {"run_id": run_id, **body.model_dump()}
@@ -367,10 +373,11 @@ def save_reply_draft(batch_id: UUID, run_id: str, body: ReplyDraftSaveRequest,
 @router.post("/batches/{batch_id}/runs/{run_id}/draft:reject", summary="拒绝并作废回复草稿")
 def reject_reply_draft(batch_id: UUID, run_id: str, body: ReplyDraftRejectRequest,
                        actor: Actor = Depends(require("message:send")), db: Session = Depends(get_db)) -> dict:
-    run = db.scalar(select(AiRun).where(AiRun.batch_id == batch_id, AiRun.id == run_id).with_for_update())
+    run = db.get(AiRun, (batch_id, run_id))
     if run is None:
         raise HTTPException(404, {"code": "AI_RUN_NOT_FOUND", "message": "AI 运行记录不存在"})
     conversation = conversation_for(db, actor, run.conversation_id, lock=True)
+    db.refresh(run, with_for_update=True)
     if conversation.current_message_version != body.conversation_version:
         raise HTTPException(409, {"code": "STALE_CONVERSATION", "message": "会话已更新，请刷新后重试"})
     payload = {"run_id": run_id, **body.model_dump()}
@@ -415,12 +422,15 @@ def send_human_message(batch_id: UUID, conversation_id: str, body: ActionConfirm
     latest_message = db.scalar(select(Message).where(Message.batch_id == batch_id, Message.conversation_id == conversation.id).order_by(Message.created_at.desc()).limit(1))
     message_created_at = latest_message.created_at + timedelta(microseconds=1) if latest_message else batch.clock_now
     message_id = f"MSG-{uuid4().hex[:12]}"
-    db.add(Message(batch_id=batch_id, id=message_id, conversation_id=conversation.id, channel=conversation.channel, channel_account=conversation.channel_account, source_message_id=body.action_id, direction="outbound", status="sent", content=body.body, attachment_refs=[], created_at=message_created_at))
+    selected = citations.for_send(db, batch, conversation, body)
+    outbound = Message(batch_id=batch_id, id=message_id, conversation_id=conversation.id, channel=conversation.channel, channel_account=conversation.channel_account, source_message_id=body.action_id, direction="outbound", status="sent", content=body.body, attachment_refs=[], evidence_refs=[c.reference for c in selected], created_at=message_created_at)
+    db.add(outbound)
+    citations.link(db, outbound, selected, actor.user.id)
     conversation.status = "waiting_customer"
     record = db.scalar(select(IdempotencyRecord).where(IdempotencyRecord.operation == _operation(actor, "send_human_reply"), IdempotencyRecord.key == body.action_id))
     if record:
         record.resource_id = message_id
-    _audit(db, batch_id=batch_id, action_id=body.action_id, actor=actor, action_type="send_human_reply", resource_type="conversation", resource_id=conversation.id, result="succeeded", details={"message_id": message_id})
+    _audit(db, batch_id=batch_id, action_id=body.action_id, actor=actor, action_type="send_human_reply", resource_type="conversation", resource_id=conversation.id, result="succeeded", details={"message_id": message_id, "citation_ids": [c.id for c in selected]})
     db.commit()
     return {"outbound_message_id": message_id, "outbound_status": "sent", "owner_mode": conversation.owner_mode, "duplicate": False, "current_message_version": conversation.current_message_version}
 

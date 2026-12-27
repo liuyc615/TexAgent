@@ -583,6 +583,66 @@ class DeepSeekDatabaseTests(unittest.TestCase):
         inbound = self.ingest(batch)
         self._assert_confirmed_send(batch, inbound)
 
+    def test_public_citation_is_saved_once_and_survives_disable(self):
+        batch = self.batch()
+        data = self.ingest(batch)
+        base = f"/api/v1/batches/{batch['batch_id']}"
+        path = base + "/runs/" + data["ai_run"]["run_id"]
+        items = self.client.get(path + "/knowledge-citations").json()["items"]
+        self.assertTrue(items[0]["draft_used"] and items[0]["prompt_included"])
+        body = {"action_id": str(uuid4()), "confirm": True, "conversation_version": 1}
+        sent = self.client.post(path + ":send", json=body)
+        self.assertEqual(sent.status_code, 202, sent.text)
+        self.assertTrue(self.client.post(path + ":send", json=body).json()["duplicate"])
+        self.assertEqual(self.manager.post(base + "/knowledge/documents/K01/versions/2:disable").status_code, 200)
+        url = base + "/conversations/" + data["conversation_id"] + "/messages"
+        row = self.client.get(url).json()["items"][-1]
+        self.assertIn("K01@2", row["evidence_refs"])
+        ref = next(c for c in row["citations"] if c["reference"] == "K01@2")
+        self.assertFalse(ref["reusable"])
+        self.assertIn("220", ref["quote"]["body"])
+        self.assertEqual(ref["confirmed_by"], "CS-01")
+        self.assertEqual(self.client.get(path + "/knowledge-citations").json()["items"][0]["outbound_message_id"],
+                         row["message_id"])
+
+    def test_stale_and_foreign_citations_are_rejected(self):
+        batch = self.batch()
+        data = self.ingest(batch)
+        base = f"/api/v1/batches/{batch['batch_id']}"
+        path = base + "/runs/" + data["ai_run"]["run_id"]
+        body = {"action_id": str(uuid4()), "confirm": True, "citation_ids": ["K07@3"]}
+        self.assertEqual(self.client.post(path + ":send", json=body).json()["error"]["code"], "INVALID_CITATION")
+        self.manager.post(base + "/knowledge/documents/K01/versions/2:disable")
+        body = {"action_id": str(uuid4()), "confirm": True}
+        self.assertEqual(self.client.post(path + ":send", json=body).json()["error"]["code"], "EVIDENCE_STALE")
+        self.assertEqual(self.db.scalar(select(func.count()).select_from(Message).where(
+            Message.batch_id == batch["batch_id"], Message.direction == "outbound")), 0)
+
+    def test_manual_citation_bound_to_inbound_and_auto_citation(self):
+        batch = self.batch()
+        self.config.ai_mode = "mock"
+        data = self.ingest(batch)
+        base = f"/api/v1/batches/{batch['batch_id']}"
+        conv = base + "/conversations/" + data["conversation_id"]
+        timeline = self.client.get(conv + "/messages").json()["items"]
+        self.assertEqual(timeline[-1]["evidence_refs"], ["K01@2"])
+        self.assertEqual(timeline[-1]["citations"][0]["confirmed_by"], "system")
+        path = base + "/messages/" + data["message_id"] + "/knowledge-citations"
+        payload = {"conversation_version": 1, "reference": "K01@2", "query": "JX-220 克重"}
+        attached = self.client.post(path, json=payload).json()
+        self.assertEqual(attached, self.client.post(path, json=payload).json())
+        self.assertIn("citation_id", attached)
+        self.assertEqual(self.client.post(path, json={**payload, "reference": "K07@3"}).status_code, 409)
+        owner = self.db.get(Conversation, (batch["batch_id"], data["conversation_id"]))
+        owner.owner_mode = "human"
+        self.db.commit()
+        response = self.client.post(conv + "/messages:send", json={
+            "action_id": str(uuid4()), "confirm": True, "conversation_version": 1,
+            "body": "这款是纯棉。", "citation_ids": [attached["citation_id"]],
+        })
+        self.assertEqual(response.status_code, 202, response.text)
+        self.assertEqual(self.client.get(conv + "/messages").json()["items"][-1]["evidence_refs"], ["K01@2"])
+
     def test_legacy_usd_is_retained_and_excluded_from_cny(self):
         batch = self.batch(purpose="demo")
         inbound = self.ingest(batch, conversation_id="V01")
@@ -607,6 +667,9 @@ class DeepSeekDatabaseTests(unittest.TestCase):
         body = {"action_id": action, "confirm": True, "conversation_version": inbound["current_message_version"], "body": "请客服复核。"}
         forbidden = self.manager.post(f"{prefix}/runs/{inbound['ai_run']['run_id']}:send", json=body)
         self.assertEqual(forbidden.status_code, 403)
+        omitted = self.client.post(f"{prefix}/runs/{inbound['ai_run']['run_id']}:send", json=body)
+        self.assertEqual(omitted.json()["error"]["code"], "CITATIONS_REQUIRED")
+        body.update(action_id=str(uuid4()), citation_ids=[])
         sent = self.client.post(f"{prefix}/runs/{inbound['ai_run']['run_id']}:send", json=body)
         self.assertEqual(sent.status_code, 202, sent.text)
         repeated = self.client.post(f"{prefix}/runs/{inbound['ai_run']['run_id']}:send", json=body)

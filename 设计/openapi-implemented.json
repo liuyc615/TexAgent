@@ -1,7 +1,7 @@
 {
   "openapi": "3.1.0",
   "info": {
-    "title": "TexAgent API",
+    "title": "TexAgentApi",
     "description": "AI-generated demo data only. Mock mode is enabled by default.",
     "version": "0.1.0"
   },
@@ -2051,6 +2051,134 @@
                   "type": "object",
                   "additionalProperties": true,
                   "title": "Response Get Trace Api V1 Batches  Batch Id  Traces  Trace Id  Get"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/batches/{batch_id}/runs/{run_id}/knowledge-citations": {
+      "get": {
+        "tags": [
+          "AI workflow and traces"
+        ],
+        "summary": "查看本轮知识依据及实际采用情况",
+        "operationId": "run_citations_api_v1_batches__batch_id__runs__run_id__knowledge_citations_get",
+        "security": [
+          {
+            "Session": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "batch_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "title": "Batch Id"
+            }
+          },
+          {
+            "name": "run_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Run Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "additionalProperties": true,
+                  "title": "Response Run Citations Api V1 Batches  Batch Id  Runs  Run Id  Knowledge Citations Get"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/batches/{batch_id}/messages/{message_id}/knowledge-citations": {
+      "post": {
+        "tags": [
+          "AI workflow and traces"
+        ],
+        "summary": "为本轮人工回复选用公开知识",
+        "operationId": "attach_citation_api_v1_batches__batch_id__messages__message_id__knowledge_citations_post",
+        "security": [
+          {
+            "Session": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "batch_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "title": "Batch Id"
+            }
+          },
+          {
+            "name": "message_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Message Id"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AttachCitation"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "additionalProperties": true,
+                  "title": "Response Attach Citation Api V1 Batches  Batch Id  Messages  Message Id  Knowledge Citations Post"
                 }
               }
             }
@@ -4563,8 +4691,8 @@
           },
           "confirm": {
             "type": "boolean",
-            "title": "Confirm",
-            "default": true
+            "const": true,
+            "title": "Confirm"
           },
           "conversation_version": {
             "anyOf": [
@@ -4602,14 +4730,59 @@
               }
             ],
             "title": "Expected Draft Version"
+          },
+          "citation_ids": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array",
+                "maxItems": 20
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Citation Ids"
           }
         },
         "additionalProperties": false,
         "type": "object",
         "required": [
-          "action_id"
+          "action_id",
+          "confirm"
         ],
         "title": "ActionConfirmRequest"
+      },
+      "AttachCitation": {
+        "properties": {
+          "query": {
+            "type": "string",
+            "maxLength": 2000,
+            "minLength": 1,
+            "title": "Query"
+          },
+          "reference": {
+            "type": "string",
+            "maxLength": 200,
+            "minLength": 1,
+            "title": "Reference"
+          },
+          "conversation_version": {
+            "type": "integer",
+            "minimum": 0.0,
+            "title": "Conversation Version"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "query",
+          "reference",
+          "conversation_version"
+        ],
+        "title": "AttachCitation"
       },
       "Body_upload_api_v1_batches__batch_id__knowledge_imports_post": {
         "properties": {

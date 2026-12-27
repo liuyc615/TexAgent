@@ -3,6 +3,7 @@ import { computed, reactive, ref, onUnmounted, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { can, pages, roles, request, setSession, submit, viewer } from './session.js'
 import UserAdmin from './UserAdmin.vue'
+import ReplyCitations from './ReplyCitations.vue'
 import KnowledgeImport from './KnowledgeImport.vue'
 import KnowledgeSearch from './KnowledgeSearch.vue'
 import { backendApi } from './backendApi.js'
@@ -149,8 +150,13 @@ const modalText = ref('')
 const simulatedNow = ref(Date.parse(template.initial_time))
 const ticketForm = reactive({ draftId: null, baseVersion: 0, title: '19-4024 深蓝样布反馈，申请复核', priority: 'high', note: '请核对客户原话、关联订单和必要资料，补充复核记录后再由客服反馈客户。' })
 const assignTo = ref('')
-const sendActionId = ref(null)
 const assignActionId = ref(null)
+const sendActionId = ref(null)
+const manualReply = computed(() => current.value?.ownerMode === 'human' ||
+  (current.value?.ownerMode === 'human_copilot' && !current.value.replyDraft))
+const selectedCitations = ref([])
+const citationsReady = ref(false)
+const sendingReply = ref(false)
 const ticketDraftId = ref(0)
 const backendReady = ref(false)
 const backendOverview = ref(null)
@@ -287,7 +293,7 @@ async function loadConversation(remote) {
       status: context.ticket_draft.status, actionId: null,
     } : null,
     messages: timeline.items.map((message) => ({
-      id: message.message_id, trace: can('trace:read') ? message.trace : null,
+      id: message.message_id, citations: message.citations, status: message.status, trace: can('trace:read') ? message.trace : null,
       direction: message.direction, text: message.content, time: message.created_at, auto: message.automated,
       sender: message.direction === 'inbound' ? contact?.display_name || '访客' : message.automated ? 'Agent（Mock）' : '客服',
     })),
@@ -384,8 +390,17 @@ function linkRun(item, run) {
   }
 }
 function addSystem(item, text) { item.messages.push({ direction: 'system', text, time: stampNow() }) }
-function addOutbound(item, text, auto = false) {
-  item.messages.push({ direction: 'outbound', sender: auto ? 'Agent（Mock）' : me.display_name, text, time: stampNow(), auto })
+async function syncOutbound(item) {
+  try {
+    const data = await backendApi.getMessages(item.id)
+    for (const m of data.items.filter(row => row.direction === 'outbound')) {
+      const value = { id: m.message_id, direction: 'outbound', status: m.status, citations: m.citations,
+        sender: m.automated ? 'Agent（Mock）' : '客服', text: m.content, time: m.created_at, auto: m.automated }
+      const prior = item.messages.find(row => row.id === m.message_id)
+      if (prior) Object.assign(prior, value)
+      else item.messages.push(value)
+    }
+  } catch { toast('消息状态读取失败，请刷新核对回执') }
 }
 function applyRun(item, result) {
   item.runId = result.run_id
@@ -396,7 +411,6 @@ function applyRun(item, result) {
   item.draftVersion = result.draft_version || item.draftVersion + 1
   linkRun(item, result)
   if (['auto', 'clarify'].includes(result.route)) {
-    addOutbound(item, result.reply_draft, true)
     item.replyDraft = ''
   } else {
     addSystem(item, item.ownerMode === 'human_copilot'
@@ -423,7 +437,10 @@ async function sendCustomerMessage() {
     item.draftVersion = 1
     item.ownerMode = result.owner_mode
     item.currentMessageVersion = result.current_message_version
-    if (result.ai_run) applyRun(item, result.ai_run)
+    if (result.ai_run) {
+      applyRun(item, result.ai_run)
+      if (['auto', 'clarify'].includes(result.ai_run.route)) await syncOutbound(item)
+    }
     else addSystem(item, '消息已记录，等待人工处理。')
     backendOverview.value = await backendApi.getOverview()
   } catch (error) {
@@ -508,44 +525,35 @@ async function rejectReplyDraft() {
   } catch (error) { toast(`拒绝草稿失败：${error.message}`) }
 }
 function requestSend() {
-  if (current.value.ownerMode === 'pending_takeover' && !current.value.runId) return toast('请先接管此会话再发送人工回复')
+  selectedCitations.value = []
+  citationsReady.value = false
+  if (!manualReply.value && !current.value.replyDraft) return toast('请先接管此会话再发送人工回复')
   if (!replyInput.value.trim()) return toast('请先输入或采用一条回复草稿')
   if (!isAgent.value) return toast('当前角色没有确认发送权限')
   modalText.value = replyInput.value.trim(); sendActionId.value = `SEND-${crypto.randomUUID()}`; modal.value = 'send'
 }
 async function confirmSend() {
+  if (sendingReply.value || !citationsReady.value) return
+  const item = current.value
+  sendingReply.value = true
   try {
-    let sendResult
-    if (current.value.ownerMode === 'human' || (current.value.ownerMode === 'human_copilot' && !current.value.runId)) {
-      sendResult = await backendApi.sendHumanReply(current.value.id, sendActionId.value, current.value.currentMessageVersion, modalText.value)
-    } else {
-      if (!current.value.runId) {
-        const run = await backendApi.runForMessage(current.value.messageId)
-        current.value.runId = run.run_id
-        linkRun(current.value, run)
-      }
-      if (modalText.value.trim() !== current.value.replyDraft) {
-        const saved = await backendApi.saveReplyDraft(current.value.runId, `DRAFT-${crypto.randomUUID()}`, current.value.currentMessageVersion, current.value.draftVersion, modalText.value.trim())
-        current.value.replyDraft = saved.body
-        current.value.draftVersion = saved.draft_version
-      }
-      sendResult = await backendApi.sendReply(current.value.runId, sendActionId.value, current.value.currentMessageVersion, current.value.draftVersion, modalText.value)
-    }
-    const sent = rounds.value.find(message => message.trace.run_id === sendResult.run_id)
-    if (sent) {
-      sent.trace.state = 'succeeded'
-      loadRunTrace(sent.trace, true)
-    }
-    current.value.ownerMode = sendResult.owner_mode || current.value.ownerMode
-    current.value.currentMessageVersion = sendResult.current_message_version || current.value.currentMessageVersion
-  } catch (error) {
-    toast(`后端发送未完成：${error.message}`)
-    return
-  }
-  addOutbound(current.value, modalText.value)
-  addTrace(current.value, 'human_confirm_send', 'succeeded', `客服确认发送草稿版本 ${current.value.draftVersion}`)
-  current.value.replyDraft = ''; replyInput.value = ''; sendActionId.value = null; modal.value = ''
-  toast('Mock 收件箱已记录这条回复')
+    const result = manualReply.value
+      ? await backendApi.sendHumanReply(item.id, sendActionId.value, item.currentMessageVersion, modalText.value, selectedCitations.value)
+      : await backendApi.sendReply(item.runId, sendActionId.value, item.currentMessageVersion, item.draftVersion, modalText.value, selectedCitations.value)
+    const sent = rounds.value.find(message => message.trace.run_id === result.run_id)
+    if (sent) { sent.trace.state = 'succeeded'; loadRunTrace(sent.trace, true) }
+    item.ownerMode = result.owner_mode || item.ownerMode
+    item.currentMessageVersion = result.current_message_version || item.currentMessageVersion
+    item.status = 'waiting_customer'
+    addTrace(item, 'human_confirm_send', 'succeeded', '客服确认模拟发送')
+    item.replyDraft = ''
+    replyInput.value = ''
+    sendActionId.value = null
+    modal.value = ''
+    toast('Mock 收件箱已记录这条回复')
+    await syncOutbound(item)
+  } catch (error) { toast('后端发送未完成：' + error.message) }
+  finally { sendingReply.value = false }
 }
 function openTicketDraft() {
   if (!isAgent.value) return toast('只有客服可以创建工单草稿')
@@ -802,6 +810,11 @@ refreshBackendState()
                   <div class="message-wrap">
                     <div class="message-meta">{{ message.sender || '系统' }} · {{ timeLabel(message.time) }} <span v-if="message.auto" class="auto-label">Mock 自动回复</span></div>
                     <div class="message-bubble">{{ message.text }}</div>
+                    <small v-if="message.direction === 'outbound' && message.status !== 'sent'">{{ message.status === 'unknown' ? '回执待核对' : '发送失败' }}</small>
+                    <details v-for="c in message.citations" :key="c.citation_id" class="message-citation">
+                      <summary>{{ c.quote.title }} · {{ c.reference }} {{ c.reusable ? '' : '（历史引用，当前不可复用）' }}</summary>
+                      <p>{{ c.quote.body }}</p><small>{{ c.quote.section_path }} · {{ c.confirmed_by === 'system' ? '系统自动采用' : c.confirmed_by + ' 确认' }}</small>
+                    </details>
                   </div>
                 </div>
                 <details v-if="message.trace" class="round-trace" @toggle.self="toggleTrace($event, message.trace)">
@@ -817,7 +830,7 @@ refreshBackendState()
               <div v-if="current.replyDraft" class="draft-card"><div class="draft-heading"><strong>{{ current.modelMetadata?.copilot_mode ? 'AI 辅助建议' : '待审核回复草稿' }}</strong><span>版本 {{ current.draftVersion }} · 尚未发送</span></div><small v-if="current.messages.find(message => message.id === current.draftMessageId)" class="draft-source">对应客户消息：{{ current.messages.find(message => message.id === current.draftMessageId).text }}</small><p>{{ current.replyDraft }}</p><button v-if="isAgent" class="text-button primary" @click="prepareReply()">采用到回复框</button><button v-if="isAgent && current.runId" class="text-button warning" @click="rejectReplyDraft">拒绝建议</button></div>
               <div v-if="current.ticketDraft" class="ticket-draft-card"><div><strong>工单草稿 {{ current.ticketDraft.id }}</strong><span class="status-chip" :class="current.ticketDraft.status === 'confirmed' ? 'success' : 'warning'">{{ current.ticketDraft.status === 'confirmed' ? '已确认创建' : `草稿 v${current.ticketDraft.draftVersion}` }}</span></div><p>{{ current.ticketDraft.title }}</p><small>{{ current.ticketDraft.status === 'confirmed' ? `正式工单 ${current.ticket?.id || ''} · ${current.ticket?.events?.map(event => event.event_type).join(' → ') || '事件记录读取中'}` : '保存草稿不创建工单，也不启动 SLA。' }}</small><div v-if="current.ticketDraft.status === 'draft'" class="card-actions"><button class="button button-secondary" :disabled="!isAgent" @click="openTicketDraft">编辑草稿</button><button class="button button-primary" :disabled="!isAgent" @click="confirmTicket">客服确认创建</button></div><div v-else class="card-actions"><button class="button button-secondary" :disabled="!isAgent || !!current.ticket?.assignee_id" @click="openAssign()">{{ current.ticket?.assignee_id ? `已分派给 ${ticketAssignee(current.ticket.assignee_id)}` : '单独分派' }}</button></div></div>
             </div>
-            <div v-if="isAgent && current.status !== 'closed'" class="composer-wrap"><div class="customer-simulator"><label>模拟客户发消息</label><div><input v-model="customerInput" placeholder="例如：JX-220 的 19-4024 还有多少米库存？" @keydown.enter.prevent="sendCustomerMessage" /><button class="button button-secondary" :disabled="sendingCustomerMessage" @click="sendCustomerMessage">{{ sendingCustomerMessage ? '处理中…' : current.ownerMode === 'human_copilot' ? '记录并生成辅助建议' : current.ownerMode !== 'ai' ? '模拟发送' : '运行 Agent' }}</button></div><small>{{ current.ownerMode === 'human_copilot' ? '人工接管后的 AI 辅助模式，只生成内部建议，不查库存、不建单、不自动发送。' : current.ownerMode === 'human' ? '当前会话已关闭 AI 辅助，消息只记录，由客服处理。' : current.ownerMode === 'pending_takeover' && current.replyDraft ? 'AI 已生成回复草稿，等待客服审核，尚未自动发送。' : current.ownerMode === 'pending_takeover' ? '当前会话等待客服接管，消息会记录但不会触发 AI。' : 'Agent 只在明确库存诉求时读取库存。' }}</small></div><div v-if="!current.replyDraft && !replyInput" class="composer-hint-line">客服回复区。发送前会显示确认步骤。</div><div class="composer"><textarea v-model="replyInput" rows="2" placeholder="输入或采用一条客服回复草稿"></textarea><div class="composer-toolbar"><span class="composer-hint">保存草稿不会发送消息</span><button v-if="current.runId" class="button button-secondary" :disabled="!replyInput.trim() || !isAgent" @click="saveReplyDraft">保存修改</button><button class="send-button" :disabled="!replyInput.trim() || !isAgent" @click="requestSend">请求确认发送</button></div></div><div v-if="!current.ticketDraft && current.customerId" class="composer-footer-actions"><button class="button button-secondary" :disabled="!isAgent" @click="openTicketDraft">创建工单草稿</button></div></div>
+            <div v-if="isAgent && current.status !== 'closed'" class="composer-wrap"><div class="customer-simulator"><label>模拟客户发消息</label><div><input v-model="customerInput" placeholder="例如：JX-220 的 19-4024 还有多少米库存？" @keydown.enter.prevent="sendCustomerMessage" /><button class="button button-secondary" :disabled="sendingCustomerMessage" @click="sendCustomerMessage">{{ sendingCustomerMessage ? '处理中…' : current.ownerMode === 'human_copilot' ? '记录并生成辅助建议' : current.ownerMode !== 'ai' ? '模拟发送' : '运行 Agent' }}</button></div><small>{{ current.ownerMode === 'human_copilot' ? '人工接管后的 AI 辅助模式，只生成内部建议，不查库存、不建单、不自动发送。' : current.ownerMode === 'human' ? '当前会话已关闭 AI 辅助，消息只记录，由客服处理。' : current.ownerMode === 'pending_takeover' && current.replyDraft ? 'AI 已生成回复草稿，等待客服审核，尚未自动发送。' : current.ownerMode === 'pending_takeover' ? '当前会话等待客服接管，消息会记录但不会触发 AI。' : 'Agent 只在明确库存诉求时读取库存。' }}</small></div><div v-if="!current.replyDraft && !replyInput" class="composer-hint-line">客服回复区。发送前会显示确认步骤。</div><div class="composer"><textarea v-model="replyInput" rows="2" placeholder="输入或采用一条客服回复草稿"></textarea><div class="composer-toolbar"><span class="composer-hint">保存草稿不会发送消息</span><button v-if="current.runId && current.replyDraft" class="button button-secondary" :disabled="!replyInput.trim() || !isAgent" @click="saveReplyDraft">保存修改</button><button class="send-button" :disabled="!replyInput.trim() || !isAgent" @click="requestSend">请求确认发送</button></div></div><div v-if="!current.ticketDraft && current.customerId" class="composer-footer-actions"><button class="button button-secondary" :disabled="!isAgent" @click="openTicketDraft">创建工单草稿</button></div></div>
           </section>
           <aside class="context-panel">
             <section class="context-section customer-context panel"><div class="section-title-row"><h2>模拟客户档案</h2><span class="mode-chip small">{{ selectedCustomer?.tier }}</span></div><div class="customer-summary"><div class="avatar avatar-demo">{{ current.scenarioId.slice(-1) }}</div><div><div class="customer-name">{{ current.company }}</div><div class="customer-company">联系人 {{ selectedContact?.display_name }}</div></div></div><div class="detail-list"><div class="detail-line"><span>客户 ID</span><b>{{ selectedCustomer?.id }}</b></div><div class="detail-line"><span>渠道</span><b>{{ current.channel }}</b></div><div class="detail-line"><span>数据来源</span><b>AI 生成样例</b></div></div></section>
@@ -955,7 +968,10 @@ refreshBackendState()
           <button class="button button-primary" :disabled="publishing" @click="publishDraft">确认发布</button>
         </footer>
       </section>
-      <section v-else-if="modal === 'send'" class="modal" role="dialog" aria-modal="true"><header class="modal-header"><div><span class="eyebrow">SEND CONFIRMATION</span><h2>确认发送这条回复</h2></div><button class="icon-button" @click="modal = ''">×</button></header><div class="modal-body"><p class="confirm-copy">确认后会将当前文本写入当前批次的模拟对话。没有真实渠道发送。</p><blockquote>{{ modalText }}</blockquote><p class="module-disclaimer">请确认内容没有未经核实的质量结论、交期承诺或赔付承诺。</p></div><footer class="modal-footer"><button class="button button-secondary" @click="modal = ''">返回修改</button><button class="button button-primary" @click="confirmSend">确认发送</button></footer></section>
+      <section v-else-if="modal === 'send'" class="modal" role="dialog" aria-modal="true"><header class="modal-header"><div><span class="eyebrow">SEND CONFIRMATION</span><h2>确认发送这条回复</h2></div><button class="icon-button" @click="modal = ''">×</button></header><div class="modal-body"><p class="confirm-copy">确认后会将当前文本写入当前批次的模拟对话。没有真实渠道发送。</p><blockquote>{{ modalText }}</blockquote>
+          <ReplyCitations :key="sendActionId" :batch-id="me.batch_id" :item="current" :manual="manualReply"
+            :unchanged="current.draftVersion === 1 && current.replyDraft === modalText"
+            v-model="selectedCitations" @ready="citationsReady = $event" /><p class="module-disclaimer">请确认内容没有未经核实的质量结论、交期承诺或赔付承诺。</p></div><footer class="modal-footer"><button class="button button-secondary" @click="modal = ''">返回修改</button><button class="button button-primary" @click="confirmSend" :disabled="!citationsReady || sendingReply">确认发送</button></footer></section>
       <section v-else-if="modal === 'candidate'" class="modal" role="dialog" aria-modal="true">
         <header class="modal-header"><h2>提交内部知识候选</h2></header>
         <div class="modal-body"><label>解决方案<textarea v-model="candidate.solution" rows="5" maxlength="3000" placeholder="概括排查步骤和处理结论，移除客户信息和订单号"></textarea></label>

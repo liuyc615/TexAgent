@@ -55,6 +55,7 @@ class MessageResponse(BaseModel):
     direction: Literal["inbound", "outbound", "internal"]
     status: Literal["received", "processing", "sent", "failed", "unknown"]
     content: str | None
+    evidence_refs: list[str] = Field(default_factory=list)
     created_at: datetime
 
 
@@ -222,12 +223,19 @@ class CopilotToggleRequest(StrictRequest):
     enabled: bool = True
 
 
+class AttachCitation(StrictRequest):
+    query: str = Field(min_length=1, max_length=2000)
+    reference: str = Field(min_length=1, max_length=200)
+    conversation_version: int = Field(ge=0)
+
+
 class ActionConfirmRequest(StrictRequest):
     action_id: str = Field(min_length=1, max_length=100)
-    confirm: bool = True
+    confirm: Literal[True]
     conversation_version: int | None = Field(default=None, ge=0)
     body: str | None = Field(default=None, min_length=1, max_length=10000)
     expected_draft_version: int | None = Field(default=None, ge=1)
+    citation_ids: list[str] | None = Field(default=None, max_length=20)
 
 
 class ReplyDraftSaveRequest(StrictRequest):

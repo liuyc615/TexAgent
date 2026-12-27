@@ -63,3 +63,7 @@ button { cursor: pointer; }
 .customer-feedback { display: grid; grid-template-columns: minmax(160px, .6fr) minmax(240px, 1.4fr); gap: 14px; margin: 10px 0; padding: 13px; border: 1px solid var(--line); border-radius: 6px; }.customer-feedback > div { display: grid; align-content: start; gap: 5px; }.customer-feedback h3 { margin: 0; font-size: 12px; }.customer-feedback > div strong { color: #327c75; font-size: 21px; }.customer-feedback small { color: #87939a; font-size: 9px; }.customer-feedback form { display: grid; gap: 7px; }.customer-feedback select, .customer-feedback textarea { width: 100%; border: 1px solid var(--line); border-radius: 4px; padding: 8px; background: #fff; color: var(--ink); font-size: 10px; }.customer-feedback .ticket-timeline { grid-column: 1 / -1; }@media(max-width:680px){.customer-feedback{grid-template-columns:1fr}}
 
 .customer-analytics-list { display: grid; gap: 7px; }.customer-analytics-list .customer-link { padding: 10px; border: 1px solid var(--line); border-radius: 5px; background: #fff; text-align: left; }.customer-analytics-list .customer-link span, .customer-analytics-list .customer-link small { display: block; }.customer-analytics-list .customer-link small { margin-top: 4px; color: #849097; font-size: 9px; }
+
+.message-citation { margin-top: 6px; font-size: 12px; color: #48647a; overflow-wrap: anywhere; }
+.message-citation summary { cursor: pointer; }
+.message-citation p { white-space: pre-wrap; line-height: 1.7; }

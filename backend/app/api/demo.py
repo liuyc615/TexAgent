@@ -20,6 +20,7 @@ from app.services.authorization import conversation_filter, conversation_for, kn
 from app.core.config import get_settings
 from app.schemas import KnowledgeDocumentListResponse, KnowledgeSearchResponse
 from app.services.knowledge_search import search
+from app.services.citations import source_entities, timeline_refs
 from app.services.knowledge_index import prepare_chunks
 from typing import Literal
 
@@ -173,6 +174,8 @@ def conversation_messages(batch_id: UUID, conversation_id: str, page: int = 1, p
     stmt = select(Message).where(Message.batch_id == batch_id, Message.conversation_id == conversation_id)
     total = db.scalar(select(func.count()).select_from(stmt.subquery())) or 0
     rows = db.scalars(stmt.order_by(Message.created_at.asc(), Message.id.asc()).offset(offset).limit(limit)).all()
+    outbound_ids = [row.id for row in rows if row.direction == "outbound"]
+    refs = timeline_refs(db, actor.batch, outbound_ids)
     inbound_ids = [row.id for row in rows if row.direction == "inbound"]
     traces = {}
     if inbound_ids and "trace:read" in actor.grants:
@@ -186,7 +189,8 @@ def conversation_messages(batch_id: UUID, conversation_id: str, page: int = 1, p
         "items": [{
             "message_id": r.id, "direction": r.direction, "status": r.status, "content": r.content,
             "created_at": r.created_at, "automated": r.direction == "outbound" and r.id.endswith("-AI"),
-            "trace": traces.get(r.id),
+            "trace": traces.get(r.id), "citations": refs[r.id],
+            "evidence_refs": r.evidence_refs,
         } for r in rows],
         "page": page, "page_size": page_size, "total": total,
     }
@@ -302,10 +306,7 @@ def knowledge_search(
     if message is None or message.direction != "inbound":
         raise HTTPException(404, detail={"code": "SOURCE_MESSAGE_NOT_FOUND", "message": "关联的客户消息不存在"})
     conversation_for(db, actor, message.conversation_id)
-    entities = db.scalar(select(AiRun.entities).where(
-        AiRun.batch_id == batch_id, AiRun.message_id == message.id,
-        AiRun.conversation_id == message.conversation_id,
-    )) or {}
+    entities = source_entities(db, message)
     product_id = entities.get("product_id")
     color = entities.get("color_code")
     if color and body.color_code and color != body.color_code:
@@ -413,7 +414,7 @@ def ingest_message(batch_id: UUID, body: IngestMessageRequest, response: Respons
     msg_id = f"MSG-{uuid4().hex[:12]}"
     conv.current_message_version += 1
     conv.last_message_at = body.received_at
-    db.add(Message(batch_id=batch_id, id=msg_id, conversation_id=conv.id, channel=body.channel, channel_account=body.channel_account, source_message_id=body.source_message_id, direction="inbound", status="received", content=body.content, attachment_refs=body.attachments, created_at=body.received_at))
+    db.add(Message(batch_id=batch_id, id=msg_id, conversation_id=conv.id, channel=body.channel, channel_account=body.channel_account, source_message_id=body.source_message_id, direction="inbound", status="received", content=body.content, attachment_refs=body.attachments, evidence_refs=[], created_at=body.received_at))
     try:
         db.commit()
     except IntegrityError:

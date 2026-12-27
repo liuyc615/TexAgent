@@ -72,11 +72,11 @@ export const backendApi = {
       }),
     })
   },
-  async sendReply(runId, actionId, conversationVersion, draftVersion, body) {
+  async sendReply(runId, actionId, conversationVersion, draftVersion, body, citationIds) {
     const batchId = this.ensureBatch()
     return request(`/batches/${batchId}/runs/${runId}:send`, {
       method: 'POST',
-      body: JSON.stringify({ action_id: actionId, confirm: true, conversation_version: conversationVersion, expected_draft_version: draftVersion, body }),
+      body: JSON.stringify({ action_id: actionId, confirm: true, conversation_version: conversationVersion, expected_draft_version: draftVersion, body, citation_ids: citationIds }),
     })
   },
   async saveReplyDraft(runId, actionId, conversationVersion, draftVersion, body) {
@@ -91,11 +91,11 @@ export const backendApi = {
       method: 'POST', body: JSON.stringify({ action_id: actionId, conversation_version: conversationVersion, expected_draft_version: draftVersion, reason }),
     })
   },
-  async sendHumanReply(conversationId, actionId, conversationVersion, body) {
+  async sendHumanReply(conversationId, actionId, conversationVersion, body, citationIds) {
     const batchId = this.ensureBatch()
     return request(`/batches/${batchId}/conversations/${conversationId}/messages:send`, {
       method: 'POST',
-      body: JSON.stringify({ action_id: actionId, confirm: true, conversation_version: conversationVersion, body }),
+      body: JSON.stringify({ action_id: actionId, confirm: true, conversation_version: conversationVersion, body, citation_ids: citationIds }),
     })
   },
   async confirmDeliveryReceipt(messageId, actionId, status, externalMessageId = undefined) {

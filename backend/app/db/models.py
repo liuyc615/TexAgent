@@ -5,6 +5,7 @@ from uuid import UUID, uuid4
 from sqlalchemy import (
     Boolean,
     CheckConstraint,
+    Float,
     Date,
     DateTime,
     ForeignKey,
@@ -394,6 +395,7 @@ class Message(Base):
     status: Mapped[str] = mapped_column(String, nullable=False, server_default="received")
     content: Mapped[str] = mapped_column(Text, nullable=False)
     attachment_refs: Mapped[list[str]] = mapped_column(JSONB, nullable=False, server_default="[]")
+    evidence_refs: Mapped[list[str]] = mapped_column(JSONB, nullable=False, server_default="[]")
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
 
 
@@ -617,3 +619,54 @@ class TraceEvent(Base):
     duration_ms: Mapped[int] = mapped_column(Integer, nullable=False, server_default="0")
     error_code: Mapped[str | None] = mapped_column(String)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, server_default=func.now())
+
+
+class KnowledgeCitation(Base):
+    __tablename__ = "knowledge_citations"
+    __table_args__ = (
+        ForeignKeyConstraint(["batch_id", "run_id"], ["ai_runs.batch_id", "ai_runs.id"], ondelete="CASCADE"),
+        ForeignKeyConstraint(["batch_id", "source_message_id"], ["messages.batch_id", "messages.id"], ondelete="CASCADE"),
+        ForeignKeyConstraint(["batch_id", "version_id"], ["knowledge_versions.batch_id", "knowledge_versions.id"]),
+        ForeignKeyConstraint(["batch_id", "chunk_id"], ["knowledge_chunks.batch_id", "knowledge_chunks.id"]),
+        UniqueConstraint("batch_id", "run_id", "purpose", "reference", name="uq_run_reference"),
+        CheckConstraint("purpose = 'customer' OR (purpose = 'staff' AND NOT prompt_included AND NOT draft_used)",
+                        name="ck_citation_usage"),
+        Index("ix_citation_version", "batch_id", "version_id", "created_at"),
+        Index("ix_citation_source", "batch_id", "source_message_id"),
+    )
+
+    batch_id: Mapped[UUID] = mapped_column(PGUUID(as_uuid=True), primary_key=True)
+    id: Mapped[str] = mapped_column(String, primary_key=True)
+    run_id: Mapped[str | None] = mapped_column(String)
+    source_message_id: Mapped[str] = mapped_column(String)
+    version_id: Mapped[str] = mapped_column(String)
+    # Whole-document template versions have no import chunk.
+    chunk_id: Mapped[str | None] = mapped_column(String)
+    reference: Mapped[str] = mapped_column(String)
+    purpose: Mapped[str] = mapped_column(String)
+    rank: Mapped[int | None] = mapped_column(Integer)
+    lexical_score: Mapped[float | None] = mapped_column(Float)
+    cosine_score: Mapped[float | None] = mapped_column(Float)
+    rrf_rank: Mapped[int | None] = mapped_column(Integer)
+    rrf_score: Mapped[float | None] = mapped_column(Float)
+    rerank_score: Mapped[float | None] = mapped_column(Float)
+    prompt_included: Mapped[bool] = mapped_column(Boolean)
+    draft_used: Mapped[bool] = mapped_column(Boolean)
+    quote_snapshot: Mapped[dict] = mapped_column(JSONB)
+    field_names: Mapped[list[str]] = mapped_column(JSONB, server_default="[]")
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+
+
+class MessageKnowledgeRef(Base):
+    __tablename__ = "message_knowledge_refs"
+    __table_args__ = (
+        ForeignKeyConstraint(["batch_id", "outbound_message_id"], ["messages.batch_id", "messages.id"], ondelete="CASCADE"),
+        ForeignKeyConstraint(["batch_id", "citation_id"], ["knowledge_citations.batch_id", "knowledge_citations.id"], ondelete="CASCADE"),
+        Index("ix_message_citation", "batch_id", "citation_id"),
+    )
+
+    batch_id: Mapped[UUID] = mapped_column(PGUUID(as_uuid=True), primary_key=True)
+    outbound_message_id: Mapped[str] = mapped_column(String, primary_key=True)
+    citation_id: Mapped[str] = mapped_column(String, primary_key=True)
+    confirmed_by: Mapped[str] = mapped_column(String)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
