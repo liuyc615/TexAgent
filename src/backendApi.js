@@ -259,4 +259,10 @@ export const backendApi = {
     const batchId = this.ensureBatch()
     return request(`/batches/${batchId}/traces/${traceId}`)
   },
+  async getTraces(filters = {}) {
+    const batchId = this.ensureBatch()
+    const query = new URLSearchParams()
+    for (const [key, value] of Object.entries(filters)) if (value !== '' && value != null) query.set(key, value)
+    return request(`/batches/${batchId}/traces?${query}`)
+  },
 }

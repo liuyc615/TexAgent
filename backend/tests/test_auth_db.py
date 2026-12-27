@@ -290,6 +290,33 @@ class AuthTests(unittest.TestCase):
             AuditLog.resource_id == notice_id)).all()
         self.assertEqual(len(logs), 2)
 
+    def test_trace_list_is_paginated_filtered_and_scoped(self):
+        _, agent = self.member("agent")
+        _, other = self.member("agent")
+        payload = {
+            "channel": "web", "channel_account": "WEB-DEMO", "external_contact_id": "trace-list-contact",
+            "source_message_id": "trace-list-message", "received_at": self.batch.clock_now.isoformat(),
+            "content": "JX-220 的成分和克重是多少？", "attachments": [],
+        }
+        ingested = agent.post(self.prefix + "/messages:ingest", json=payload)
+        self.assertEqual(ingested.status_code, 201, ingested.text)
+        trace_id = ingested.json()["ai_run"]["trace_id"]
+        listed = agent.get(self.prefix + "/traces?page=1&page_size=1")
+        self.assertEqual(listed.status_code, 200, listed.text)
+        data = listed.json()
+        self.assertEqual(data["total"], 1)
+        self.assertEqual(len(data["items"]), 1)
+        self.assertEqual(data["items"][0]["trace_id"], trace_id)
+        self.assertGreater(len(data["items"][0]["events"]), 0)
+        state = ingested.json()["ai_run"]["state"]
+        self.assertEqual(agent.get(self.prefix + f"/traces?status={state}").json()["total"], 1)
+        other_state = "waiting_review" if state == "succeeded" else "succeeded"
+        self.assertEqual(agent.get(self.prefix + f"/traces?status={other_state}").json()["total"], 0)
+        self.assertEqual(agent.get(self.prefix + "/traces?conversation_id=missing").json()["total"], 0)
+        self.assertEqual(agent.get(self.prefix + "/traces?status=bogus").status_code, 422)
+        self.assertEqual(other.get(self.prefix + "/traces").json()["total"], 1)
+        self.assertEqual(agent.get(f"{API}/batches/{uuid4()}/traces").status_code, 403)
+
     def test_candidate_requires_redaction_and_review(self):
         from app.db.models import Ticket
         _, agent = self.member("agent")

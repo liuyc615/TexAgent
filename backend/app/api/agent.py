@@ -144,6 +144,44 @@ def get_trace(batch_id: UUID, trace_id: str, actor: Actor = Depends(require("tra
     }
 
 
+@router.get("/batches/{batch_id}/traces", summary="按会话和状态查询 Trace 列表")
+def list_traces(batch_id: UUID, conversation_id: str | None = None, status: str | None = None,
+                page: int = Query(1, ge=1), page_size: int = Query(20, ge=1, le=100),
+                actor: Actor = Depends(require("trace:read")), db: Session = Depends(get_db)) -> dict:
+    if status and status not in {"running", "waiting_review", "succeeded", "failed", "invalidated"}:
+        raise HTTPException(422, {"code": "INVALID_TRACE_STATUS", "message": "Trace 状态无效"})
+    stmt = select(AiRun).join(
+        Conversation, (Conversation.batch_id == AiRun.batch_id)
+        & (Conversation.id == AiRun.conversation_id),
+    ).where(AiRun.batch_id == batch_id, conversation_filter(actor))
+    if conversation_id:
+        stmt = stmt.where(AiRun.conversation_id == conversation_id)
+    if status:
+        stmt = stmt.where(AiRun.state == status)
+    total = db.scalar(select(func.count()).select_from(stmt.subquery())) or 0
+    runs = db.scalars(stmt.order_by(AiRun.created_at.desc(), AiRun.id)
+                      .offset((page - 1) * page_size).limit(page_size)).all()
+    run_ids = [run.id for run in runs]
+    events_by_run = {run_id: [] for run_id in run_ids}
+    if run_ids:
+        for event in db.scalars(select(TraceEvent).where(
+                TraceEvent.batch_id == batch_id, TraceEvent.run_id.in_(run_ids),
+            ).order_by(TraceEvent.run_id, TraceEvent.sequence_no)):
+            events_by_run[event.run_id].append({
+                "sequence_no": event.sequence_no, "node": event.node, "status": event.status,
+                "duration_ms": event.duration_ms, "error_code": event.error_code,
+            })
+    return {"page": page, "page_size": page_size, "total": total, "items": [
+        {"trace_id": run.trace_id, "run_id": run.id,
+         "thread_id": f"{batch_id}:{run.conversation_id}:{run.message_id}",
+         "message_id": run.message_id, "state": run.state, "route": run.route,
+         "duration_ms": run.duration_ms, "model_call_count": sum(
+             1 for call in (run.model_metadata or {}).get("calls", []) if call.get("attempted")),
+         "events": events_by_run[run.id]}
+        for run in runs
+    ]}
+
+
 @router.get("/batches/{batch_id}/runs/{run_id}/knowledge-citations", summary="查看本轮知识依据及实际采用情况")
 def run_citations(batch_id: UUID, run_id: str, actor: Actor = Depends(require("trace:read")),
                   db: Session = Depends(get_db)) -> dict:
