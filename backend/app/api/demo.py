@@ -1,3 +1,4 @@
+import hashlib
 from datetime import timedelta
 from uuid import UUID, uuid4
 
@@ -9,7 +10,7 @@ from sqlalchemy.orm import Session
 from app.db.models import (
     AiRun, Contact, ContactIdentity, Conversation, Customer, CustomerFeedback, CustomerFollowup, CustomerOrder, DemoBatch, Membership, User,
     InventorySnapshot, KnowledgeDocument, KnowledgeVersion, KnowledgeChunk,
-    Message, Product, Ticket, TicketDraft, TicketDraftVersion, TicketEvent,
+    Message, Product, Ticket, TicketDraft, TicketDraftVersion, TicketEvent, IdempotencyRecord,
 )
 from app.db.session import get_db
 from app.schemas import StrictRequest, CreateBatchRequest, IngestMessageRequest, KnowledgeSearchRequest
@@ -99,6 +100,36 @@ def restart_demo(body: RestartDemo, actor: Actor = Depends(require("batch:restar
     record(db, actor, "demo_restarted", "batch", str(source.id), {"next_batch_id": str(fresh.id)})
     db.commit()
     return {"batch_id": fresh.id, "duplicate": False}
+
+
+@router.post("/demo-batches/{batch_id}/freeze", summary="冻结演示批次")
+def freeze_demo(batch_id: UUID, idempotency_key: str = Header(alias="Idempotency-Key", min_length=8, max_length=200),
+                actor: Actor = Depends(require("batch:restart")), db: Session = Depends(get_db)):
+    source = db.scalar(select(DemoBatch).join(Membership, Membership.batch_id == DemoBatch.id).where(
+        DemoBatch.id == batch_id, Membership.account_id == actor.account.id,
+        DemoBatch.purpose == "demo", DemoBatch.is_synthetic,
+    ).with_for_update(of=DemoBatch))
+    if source is None:
+        raise HTTPException(404, {"code": "BATCH_NOT_FOUND", "message": "演示批次不存在或不可访问"})
+    operation = f"freeze_demo:{actor.account.id}:{batch_id}"
+    request_hash = hashlib.sha256(str(batch_id).encode()).hexdigest()
+    existing = db.scalar(select(IdempotencyRecord).where(
+        IdempotencyRecord.operation == operation, IdempotencyRecord.key == idempotency_key,
+    ))
+    if existing:
+        if existing.request_hash != request_hash:
+            raise HTTPException(409, {"code": "IDEMPOTENCY_KEY_REUSED", "message": "幂等键已用于不同请求"})
+        if source.status == "frozen":
+            return {**batch_response(source), "duplicate": True}
+        raise HTTPException(409, {"code": "BATCH_CHANGED", "message": "批次状态已变化，请刷新页面"})
+    if source.id != actor.batch.id or source.status != "active":
+        raise HTTPException(409, {"code": "BATCH_CHANGED", "message": "当前批次已变化，请刷新页面"})
+    source.status = "frozen"
+    db.add(IdempotencyRecord(operation=operation, key=idempotency_key,
+                             request_hash=request_hash, resource_id=str(source.id)))
+    record(db, actor, "demo_frozen", "batch", str(source.id), {})
+    db.commit()
+    return {**batch_response(source), "duplicate": False}
 
 
 @router.get("/demo-batches/history", summary="查看已冻结演示批次的费用")

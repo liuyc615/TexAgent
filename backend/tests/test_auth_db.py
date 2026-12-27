@@ -87,6 +87,21 @@ class AuthTests(unittest.TestCase):
         self.assertEqual(self.admin.get(API + "/demo-batches/history").json()["items"][0]["batch_id"], str(self.batch.id))
         self.assertEqual(len(self.admin.get(API + "/users").json()["items"]), 2)
 
+    def test_freeze_demo_is_management_only_and_audited(self):
+        _, agent = self.member("agent")
+        path = f"{API}/demo-batches/{self.batch.id}/freeze"
+        key = str(uuid4())
+        self.assertEqual(agent.post(path, headers={"Idempotency-Key": key}).status_code, 403)
+        result = self.admin.post(path, headers={"Idempotency-Key": key})
+        self.assertEqual(result.status_code, 200, result.text)
+        self.assertEqual(result.json()["status"], "frozen")
+        self.assertFalse(result.json()["duplicate"])
+        self.db.refresh(self.batch)
+        self.assertEqual(self.batch.status, "frozen")
+        self.assertEqual(self.db.scalar(select(AuditLog.action_type).where(
+            AuditLog.batch_id == self.batch.id, AuditLog.action_type == "demo_frozen")), "demo_frozen")
+        self.assertEqual(self.admin.get(API + "/me").status_code, 401)
+
     def test_session_lifecycle_and_csrf(self):
         anon = self.client()
         self.assertEqual(anon.get(API + "/health/live").status_code, 200)
