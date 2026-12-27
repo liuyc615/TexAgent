@@ -182,6 +182,16 @@ const aiEffectiveness = ref(null)
 const knowledgeEffectiveness = ref(null)
 const analyticsTrendMetric = ref('conversations')
 const costPresentation = computed(() => presentCost(backendOverview.value?.metrics || {}))
+const rollingBudgetSummary = computed(() => {
+  const budget = rollingBudget.value
+  if (!budget || budget.rolling_budget_status === 'unavailable') return '30 天累计预算状态暂不可用。'
+  if (budget.rolling_budget_status !== 'configured') return '未设置 30 天累计预算，云端模型调用保持关闭。'
+  const used = Number(budget.rolling_budget_used_cny)
+  const remaining = Number(budget.rolling_budget_remaining_cny)
+  if (!Number.isFinite(used) || !Number.isFinite(remaining)) return '30 天累计预算读数暂不可用。'
+  const limit = backendAIConfig.value?.rolling_budget_cny
+  return `近 30 天上限 ¥${limit}，已用 ¥${used.toFixed(6)}，剩余 ¥${remaining.toFixed(6)}。`
+})
 const trendMax = computed(() => Math.max(1, ...(analyticsTrend.value?.items || []).map((item) => item.value)))
 async function loadAnalyticsTrend() {
   if (!can('analytics:read')) return
@@ -215,6 +225,7 @@ async function loadCustomerAnalytics() {
   catch (error) { toast(`客户分析读取失败：${error.message}`) }
 }
 const backendAIConfig = ref(null)
+const rollingBudget = ref(null)
 const aiPreviewInput = ref('JX-220 的门幅是多少？')
 const aiPreviewResult = ref(null)
 const aiPreviewBusy = ref(false)
@@ -371,11 +382,12 @@ async function loadConversation(remote) {
 async function refreshBackendState() {
   failure.value = ''
   try {
-    const [batch, knowledge, tickets, queue, overview, config, assignees, drafts, trend, ticketStats, conversationStats, customerStats, effectiveness, knowledgeStats] = await Promise.all([
+    const [batch, knowledge, tickets, queue, overview, config, costs, assignees, drafts, trend, ticketStats, conversationStats, customerStats, effectiveness, knowledgeStats] = await Promise.all([
       request('/demo-batches/current'), backendApi.getKnowledge(), backendApi.getTickets(),
       can('conversation:read') ? backendApi.getConversations() : null,
       can('analytics:read') ? backendApi.getOverview() : null,
       can('config:read') ? backendApi.getAIConfig() : null,
+      can('cost:read') ? backendApi.getCosts() : null,
       can('ticket:assign') ? backendApi.getAssignees() : null,
       can('knowledge:publish') ? request('/batches/' + me.batch_id + '/knowledge/drafts') : null,
       can('analytics:read') ? backendApi.getAnalyticsTrends('conversations') : null,
@@ -407,6 +419,7 @@ async function refreshBackendState() {
     aiEffectiveness.value = effectiveness
     knowledgeEffectiveness.value = knowledgeStats
     backendAIConfig.value = config
+    rollingBudget.value = costs
     newTickets.length = historyTickets.length = 0
     for (const remote of tickets.items) {
       const target = remote.source_type === 'created' ? newTickets : historyTickets
@@ -1124,7 +1137,7 @@ refreshBackendState()
 <article v-for="(t, mode) in knowledgeEffectiveness.search_latency" :key="mode"><span>{{ mode }} · {{ t.count }} 次</span><small>P50 / P95 · {{ t.p50_ms }} / {{ t.p95_ms }} ms</small></article>
 <article><span>向量检索降级率</span><strong>{{ knowledgeEffectiveness.vector_degraded_rate == null ? '暂无样本' : Math.round(knowledgeEffectiveness.vector_degraded_rate * 100) + '%' }}</strong></article>
 <article v-if="knowledgeEffectiveness.rerank"><span>重排回退率 · 跳过 {{ knowledgeEffectiveness.rerank.skipped }} 次</span><strong>{{ knowledgeEffectiveness.rerank.fallback_rate == null ? '暂无样本' : Math.round(knowledgeEffectiveness.rerank.fallback_rate * 100) + '%' }}</strong><small v-if="knowledgeEffectiveness.rerank.count">P50 / P95 · {{ knowledgeEffectiveness.rerank.p50_ms }} / {{ knowledgeEffectiveness.rerank.p95_ms }} ms</small></article>
-</div></details></section><section class="panel module-card"><div class="panel-header"><div><h2>客户服务分析</h2><span class="subtle-text">仅显示当前授权范围内有服务记录的客户。订单数量按米统计，未提供成交金额。</span></div><select v-model="customerAnalyticsTier" aria-label="客户等级筛选" @change="loadCustomerAnalytics"><option value="">全部客户等级</option><option value="key">重点客户</option><option value="standard">标准客户</option><option value="new">新客户</option></select></div><div class="customer-analytics-list"><button v-for="item in customerAnalytics?.items || []" :key="item.customer_id" class="customer-link" @click="openCustomerProfile(item.customer_id)"><span>{{ item.name }} · {{ item.customer_id }} · {{ item.tier }}</span><small>会话 {{ item.conversation_count }} · 工单逾期 {{ item.overdue_ticket_count }} · 满意度 {{ item.satisfaction_average == null ? '—' : `${item.satisfaction_average}/5` }}（{{ item.satisfaction_count }}）· 最近服务 {{ formatDate(item.last_service_at) }}</small></button><p v-if="!customerAnalytics?.items?.length" class="empty-note">当前筛选没有客户服务记录。</p></div></section><section class="panel module-card"><div class="panel-header"><div><h2>成本说明</h2><span class="subtle-text">演示批次数据库估算</span></div></div><div v-if="isManager" class="cost-card"><strong>{{ costPresentation.amount }}</strong><span>{{ costPresentation.note }}</span></div><div v-else class="empty-note">成本估算仅管理层可见。</div><p class="module-disclaimer">统计来自当前演示批次，评测和预览批次不进入运营概览。</p></section></template>
+</div></details></section><section class="panel module-card"><div class="panel-header"><div><h2>客户服务分析</h2><span class="subtle-text">仅显示当前授权范围内有服务记录的客户。订单数量按米统计，未提供成交金额。</span></div><select v-model="customerAnalyticsTier" aria-label="客户等级筛选" @change="loadCustomerAnalytics"><option value="">全部客户等级</option><option value="key">重点客户</option><option value="standard">标准客户</option><option value="new">新客户</option></select></div><div class="customer-analytics-list"><button v-for="item in customerAnalytics?.items || []" :key="item.customer_id" class="customer-link" @click="openCustomerProfile(item.customer_id)"><span>{{ item.name }} · {{ item.customer_id }} · {{ item.tier }}</span><small>会话 {{ item.conversation_count }} · 工单逾期 {{ item.overdue_ticket_count }} · 满意度 {{ item.satisfaction_average == null ? '—' : `${item.satisfaction_average}/5` }}（{{ item.satisfaction_count }}）· 最近服务 {{ formatDate(item.last_service_at) }}</small></button><p v-if="!customerAnalytics?.items?.length" class="empty-note">当前筛选没有客户服务记录。</p></div></section><section class="panel module-card"><div class="panel-header"><div><h2>成本说明</h2><span class="subtle-text">演示批次数据库估算</span></div></div><div v-if="isManager" class="cost-card"><strong>{{ costPresentation.amount }}</strong><span>{{ costPresentation.note }}</span><small>{{ rollingBudgetSummary }}</small></div><div v-else class="empty-note">成本估算仅管理层可见。</div><p class="module-disclaimer">统计来自当前演示批次，评测和预览批次不进入运营概览。</p></section></template>
         <template v-else-if="activeView === 'ai'"><section v-if="can('config:write')" class="panel module-card ai-preview-panel"><div class="panel-header"><div><h2>规则预览</h2><span class="subtle-text">Mock · 已保存策略 v{{ policy.version }} · 访客身份，只读查询当前批次</span></div><span class="status-chip">不调用模型</span></div><form class="ai-preview-form" @submit.prevent="runAIPreview"><label for="ai-preview-message">合成客户咨询</label><textarea id="ai-preview-message" v-model="aiPreviewInput" maxlength="2000" rows="3" placeholder="输入一条测试咨询" required></textarea><div class="ai-preview-actions"><small>仅返回意图、路由、规则草稿和公开依据。不会发送消息、创建工单或计入运营指标。</small><button class="button button-primary" :disabled="aiPreviewBusy || !aiPreviewInput.trim()">{{ aiPreviewBusy ? '预览中…' : '运行 Mock 预览' }}</button></div></form><div v-if="aiPreviewResult" class="ai-preview-result"><div class="customer-insights"><article><span>识别意图</span><strong>{{ intents[aiPreviewResult.intent] }}</strong></article><article><span>处理路由</span><strong>{{ routes[aiPreviewResult.route] }}</strong></article><article><span>风险级别</span><strong>{{ risks[aiPreviewResult.risk_level] || '—' }}</strong></article></div><p v-if="aiPreviewResult.policy_reason">{{ reasons[aiPreviewResult.policy_reason] }}</p>
           <div v-if="aiPreviewResult.reply_draft" class="ai-preview-draft"><strong>规则草稿</strong><p>{{ aiPreviewResult.reply_draft }}</p></div><div class="ai-preview-evidence"><strong>公开依据</strong><p v-for="(item, index) in aiPreviewResult.evidence" :key="`${item.reference || item.kind}-${index}`">{{ {knowledge:'知识库',stock:'库存',order:'订单'}[item.kind] }} · {{ item.title || ({ok:'已核实',stale:'已过期',not_found:'待核实',timeout:'超时',scope_denied:'待核实'})[item.status] }} {{ item.reference }}</p><p v-if="!aiPreviewResult.evidence.length" class="empty-note">本次预览没有公开依据。</p></div></div></section><section class="panel module-card"><div class="panel-header"><div><h2>AI 模型与演示策略</h2><span class="subtle-text">由服务端统一执行</span></div><span class="mode-chip">{{ modelStatusLabel }}</span></div><div class="config-list"><div class="config-row"><span><strong>后端模型配置</strong><small>{{ modelStatusLabel }}。{{ backendAIConfig?.configured ? '已配置密钥，尚未验证云端连通性。' : '默认使用 Mock 规则，可在后端 .env 中启用 DeepSeek。' }} {{ backendAIConfig?.budget_configured ? '每条客户消息最高预留 ¥' + backendAIConfig.message_budget_cny + ' 模型费用。' : '未配置单条消息预算或人民币单价时，服务端会阻止云端模型请求。' }}</small></span></div><div class="config-row"><span><strong>DeepSeek 回复草稿</strong><small>首版自由生成内容需要客服审核。库存回复保持固定数量和更新时间。</small></span><span class="status-chip warning">确认后发送</span></div><div class="config-row"><span><strong>质量、交期、售后和赔付类</strong><small>固定进入客服审核，不允许自动发送</small></span><span class="status-chip warning">人工审核</span></div></div><form v-if="can('config:write')" class="modal-body" @submit.prevent="updateWorkspace({auto_intents: policy.auto_intents, auto_paused: policy.auto_paused, suggest_only: policy.suggest_only,
               stock_max_age_minutes: policy.stock_max_age_minutes, intent_confidence: policy.intent_confidence,
