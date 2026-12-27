@@ -12,6 +12,10 @@ class StrictRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
 
+class AIPreviewRequest(StrictRequest):
+    message: str = Field(min_length=1, max_length=2000, pattern=r"\S")
+
+
 class CreateBatchRequest(StrictRequest):
     template_id: Literal["TEXTILE-DEMO-01"]
     mode: Literal["mock", "live"]

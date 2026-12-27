@@ -159,7 +159,7 @@ def _append_trace(state: WorkflowState, node: str, started: float, input_summary
     return events
 
 
-def build_workflow(db: Session):
+def build_workflow(db: Session, *, force_mock: bool = False):
     def understand(state: WorkflowState) -> dict:
         started = time.perf_counter()
         text = state["message"].content
@@ -217,7 +217,7 @@ def build_workflow(db: Session):
         llm = None
         settings = get_settings()
         deadline = started + settings.deepseek_timeout_seconds
-        if settings.ai_mode == "live" and settings.deepseek_enable_understanding:
+        if not force_mock and settings.ai_mode == "live" and settings.deepseek_enable_understanding:
             llm = deepseek_understand(text, entities, deadline=deadline, budget_remaining=settings.deepseek_message_budget_cny)
             if isinstance(llm.value, IntentPrediction):
                 candidate = llm.value
@@ -357,7 +357,10 @@ def build_workflow(db: Session):
                 }
                 search_query = f"{message.content} {intent_terms.get(state['intent'], '')}".strip()
                 search_started = time.perf_counter()
-                found = search(db, batch, search_query, product_id, get_settings(),
+                search_settings = get_settings()
+                if force_mock:
+                    search_settings = search_settings.model_copy(update={"embedding_mode": "mock", "reranker_mode": "off"})
+                found = search(db, batch, search_query, product_id, search_settings,
                                color_code=entities.get("color_code"))
                 knowledge_trace = found.trace()
                 knowledge_trace["search_ms"] = round((time.perf_counter() - search_started) * 1000, 2)
@@ -384,7 +387,7 @@ def build_workflow(db: Session):
                         "search_mode": found.mode, "degraded": bool(found.error),
                     })
                 if state["intent"] == "quality":
-                    staff_found = search(db, batch, search_query, product_id, get_settings(),
+                    staff_found = search(db, batch, search_query, product_id, search_settings,
                                          scope="internal", color_code=entities.get("color_code"))
                     for rank, hit in enumerate(staff_found.hits, 1):
                         staff_references.append(hit.ref)
@@ -580,7 +583,8 @@ def build_workflow(db: Session):
             if route_name not in {"handoff", "human_only"}:
                 route_name = "review"
         elif (
-            settings.ai_mode == "live"
+            not force_mock
+            and settings.ai_mode == "live"
             and state["intent"] not in {"stock", "greeting"}
             and route_name not in {"clarify", "handoff", "human_only"}
         ):

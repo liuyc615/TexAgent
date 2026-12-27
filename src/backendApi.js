@@ -242,6 +242,9 @@ export const backendApi = {
   async getAIConfig() {
     return request('/ai/config')
   },
+  async previewAI(message) {
+    return request('/ai/preview', { method: 'POST', body: JSON.stringify({ message }) })
+  },
   async getTrace(traceId) {
     const batchId = this.ensureBatch()
     return request(`/batches/${batchId}/traces/${traceId}`)

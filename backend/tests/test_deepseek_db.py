@@ -16,7 +16,7 @@ from sqlalchemy import create_engine, func, select
 from sqlalchemy.orm import Session
 
 from app.core.config import Settings, get_settings
-from app.db.models import AiRun, AuditLog, Contact, ContactIdentity, Conversation, DemoBatch, Message, Ticket, TicketDraft, TicketDraftVersion, TicketEvent, User
+from app.db.models import AiRun, AuditLog, Contact, ContactIdentity, Conversation, DemoBatch, Message, Ticket, TicketDraft, TicketDraftVersion, TicketEvent, TraceEvent, User
 from app.db.session import get_db
 from app.main import app
 from app.services.deepseek import DeepSeekClient
@@ -98,6 +98,28 @@ class DeepSeekDatabaseTests(unittest.TestCase):
             self.db.add(Membership(account_id=account.id, batch_id=batch.id, user_id=user))
         self.db.commit()
         return {**batch_response(batch), "batch_id": str(batch.id), "clock_now": batch.initial_time.isoformat()}
+
+    def test_ai_preview_is_mock_only_and_does_not_persist_business_records(self):
+        batch = self.batch()
+        batch_id = batch["batch_id"]
+        self.config = self.config.model_copy(update={"deepseek_enable_understanding": True})
+        counts_before = {
+            model: self.db.scalar(select(func.count()).select_from(model).where(model.batch_id == batch_id))
+            for model in (Conversation, Message, AiRun, TraceEvent, Ticket)
+        }
+        with patch("app.services.agent_workflow.get_settings", return_value=self.config.model_copy(
+                update={"deepseek_enable_understanding": True})):
+            response = self.manager.post("/api/v1/ai/preview", json={"message": "你好，在吗？"})
+        self.assertEqual(response.status_code, 200, response.text)
+        self.assertEqual(response.json()["mode"], "mock")
+        self.assertFalse(response.json()["persisted"])
+        self.assertEqual(response.json()["intent"], "greeting")
+        self.assertEqual(self.requests, [])
+        counts_after = {
+            model: self.db.scalar(select(func.count()).select_from(model).where(model.batch_id == batch_id))
+            for model in counts_before
+        }
+        self.assertEqual(counts_after, counts_before)
 
     def managed_run(self, batch, result):
         response = self.manager.get(f"/api/v1/batches/{batch['batch_id']}/runs/{result['ai_run']['run_id']}")

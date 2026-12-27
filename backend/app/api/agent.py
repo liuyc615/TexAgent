@@ -9,12 +9,12 @@ from sqlalchemy.orm import Session
 from app.core.config import get_settings
 from app.db.models import AuditLog, Conversation, AiRun, Message, TraceEvent, KnowledgeCitation, KnowledgeVersion, MessageKnowledgeRef
 from app.db.session import get_db
-from app.services.agent_workflow import run_message
+from app.services.agent_workflow import build_workflow, run_message
 from app.dependencies.auth import Actor, require
 from app.services.authorization import conversation_filter, conversation_for, visible_run, trace_summary
 from app.services.citations import describe, source_entities
 from app.services.knowledge_search import search
-from app.schemas import AttachCitation, CitationFeedback
+from app.schemas import AIPreviewRequest, AttachCitation, CitationFeedback
 
 router = APIRouter(tags=["AI workflow and traces"])
 
@@ -40,6 +40,53 @@ def ai_config() -> dict:
         "business_data_source": "synthetic",
         "billing_currency": "CNY",
         "pricing_configured": settings.deepseek_input_cny_per_million is not None and settings.deepseek_output_cny_per_million is not None,
+    }
+
+
+@router.post("/ai/preview", dependencies=[Depends(require("config:write"))],
+             summary="使用 Mock 规则预览 AI 路由和回复，不写入业务记录")
+def ai_preview(body: AIPreviewRequest, actor: Actor = Depends(require("config:write")),
+               db: Session = Depends(get_db)) -> dict:
+    # Preview is deliberately isolated from run_message. force_mock remains
+    # effective even when the service is configured for live model calls.
+    batch = actor.batch
+    message = Message(batch_id=batch.id, id="preview", conversation_id="preview",
+                      channel="preview", channel_account="preview", direction="inbound",
+                      status="received", content=body.message)
+    conversation = Conversation(batch_id=batch.id, id="preview", customer_id=None,
+                                contact_id=None, channel="preview", channel_account="preview",
+                                owner_mode="ai", status="new", pending_context={})
+    state = {
+        "batch": batch, "message": message, "conversation": conversation,
+        "intent": "other", "additional_intents": [], "entities": {}, "route": "review",
+        "risk_level": "medium", "required_queries": [], "evidence_refs": [],
+        "staff_evidence_refs": [], "evidence": [], "trace_events": [], "llm_calls": [],
+    }
+    result = build_workflow(db, force_mock=True).invoke(state)
+    policy = batch.policy or {}
+    policy_reason = None
+    if result["route"] in {"auto", "clarify"}:
+        if policy.get("auto_paused"):
+            policy_reason = "AUTO_PAUSED"
+        elif policy.get("suggest_only"):
+            policy_reason = "SUGGEST_ONLY"
+        elif result["intent"] not in policy.get("auto_intents", []):
+            policy_reason = "INTENT_NOT_ENABLED"
+    if policy_reason:
+        result["route"] = "review"
+        result["risk_level"] = "medium"
+    evidence = [
+        {key: item[key] for key in ("kind", "status", "reference", "title", "source", "rank") if key in item}
+        for item in result.get("evidence", [])
+        if item.get("visibility") != "internal"
+        and (item.get("kind") != "knowledge" or item.get("visibility", "customer") == "customer")
+    ]
+    return {
+        "preview": True, "mode": "mock", "persisted": False,
+        "intent": result["intent"], "additional_intents": result.get("additional_intents", []),
+        "entities": result.get("entities", {}), "route": result["route"],
+        "risk_level": result.get("risk_level"), "reply_draft": result.get("reply_draft"),
+        "policy_reason": policy_reason, "evidence": evidence,
     }
 
 

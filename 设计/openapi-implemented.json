@@ -2400,6 +2400,54 @@
         ]
       }
     },
+    "/api/v1/ai/preview": {
+      "post": {
+        "tags": [
+          "AI workflow and traces"
+        ],
+        "summary": "使用 Mock 规则预览 AI 路由和回复，不写入业务记录",
+        "operationId": "ai_preview_api_v1_ai_preview_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AIPreviewRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "type": "object",
+                  "title": "Response Ai Preview Api V1 Ai Preview Post"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "Session": []
+          }
+        ]
+      }
+    },
     "/api/v1/batches/{batch_id}/messages/{message_id}/runs": {
       "post": {
         "tags": [
@@ -5435,6 +5483,23 @@
   },
   "components": {
     "schemas": {
+      "AIPreviewRequest": {
+        "properties": {
+          "message": {
+            "type": "string",
+            "maxLength": 2000,
+            "minLength": 1,
+            "pattern": "\\S",
+            "title": "Message"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "message"
+        ],
+        "title": "AIPreviewRequest"
+      },
       "Access": {
         "properties": {
           "role": {
