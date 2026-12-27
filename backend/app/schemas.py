@@ -280,6 +280,10 @@ class ReplyDraftRejectRequest(StrictRequest):
     reason: str = Field(min_length=1, max_length=500)
 
 
+class NotificationAckRequest(StrictRequest):
+    action_id: str = Field(min_length=1, max_length=100)
+
+
 class TicketTransitionRequest(StrictRequest):
     action_id: str = Field(min_length=1, max_length=100)
     expected_version: int = Field(ge=1)

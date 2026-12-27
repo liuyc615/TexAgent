@@ -4423,7 +4423,7 @@
         "tags": [
           "Human workflow"
         ],
-        "summary": "授权范围内的工单提醒",
+        "summary": "授权范围内的工单提醒与个人已读状态",
         "operationId": "notifications_api_v1_batches__batch_id__notifications_get",
         "security": [
           {
@@ -4442,6 +4442,71 @@
             }
           }
         ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/batches/{batch_id}/notifications/{notification_id}:ack": {
+      "post": {
+        "tags": [
+          "Human workflow"
+        ],
+        "summary": "确认本人已查看提醒，不改变工单状态",
+        "operationId": "acknowledge_notification_api_v1_batches__batch_id__notifications__notification_id__ack_post",
+        "security": [
+          {
+            "Session": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "batch_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "title": "Batch Id"
+            }
+          },
+          {
+            "name": "notification_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Notification Id"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/NotificationAckRequest"
+              }
+            }
+          }
+        },
         "responses": {
           "200": {
             "description": "Successful Response",
@@ -7492,6 +7557,22 @@
           "password"
         ],
         "title": "NewAccount"
+      },
+      "NotificationAckRequest": {
+        "properties": {
+          "action_id": {
+            "type": "string",
+            "maxLength": 100,
+            "minLength": 1,
+            "title": "Action Id"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "action_id"
+        ],
+        "title": "NotificationAckRequest"
       },
       "Options": {
         "properties": {

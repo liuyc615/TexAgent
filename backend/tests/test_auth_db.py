@@ -236,6 +236,60 @@ class AuthTests(unittest.TestCase):
             "action_id": "second", "confirm": True, "priority": "high"}).json()
         self.assertEqual(datetime.fromisoformat(new["sla_due_at"]) - due, timedelta(hours=8))
 
+    def test_notifications_are_personal_idempotent_and_preserve_ticket(self):
+        _, agent = self.member("agent")
+        _, other = self.member("agent")
+        quality_id, quality = self.member("quality")
+        _, other_quality = self.member("quality")
+        created = agent.post(self.prefix + "/conversations/V03/tickets:confirm", json={
+            "action_id": "notification-ticket", "confirm": True, "priority": "high"})
+        self.assertEqual(created.status_code, 201, created.text)
+        ticket_path = self.prefix + "/tickets/" + created.json()["ticket_id"]
+        assigned = agent.post(ticket_path + ":assign", json={
+            "action_id": "notification-assign", "assignee_id": quality_id,
+            "role": "quality", "expected_version": 1})
+        self.assertEqual(assigned.status_code, 200, assigned.text)
+        advanced = self.admin.post(self.prefix + "/workspace", json={
+            "action_id": "notification-clock", "expected_version": 1, "advance_minutes": 240})
+        self.assertEqual(advanced.status_code, 200, advanced.text)
+        path = self.prefix + "/notifications"
+        listing = agent.get(path)
+        self.assertEqual(listing.status_code, 200, listing.text)
+        self.assertEqual(listing.json()["unread_count"], 2)
+        self.assertTrue(all(not item["acknowledged"] for item in listing.json()["items"]))
+        self.assertEqual(other.get(path).json()["items"], [])
+        self.assertEqual(quality.get(path).json()["unread_count"], 2)
+        self.assertEqual(other_quality.get(path).json()["unread_count"], 0)
+        before = agent.get(ticket_path).json()
+        notice_id = listing.json()["items"][0]["id"]
+        ack = path + "/" + notice_id + ":ack"
+        body = {"action_id": "notification-ack"}
+        self.assertEqual(self.client().post(ack, json=body).status_code, 401)
+        self.assertEqual(agent.post(ack, json=body, headers={"X-CSRF-Token": ""}).status_code, 403)
+        self.assertEqual(other.post(ack, json=body).status_code, 404)
+        self.assertEqual(other_quality.post(ack, json=body).status_code, 404)
+        self.assertEqual(agent.post(f"{API}/batches/{uuid4()}/notifications/{notice_id}:ack", json=body).status_code, 403)
+        result = agent.post(ack, json=body)
+        self.assertEqual(result.status_code, 200, result.text)
+        self.assertFalse(result.json()["duplicate"])
+        self.assertTrue(agent.post(ack, json=body).json()["duplicate"])
+        self.assertTrue(agent.post(ack, json={"action_id": "another-ack"}).json()["duplicate"])
+        after = agent.get(path).json()
+        self.assertEqual(after["unread_count"], 1)
+        self.assertFalse(after["items"][0]["acknowledged"])
+        self.assertTrue(after["items"][1]["acknowledged"])
+        self.assertEqual(self.admin.get(path).json()["unread_count"], 2)
+        self.assertEqual(quality.get(path).json()["unread_count"], 2)
+        self.assertFalse(quality.post(ack, json=body).json()["duplicate"])
+        self.assertEqual(quality.get(path).json()["unread_count"], 1)
+        second_id = after["items"][0]["id"]
+        self.assertEqual(agent.post(path + "/" + second_id + ":ack", json=body).status_code, 409)
+        self.assertEqual(agent.get(ticket_path).json(), before)
+        logs = self.db.scalars(select(AuditLog).where(
+            AuditLog.batch_id == self.batch.id, AuditLog.action_type == "notification_acknowledged",
+            AuditLog.resource_id == notice_id)).all()
+        self.assertEqual(len(logs), 2)
+
     def test_candidate_requires_redaction_and_review(self):
         from app.db.models import Ticket
         _, agent = self.member("agent")

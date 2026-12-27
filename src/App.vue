@@ -19,6 +19,7 @@ import { conversationQueueStatus } from './conversationStatus.js'
 import TracePanel from './TracePanel.vue'
 import { formatDuration, presentTrace, traceNodeLabel, traceOutcome } from './tracePresentation.js'
 import { presentCost } from './costPresentation.js'
+import { useNotifications } from './notifications.js'
 
 const me = viewer.value
 const template = reactive({ initial_time: new Date().toISOString(), template_id: '', customers: [], orders: [], users: [], knowledge: [] })
@@ -56,7 +57,12 @@ const activeView = computed({
 const currentRole = ref(me.role)
 const selectedId = ref('V03')
 const searchText = ref('')
-const notices = ref([])
+const notifications = useNotifications(me.batch_id, request, submit)
+const { items: notices, unreadCount: unreadNotices, pending: pendingNotices } = notifications
+async function acknowledgeNotice(notice) {
+  try { await notifications.acknowledge(notice) }
+  catch (error) { toast(`提醒确认未完成，请刷新核对后重试。${error.message}`) }
+}
 const workspaceBusy = ref(false)
 const previousDemos = ref(null)
 async function showDemoHistory() {
@@ -385,7 +391,7 @@ async function refreshBackendState() {
     }
     Object.assign(template, batch)
     Object.assign(policy, { knowledge_min_lexical_score: config?.knowledge_min_lexical_score }, batch.workspace)
-    notices.value = (await request('/batches/' + me.batch_id + '/notifications')).items
+    await notifications.load()
     template.knowledge = knowledge.items.map((doc) => ({ ...doc, id: doc.document_id }))
     template.users = assignees?.items || []
     knowledgeDrafts.value = drafts?.items || []
@@ -870,7 +876,7 @@ refreshBackendState()
     </aside>
 
     <main class="app-main">
-      <header class="topbar"><div class="breadcrumb"><span>工作台</span><span>›</span><strong>{{ currentLabel }}</strong></div><div class="topbar-actions"><label v-if="activeView === 'inbox'" class="global-search"><span>⌕</span><input v-model="searchText" placeholder="搜索当前模拟数据" /></label><button class="mode-chip" @click="activeView = 'tickets'">工单提醒 {{ notices.length }}</button><div class="profile-control" @keydown.esc="profileMenu = false">
+      <header class="topbar"><div class="breadcrumb"><span>工作台</span><span>›</span><strong>{{ currentLabel }}</strong></div><div class="topbar-actions"><label v-if="activeView === 'inbox'" class="global-search"><span>⌕</span><input v-model="searchText" placeholder="搜索当前模拟数据" /></label><button class="mode-chip" @click="activeView = 'tickets'">工单提醒 {{ unreadNotices }}</button><div class="profile-control" @keydown.esc="profileMenu = false">
           <button class="button button-secondary" :aria-expanded="profileMenu" @click="profileMenu = !profileMenu">{{ me.display_name }} ⌄</button>
           <div v-if="profileMenu" class="account-menu">
             <strong>{{ me.display_name }}</strong><small>{{ roles[me.role] }} · {{ me.scope }}</small>
@@ -1011,11 +1017,14 @@ refreshBackendState()
         </template>
         <template v-else-if="activeView === 'tickets'">
           <details v-if="notices.length" class="panel module-card">
-            <summary>工单提醒 · {{ notices.length }} 条</summary>
-            <button v-for="notice in notices" :key="notice.id" class="module-row" @click="focusTicket(notice.ticket_id)">
-              <span>{{ formatDate(notice.at) }}</span><strong>{{ notice.title || notice.ticket_id }}</strong>
-              <span>{{ { sla_due: '已到期', sla_warning: '距到期 30 分钟', ticket_note: '新增处理记录' }[notice.kind] }}</span>
-            </button>
+            <summary>工单提醒 · {{ unreadNotices }} 条未读 · 展示最近 {{ notices.length }} 条（未读优先）</summary>
+            <p class="subtle-text">确认只记录本人已查看，工单状态和 SLA 保持不变。</p>
+            <div v-for="notice in notices" :key="notice.id" class="module-row">
+              <button class="text-button primary" @click="focusTicket(notice.ticket_id)">{{ notice.title || notice.ticket_id }}</button>
+              <span>{{ formatDate(notice.at) }} · {{ { sla_due: '已到期', sla_warning: '距到期 30 分钟', ticket_note: '新增处理记录' }[notice.kind] }}</span>
+              <span v-if="notice.acknowledged" class="subtle-text">已查看</span>
+              <button v-else class="button button-secondary" :disabled="pendingNotices.has(notice.id)" @click="acknowledgeNotice(notice)">{{ pendingNotices.has(notice.id) ? '确认中…' : '确认已查看' }}</button>
+            </div>
           </details><section class="panel module-card"><div class="panel-header"><div><h2>工单列表</h2><span class="subtle-text">{{ isAgent || isManager ? '正式工单只在客服确认后创建' : '只显示分派给本人的工单' }} · {{ visibleTickets.length }} 条</span></div><button class="button button-primary" v-if="isAgent && current" @click="activeView = 'inbox'; openTicketDraft()">从当前会话创建草稿</button></div><div class="list-filters"><input v-model="ticketSearch" class="module-search" type="search" aria-label="搜索工单" placeholder="搜索工单号、标题、客户或负责人" /><select v-model="ticketStatusFilter" aria-label="按工单状态筛选"><option value="all">全部状态</option><option value="pending">待处理</option><option value="assigned">已分派</option><option value="in_progress">处理中</option><option value="awaiting_customer">等待客户</option><option value="resolved">已解决</option><option value="closed">已关闭</option></select>
             <select v-model="extraTickets.priority" aria-label="工单优先级"><option value="">全部优先级</option><option v-for="(name,key) in priorities" :key="key" :value="key">{{ name }}</option></select>
             <select v-model="extraTickets.intent" aria-label="工单问题类型"><option value="">全部问题</option><option value="unclassified">未分类</option><option v-for="(name,key) in intents" :key="key" :value="key">{{ name }}</option></select>

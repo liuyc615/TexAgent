@@ -18,7 +18,7 @@ from app.dependencies.auth import Actor, current_actor, require
 from app.services import citations
 from app.services.authorization import conversation_for, ticket_for_update, ticket_filter
 from app.schemas import (
-    WorkspaceChange, RetryDeliveryRequest, DeliveryReceiptRequest, EndConversationRequest, ActionConfirmRequest, CopilotToggleRequest, TakeoverRequest, TicketAssignRequest,
+    WorkspaceChange, NotificationAckRequest, RetryDeliveryRequest, DeliveryReceiptRequest, EndConversationRequest, ActionConfirmRequest, CopilotToggleRequest, TakeoverRequest, TicketAssignRequest,
     TicketConfirmRequest, TicketDraftConfirmRequest, TicketDraftCreateRequest,
     TicketDraftVersionRequest, TicketKnowledgeCandidateRequest, TicketTransitionRequest, ReplyDraftSaveRequest, ReplyDraftRejectRequest, CustomerProfileChangeRequest, CustomerFeedbackRequest,
 )
@@ -977,8 +977,7 @@ def delivery_receipt(batch_id: UUID, message_id: str, body: DeliveryReceiptReque
     return {"message_id": message.id, "status": message.status, "duplicate": False}
 
 
-@router.get("/batches/{batch_id}/notifications", summary="授权范围内的工单提醒")
-def notifications(batch_id: UUID, actor: Actor = Depends(require("ticket:read")), db: Session = Depends(get_db)):
+def _notification_query(batch_id, actor):
     query = select(TicketEvent, Ticket).join(Ticket, (Ticket.batch_id == TicketEvent.batch_id)
         & (Ticket.id == TicketEvent.ticket_id)).where(
         Ticket.batch_id == batch_id, ticket_filter(actor),
@@ -986,6 +985,51 @@ def notifications(batch_id: UUID, actor: Actor = Depends(require("ticket:read"))
     )
     if actor.user.role not in {"agent", "manager"}:
         query = query.where(TicketEvent.details["assignee_id"].astext == actor.user.id)
-    return {"items": [{"id": event.id, "ticket_id": ticket.id, "title": ticket.title,
-                       "kind": event.event_type, "at": event.created_at, "status": ticket.status}
-                      for event, ticket in db.execute(query.order_by(TicketEvent.created_at.desc()).limit(100))]}
+    return query
+
+
+def _notification_ack(actor):
+    return select(AuditLog.id).where(
+        AuditLog.batch_id == actor.batch.id, AuditLog.actor_id == actor.user.id,
+        AuditLog.action_type == "notification_acknowledged",
+        AuditLog.resource_type == "notification", AuditLog.resource_id == TicketEvent.id,
+        AuditLog.result == "succeeded",
+    ).correlate(TicketEvent).exists()
+
+
+@router.get("/batches/{batch_id}/notifications", summary="授权范围内的工单提醒与个人已读状态")
+def notifications(batch_id: UUID, actor: Actor = Depends(require("ticket:read")), db: Session = Depends(get_db)):
+    acknowledged = _notification_ack(actor)
+    query = _notification_query(batch_id, actor).add_columns(acknowledged.label("acknowledged"))
+    unread = db.scalar(select(func.count()).select_from(
+        query.where(~acknowledged).subquery())) or 0
+    return {"unread_count": unread, "items": [
+        {"id": event.id, "ticket_id": ticket.id, "title": ticket.title,
+         "kind": event.event_type, "at": event.created_at, "status": ticket.status,
+         "acknowledged": read}
+        for event, ticket, read in db.execute(query.order_by(
+            acknowledged, TicketEvent.created_at.desc(), TicketEvent.id).limit(100))]}
+
+
+@router.post("/batches/{batch_id}/notifications/{notification_id}:ack", summary="确认本人已查看提醒，不改变工单状态")
+def acknowledge_notification(batch_id: UUID, notification_id: str, body: NotificationAckRequest,
+                             actor: Actor = Depends(require("ticket:read")), db: Session = Depends(get_db)):
+    row = db.execute(_notification_query(batch_id, actor).where(
+        TicketEvent.id == notification_id).with_for_update(of=TicketEvent)).first()
+    if row is None:
+        raise HTTPException(404, {"code": "NOTIFICATION_NOT_FOUND", "message": "提醒不可用"})
+    event, ticket = row
+    existing = _action(actor, db, "acknowledge_notification", body.action_id, {"notification_id": notification_id})
+    read = db.scalar(select(_notification_ack(actor)).where(TicketEvent.batch_id == batch_id,
+                                                           TicketEvent.id == notification_id))
+    if not read:
+        _audit(db, batch_id=batch_id, action_id=body.action_id, actor=actor,
+               action_type="notification_acknowledged", resource_type="notification",
+               resource_id=notification_id, result="succeeded", details={"ticket_id": ticket.id})
+    if not existing:
+        record = db.scalar(select(IdempotencyRecord).where(
+            IdempotencyRecord.operation == _operation(actor, "acknowledge_notification"),
+            IdempotencyRecord.key == body.action_id))
+        record.resource_id = notification_id
+    db.commit()
+    return {"id": notification_id, "ticket_id": ticket.id, "acknowledged": True, "duplicate": bool(read)}
