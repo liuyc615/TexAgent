@@ -1380,6 +1380,26 @@ class DeepSeekDatabaseTests(unittest.TestCase):
         self.assertEqual(data["overdue_count"], 0)
         self.assertEqual(data["on_time_resolution_rate"], 1)
         self.assertEqual(data["average_resolution_seconds"], 1800)
+        self.assertEqual(data["by_issue"][0]["intent"], "unclassified")
+        self.assertEqual(data["by_owner"][0]["assignee"], "unassigned")
+        prefix = f"/api/v1/batches/{batch_id}/analytics/"
+        for index, deadline in enumerate([ticket_due, now + timedelta(minutes=10)]):
+            self.db.add(Ticket(batch_id=batch_id, id=f"open-{index}", conversation_id=conversation_id,
+                               message_id=message_id, customer_id="C01", contact_id=contact_id, channel="web",
+                               customer_text="时间测试", agent_id="CS-01", priority="normal", status="pending",
+                               sla_due_at=deadline, created_at=ticket_created, source_type="created"))
+            self.db.flush()
+        self.db.commit()
+        stats = self.client.get(prefix + "tickets").json()
+        self.assertEqual(stats["due_count"], 2)
+        self.assertEqual(stats["on_time_resolution_rate"], 0.5)
+        self.assertEqual(sum(day["created"] for day in stats["trend"]), 3)
+        for sla, target in [("soon", "open-1"), ("overdue", "open-0")]:
+            detail = self.client.get(prefix + "drilldown", params={
+                "kind": "tickets", "sla": sla, "assignee": "unassigned", "intent": "unclassified",
+            })
+            self.assertEqual(detail.status_code, 200, detail.text)
+            self.assertEqual([item["id"] for item in detail.json()["items"]], [target])
 
     def test_conversation_analytics_handles_empty_authorized_scope(self):
         batch = self.batch()

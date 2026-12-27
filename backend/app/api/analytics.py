@@ -1,9 +1,10 @@
+from collections import Counter, defaultdict
 from datetime import date, datetime, time, timedelta
 from zoneinfo import ZoneInfo
 from uuid import UUID
 
 from fastapi import APIRouter, Depends, Query
-from sqlalchemy import case, func, select
+from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
 from app.db.models import AiRun, AuditLog, Conversation, Customer, CustomerFeedback, CustomerOrder, KnowledgeCitation, Message, MessageKnowledgeRef, Ticket, TicketEvent, TraceEvent
@@ -24,6 +25,8 @@ def analytics_drilldown(
     customer_tier: str | None = None,
     status: str | None = None,
     intent: str | None = None,
+    assignee: str | None = None,
+    sla: str | None = None,
     page: int = 1,
     page_size: int = 20,
     actor: Actor = Depends(require("analytics:read")),
@@ -46,6 +49,8 @@ def analytics_drilldown(
     end_at = datetime.combine(to_date + timedelta(days=1), time.min, tzinfo=beijing) if to_date else None
     offset = (page - 1) * page_size
 
+    if sla and (kind != "tickets" or sla not in {"due", "overdue", "soon"}):
+        raise HTTPException(422, {"code": "INVALID_SLA", "message": "工单时限筛选无效"})
     if kind == "conversations":
         first_inbound = select(
             Message.conversation_id.label("conversation_id"), func.min(Message.created_at).label("first_inbound_at"),
@@ -77,6 +82,9 @@ def analytics_drilldown(
             stmt = stmt.where(Customer.tier == customer_tier)
         if status:
             stmt = stmt.where(Conversation.status == status)
+        if assignee:
+            stmt = stmt.where(Conversation.assignee_id.is_(None) if assignee == "unassigned"
+                              else Conversation.assignee_id == assignee)
         if intent:
             stmt = stmt.where(first_intent == intent)
         count_stmt = select(func.count()).select_from(stmt.subquery())
@@ -90,7 +98,9 @@ def analytics_drilldown(
             "assignee_id": conversation.assignee_id,
         } for conversation, name, tier, first_at, response_at, row_intent in rows]
     else:
-        stmt = select(Ticket, Customer.name, Customer.tier).join(
+        stmt = select(Ticket, Customer.name, Customer.tier, AiRun.intent).outerjoin(
+            AiRun, (AiRun.batch_id == Ticket.batch_id) & (AiRun.message_id == Ticket.message_id),
+        ).join(
             Customer, (Customer.batch_id == Ticket.batch_id) & (Customer.id == Ticket.customer_id),
         ).where(Ticket.batch_id == batch_id, Ticket.source_type == "created", ticket_filter(actor))
         if start_at:
@@ -103,64 +113,89 @@ def analytics_drilldown(
             stmt = stmt.where(Customer.tier == customer_tier)
         if status:
             stmt = stmt.where(Ticket.status == status)
+        if assignee:
+            stmt = stmt.where(Ticket.assigned_to.is_(None) if assignee == "unassigned"
+                              else Ticket.assigned_to == assignee)
         if intent:
-            stmt = stmt.where(select(AiRun.id).where(
-                AiRun.batch_id == batch_id, AiRun.conversation_id == Ticket.conversation_id,
-                AiRun.intent == intent,
-            ).exists())
+            stmt = stmt.where(AiRun.intent.is_(None) if intent == "unclassified" else AiRun.intent == intent)
+        if sla:
+            now = actor.batch.clock_now
+            if sla == "due":
+                stmt = stmt.where(Ticket.sla_due_at <= now)
+            else:
+                stmt = stmt.where(Ticket.status.not_in(["resolved", "closed"]))
+                stmt = stmt.where(Ticket.sla_due_at < now) if sla == "overdue" else stmt.where(
+                    Ticket.sla_due_at.between(now, now + timedelta(minutes=30)))
         total = db.scalar(select(func.count()).select_from(stmt.subquery())) or 0
-        rows = db.execute(stmt.order_by(first_inbound.c.first_inbound_at.desc()).offset(offset).limit(page_size)).all()
+        rows = db.execute(stmt.order_by(Ticket.created_at.desc(), Ticket.id).offset(offset).limit(page_size)).all()
         items = [{
             "id": ticket.id, "title": ticket.title or ticket.customer_text,
             "customer_id": ticket.customer_id, "customer_name": name, "customer_tier": tier,
             "channel": ticket.channel, "status": ticket.status, "priority": ticket.priority,
             "assignee_id": ticket.assigned_to, "created_at": ticket.created_at,
-            "sla_due_at": ticket.sla_due_at,
-        } for ticket, name, tier in rows]
+            "sla_due_at": ticket.sla_due_at, "intent": issue, "conversation_id": ticket.conversation_id,
+        } for ticket, name, tier, issue in rows]
     return {"kind": kind, "items": items, "page": page, "page_size": page_size, "total": total,
             "filters": {"from": from_date, "to": to_date, "channel": channel,
-                        "customer_tier": customer_tier, "status": status, "intent": intent}}
+                        "customer_tier": customer_tier, "status": status, "intent": intent, "assignee": assignee, "sla": sla}}
 
 
 @router.get("/batches/{batch_id}/analytics/tickets", summary="查询工单状态与 SLA 分析")
 def ticket_analytics(batch_id: UUID, actor: Actor = Depends(require("analytics:read")),
                      db: Session = Depends(get_db)) -> dict:
-    tickets = select(Ticket).where(
-        Ticket.batch_id == batch_id, Ticket.source_type == "created", ticket_filter(actor),
-    ).subquery()
-    status_counts = {status: count for status, count in db.execute(
-        select(tickets.c.status, func.count()).group_by(tickets.c.status)
-    )}
     now = actor.batch.clock_now
-    open_statuses = ["pending", "assigned", "in_progress", "awaiting_customer"]
-    overdue = db.scalar(select(func.count()).select_from(tickets).where(
-        tickets.c.status.in_(open_statuses), tickets.c.sla_due_at < now,
-    )) or 0
-    due_soon = db.scalar(select(func.count()).select_from(tickets).where(
-        tickets.c.status.in_(open_statuses), tickets.c.sla_due_at >= now,
-        tickets.c.sla_due_at <= now + timedelta(minutes=30),
-    )) or 0
-    resolved_at = select(
-        TicketEvent.ticket_id.label("ticket_id"), func.min(TicketEvent.created_at).label("resolved_at"),
-    ).where(TicketEvent.batch_id == batch_id, TicketEvent.to_status == "resolved").group_by(TicketEvent.ticket_id).subquery()
-    resolved = db.execute(select(
-        func.count(tickets.c.id),
-        func.sum(case((resolved_at.c.resolved_at <= tickets.c.sla_due_at, 1), else_=0)),
-        func.avg(func.extract("epoch", resolved_at.c.resolved_at - tickets.c.created_at)),
-    ).join(resolved_at, resolved_at.c.ticket_id == tickets.c.id).where(
-        tickets.c.status.in_(["resolved", "closed"]),
-    )).one()
-    resolved_count = resolved[0] or 0
-    on_time_count = int(resolved[1] or 0)
-    average_seconds = float(resolved[2]) if resolved[2] is not None else None
+    tz = ZoneInfo("Asia/Shanghai")
+    today = now.astimezone(tz).date()
+    events = select(
+        TicketEvent.ticket_id,
+        func.min(TicketEvent.created_at).filter(TicketEvent.to_status == "resolved").label("resolved"),
+        func.min(TicketEvent.created_at).filter(TicketEvent.to_status == "closed").label("closed"),
+    ).where(TicketEvent.batch_id == batch_id, TicketEvent.created_at <= now).group_by(TicketEvent.ticket_id).subquery()
+    stmt = select(Ticket.status, Ticket.created_at, Ticket.sla_due_at, Ticket.assigned_to,
+                  events.c.resolved, events.c.closed, AiRun.intent).outerjoin(
+        events, events.c.ticket_id == Ticket.id,
+    ).outerjoin(AiRun, (AiRun.batch_id == Ticket.batch_id) & (AiRun.message_id == Ticket.message_id)).where(
+        Ticket.batch_id == batch_id, Ticket.source_type == "created", ticket_filter(actor))
+    statuses, created, closed = Counter(), Counter(), Counter()
+    issues, owners = defaultdict(Counter), defaultdict(Counter)
+    totals = Counter()
+    for status, start, deadline, owner, resolution, closure, intent in db.execute(stmt):
+        statuses[status] += 1
+        created[start.astimezone(tz).date()] += 1
+        if closure:
+            closed[closure.astimezone(tz).date()] += 1
+        done = status in {"resolved", "closed"}
+        completed = resolution or closure
+        for counts in (totals, issues[intent or "unclassified"], owners[owner or "unassigned"]):
+            counts["count"] += 1
+            if deadline <= now:
+                counts["due"] += 1
+                if done and completed and completed <= deadline:
+                    counts["on_time"] += 1
+            if done and completed:
+                counts["resolved"] += 1
+                counts["seconds"] += (completed - start).total_seconds()
+        if not done:
+            if deadline < now:
+                totals["overdue"] += 1
+            elif deadline <= now + timedelta(minutes=30):
+                totals["soon"] += 1
+
+    def stats(c):
+        return {"count": c["count"], "due_count": c["due"], "resolved_count": c["resolved"],
+                "on_time_resolved_count": c["on_time"],
+                "on_time_resolution_rate": round(c["on_time"] / c["due"], 4) if c["due"] else None,
+                "average_resolution_seconds": c["seconds"] / c["resolved"] if c["resolved"] else None}
+
     return {
-        "batch_id": batch_id,
-        "status_counts": {status: status_counts.get(status, 0) for status in
-                           ("pending", "assigned", "in_progress", "awaiting_customer", "resolved", "closed")},
-        "overdue_count": overdue, "due_soon_count": due_soon,
-        "resolved_count": resolved_count, "on_time_resolved_count": on_time_count,
-        "on_time_resolution_rate": round(on_time_count / resolved_count, 4) if resolved_count else None,
-        "average_resolution_seconds": average_seconds,
+        "batch_id": batch_id, **stats(totals),
+        "status_counts": {status: statuses[status] for status in
+                          ("pending", "assigned", "in_progress", "awaiting_customer", "resolved", "closed")},
+        "overdue_count": totals["overdue"], "due_soon_count": totals["soon"],
+        "by_issue": [{"intent": key, **stats(c)} for key, c in sorted(issues.items())],
+        "by_owner": [{"assignee": key, **stats(c)} for key, c in sorted(owners.items())],
+        "trend": [{"date": day, "created": created[day], "closed": closed[day]}
+                  for day in (today - timedelta(days=i) for i in reversed(range(7)))],
         "calculated_at": now,
     }
 
