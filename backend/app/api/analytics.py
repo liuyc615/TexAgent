@@ -109,7 +109,7 @@ def analytics_drilldown(
                 AiRun.intent == intent,
             ).exists())
         total = db.scalar(select(func.count()).select_from(stmt.subquery())) or 0
-        rows = db.execute(stmt.order_by(Ticket.created_at.desc()).offset(offset).limit(page_size)).all()
+        rows = db.execute(stmt.order_by(first_inbound.c.first_inbound_at.desc()).offset(offset).limit(page_size)).all()
         items = [{
             "id": ticket.id, "title": ticket.title or ticket.customer_text,
             "customer_id": ticket.customer_id, "customer_name": name, "customer_tier": tier,

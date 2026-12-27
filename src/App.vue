@@ -228,7 +228,23 @@ const feedbackEligibleConversations = computed(() => customerConversations.value
 const publishedKnowledge = computed(() => template.knowledge.filter((item) => item.status === 'published' && (!knowledgeSearch.value || `${item.title} ${item.body}`.toLowerCase().includes(knowledgeSearch.value.toLowerCase()))))
 const autoReplyCount = computed(() => conversations.reduce((sum, item) => sum + item.messages.filter((message) => message.auto).length, 0))
 const takeoverCount = computed(() => conversations.filter((item) => ['human', 'human_copilot'].includes(item.ownerMode)).length)
-const createdTicketCount = computed(() => newTickets.length)
+const createdTicketCount = computed(() => backendOverview.value?.metrics?.tickets_created ?? newTickets.length)
+const pendingConversations = computed(() => conversations.filter((item) =>
+  item.status === 'pending_agent' || item.ownerMode === 'pending_takeover'))
+const openSlaTickets = computed(() => allTickets.value.filter((item) =>
+  !['resolved', 'closed'].includes(item.status) && item.source_type === 'created'
+  && Date.parse(item.sla_due_at) <= Date.parse(template.clock_now || new Date().toISOString()) + 30 * 60 * 1000)
+  .sort((a, b) => Date.parse(a.sla_due_at) - Date.parse(b.sla_due_at)))
+async function openQueueItem(item) {
+  selectConversation(item.id)
+  activeView.value = 'inbox'
+}
+async function openSlaTicket(ticket) {
+  activeView.value = 'tickets'
+  ticketStatusFilter.value = 'all'
+  ticketSearch.value = ticket.ticket_id || ticket.id
+  await showTicketDetails(ticket)
+}
 const currentLabel = computed(() => navItems.find((item) => item.id === activeView.value)?.label || '智能会话')
 const isAgent = computed(() => currentRole.value === 'agent')
 const isManager = computed(() => currentRole.value === 'manager')
@@ -873,8 +889,35 @@ refreshBackendState()
       <div v-else class="page-content module-page">
         <section class="page-heading"><div><div class="eyebrow"><span class="live-indicator"></span>AI 生成模拟数据 · {{ template.template_id }}</div><h1>{{ currentLabel }}</h1><p>{{ backendReady ? '当前批次已连接 FastAPI，展示数据来自隔离 Mock 批次。' : '正在读取授权数据。' }}</p></div><div class="heading-actions"><span class="mode-chip">{{ me.scope }}</span></div></section>
         <template v-if="activeView === 'overview'">
-          <section class="metrics-grid"><article class="metric-card"><div class="metric-top"><span>演示会话</span></div><div class="metric-value">{{ conversations.length }}</div><div class="metric-foot">本批次固定场景</div></article><article class="metric-card"><div class="metric-top"><span>自动回复</span></div><div class="metric-value">{{ autoReplyCount }}</div><div class="metric-foot">成功写入 Mock 对话</div></article><article class="metric-card"><div class="metric-top"><span>人工接管</span></div><div class="metric-value">{{ takeoverCount }}</div><div class="metric-foot">客服明确接管</div></article><article class="metric-card"><div class="metric-top"><span>本轮新建工单</span></div><div class="metric-value">{{ createdTicketCount }}</div><div class="metric-foot">须客服确认创建</div></article></section>
-          <section class="panel module-card"><div class="panel-header"><div><h2>本批次演示路径</h2><span class="subtle-text">不代表企业实际经营数据</span></div></div><div class="module-list"><button v-for="item in conversations" :key="item.id" class="module-row" @click="selectConversation(item.id); activeView = 'inbox'"><span class="scenario-pill">{{ item.scenarioId }}</span><span>{{ item.preview }}</span><span class="status-chip" :class="item.route === 'review' ? 'warning' : 'success'">{{ item.route === 'review' ? '客服审核' : 'Mock 回复' }}</span></button></div></section>
+          <section class="metrics-grid">
+            <article class="metric-card"><div class="metric-top"><span>当前会话</span></div><div class="metric-value">{{ backendOverview?.metrics?.conversation_count ?? conversations.length }}</div><div class="metric-foot">当前隔离演示批次</div></article>
+            <article class="metric-card"><div class="metric-top"><span>待客服处理</span></div><div class="metric-value">{{ pendingConversations.length }}</div><div class="metric-foot">点击待办可进入对应会话</div></article>
+            <article class="metric-card"><div class="metric-top"><span>30 分钟内 SLA 到期</span></div><div class="metric-value">{{ ticketAnalytics?.due_soon_count || 0 }}</div><div class="metric-foot">按模拟时钟计算</div></article>
+            <article class="metric-card"><div class="metric-top"><span>已逾期未解决</span></div><div class="metric-value">{{ ticketAnalytics?.overdue_count || 0 }}</div><div class="metric-foot">不含已解决或已关闭工单</div></article>
+          </section>
+          <section class="panel module-card">
+            <div class="panel-header"><div><h2>待处理会话</h2><span class="subtle-text">当前授权范围内等待人工处理的会话</span></div></div>
+            <div v-if="pendingConversations.length" class="module-list">
+              <button v-for="item in pendingConversations" :key="item.id" class="module-row" @click="openQueueItem(item)">
+                <span class="scenario-pill">{{ item.id }}</span><span>{{ item.preview }}</span><span class="status-chip warning">{{ conversationQueueStatus(item) }}</span>
+              </button>
+            </div><p v-else class="empty-note">当前没有待客服处理会话。</p>
+          </section>
+          <section class="panel module-card">
+            <div class="panel-header"><div><h2>临近或已超时工单</h2><span class="subtle-text">只列当前批次的正式工单，旧历史示例不计入</span></div></div>
+            <div v-if="openSlaTickets.length" class="module-list">
+              <button v-for="ticket in openSlaTickets" :key="ticket.ticket_id || ticket.id" class="module-row" @click="openSlaTicket(ticket)">
+                <span class="scenario-pill">{{ ticket.ticket_id || ticket.id }}</span><span>{{ ticket.title }} · {{ ticketStatus(ticket.status) }}</span>
+                <span class="status-chip" :class="Date.parse(ticket.sla_due_at) < Date.parse(template.clock_now) ? 'warning' : 'info'">{{ Date.parse(ticket.sla_due_at) < Date.parse(template.clock_now) ? '已超时' : '即将到期' }} · {{ formatDate(ticket.sla_due_at) }}</span>
+              </button>
+            </div><p v-else class="empty-note">暂无临近或已超时的正式工单。</p>
+          </section>
+          <section class="panel module-card">
+            <div class="panel-header"><div><h2>演示路径</h2><span class="subtle-text">固定合成数据，可从列表进入会话继续操作</span></div></div>
+            <div class="module-list"><button v-for="item in conversations" :key="item.id" class="module-row" @click="openQueueItem(item)">
+              <span class="scenario-pill">{{ item.scenarioId }}</span><span>{{ item.preview }}</span><span class="status-chip" :class="item.route === 'review' ? 'warning' : 'success'">{{ conversationQueueStatus(item) }}</span>
+            </button></div>
+          </section>
         </template>
         <template v-else-if="activeView === 'tickets'">
           <details v-if="notices.length" class="panel module-card">
