@@ -1,7 +1,7 @@
 {
   "openapi": "3.1.0",
   "info": {
-    "title": "TexAgentApi",
+    "title": "TexAgent API",
     "description": "AI-generated demo data only. Mock mode is enabled by default.",
     "version": "0.1.0"
   },
@@ -3767,6 +3767,76 @@
                   "type": "object",
                   "additionalProperties": true,
                   "title": "Response Trends Api V1 Batches  Batch Id  Analytics Trends Get"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/batches/{batch_id}/analytics/compare": {
+      "get": {
+        "tags": [
+          "Analytics"
+        ],
+        "summary": "比较连续两个等长运营周期",
+        "operationId": "compare_periods_api_v1_batches__batch_id__analytics_compare_get",
+        "security": [
+          {
+            "Session": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "batch_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "title": "Batch Id"
+            }
+          },
+          {
+            "name": "from",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "date",
+              "title": "From"
+            }
+          },
+          {
+            "name": "to",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "date",
+              "title": "To"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "additionalProperties": true,
+                  "title": "Response Compare Periods Api V1 Batches  Batch Id  Analytics Compare Get"
                 }
               }
             }

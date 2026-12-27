@@ -219,6 +219,10 @@ export const backendApi = {
     for (const [key, value] of Object.entries(filters)) if (value !== '' && value != null) query.set(key, value)
     return request(`/batches/${this.ensureBatch()}/analytics/drilldown?${query}`)
   },
+  async compareAnalyticsPeriods(from, to) {
+    const query = new URLSearchParams({ from, to })
+    return request(`/batches/${this.ensureBatch()}/analytics/compare?${query}`)
+  },
   async getAIConfig() {
     return request('/ai/config')
   },

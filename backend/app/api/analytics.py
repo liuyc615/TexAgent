@@ -351,6 +351,46 @@ def trends(
             "window": {"from": start_day.isoformat(), "to": end_day.isoformat()}, "items": items}
 
 
+@router.get("/batches/{batch_id}/analytics/compare", summary="比较连续两个等长运营周期")
+def compare_periods(
+    batch_id: UUID,
+    from_date: date = Query(alias="from"),
+    to_date: date = Query(alias="to"),
+    actor: Actor = Depends(require("analytics:read")),
+    db: Session = Depends(get_db),
+) -> dict:
+    from fastapi import HTTPException
+
+    days = (to_date - from_date).days + 1
+    if days < 1 or days > 91:
+        raise HTTPException(422, {"code": "INVALID_COMPARE_RANGE", "message": "比较周期须为 1 至 91 天"})
+    beijing = ZoneInfo("Asia/Shanghai")
+    current_start = datetime.combine(from_date, time.min, tzinfo=beijing)
+    current_end = datetime.combine(to_date + timedelta(days=1), time.min, tzinfo=beijing) - timedelta(microseconds=1)
+    previous_start = current_start - timedelta(days=days)
+    previous_end = current_start - timedelta(microseconds=1)
+    current = overview(batch_id, current_start, current_end, actor, db)["metrics"]
+    previous = overview(batch_id, previous_start, previous_end, actor, db)["metrics"]
+    keys = ("conversation_count", "ai_processed_conversation_count", "auto_reply_conversation_count",
+            "human_takeover_conversation_count", "tickets_created", "estimated_cost_cny")
+    changes = {}
+    for key in keys:
+        if key not in current or key not in previous:
+            continue
+        old, new = previous[key], current[key]
+        changes[key] = {
+            "current": new, "previous": old, "difference": new - old,
+            "change_rate": (new - old) / old if old else None,
+        }
+    return {
+        "batch_id": batch_id,
+        "current_window": {"from": from_date, "to": to_date},
+        "previous_window": {"from": previous_start.date(), "to": previous_end.date()},
+        "changes": changes,
+        "calculated_at": actor.batch.clock_now,
+    }
+
+
 @router.get("/batches/{batch_id}/audit-logs", summary="查询人工操作审计记录")
 def audit_logs(
     batch_id: UUID,
