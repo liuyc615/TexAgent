@@ -633,6 +633,27 @@ def overview(
     }
 
 
+@router.get("/batches/{batch_id}/costs", summary="查询成本汇总，仅管理层可访问")
+def costs(batch_id: UUID, actor: Actor = Depends(require("cost:read")),
+          db: Session = Depends(get_db)) -> dict:
+    data = overview(batch_id, from_time=None, to_time=None, actor=actor, db=db)
+    metrics = data["metrics"]
+    estimated = float(metrics.get("estimated_cost_cny", 0))
+    # No supplier invoice is stored in the demo schema. Live estimates therefore
+    # remain pending reconciliation, while Mock runs have no external cost.
+    pending = estimated if actor.batch.mode == "live" else 0.0
+    return {
+        "estimated_cny": estimated,
+        "billed_cny": None,
+        "pending_reconciliation_cny": pending,
+        "mode": actor.batch.mode,
+        "currency": "CNY",
+        "cost_is_complete": metrics.get("cost_is_complete", True),
+        "unpriced_call_count": metrics.get("unpriced_call_count", 0),
+        "legacy_usd_call_count": metrics.get("legacy_usd_call_count", 0),
+    }
+
+
 @router.get("/batches/{batch_id}/analytics/trends", summary="查询演示批次日趋势")
 def trends(
     batch_id: UUID, metric: str = "conversations",

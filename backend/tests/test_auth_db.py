@@ -317,6 +317,19 @@ class AuthTests(unittest.TestCase):
         self.assertEqual(other.get(self.prefix + "/traces").json()["total"], 1)
         self.assertEqual(agent.get(f"{API}/batches/{uuid4()}/traces").status_code, 403)
 
+    def test_cost_summary_is_management_only_and_explicit_about_reconciliation(self):
+        _, agent = self.member("agent")
+        denied = agent.get(self.prefix + "/costs")
+        self.assertEqual(denied.status_code, 403)
+        result = self.admin.get(self.prefix + "/costs")
+        self.assertEqual(result.status_code, 200, result.text)
+        payload = result.json()
+        self.assertEqual(payload["mode"], "mock")
+        self.assertEqual(payload["currency"], "CNY")
+        self.assertEqual(payload["estimated_cny"], 0)
+        self.assertEqual(payload["billed_cny"], None)
+        self.assertEqual(payload["pending_reconciliation_cny"], 0)
+
     def test_candidate_requires_redaction_and_review(self):
         from app.db.models import Ticket
         _, agent = self.member("agent")

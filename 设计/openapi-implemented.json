@@ -5371,6 +5371,56 @@
         }
       }
     },
+    "/api/v1/batches/{batch_id}/costs": {
+      "get": {
+        "tags": [
+          "Analytics"
+        ],
+        "summary": "查询成本汇总，仅管理层可访问",
+        "operationId": "costs_api_v1_batches__batch_id__costs_get",
+        "security": [
+          {
+            "Session": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "batch_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "title": "Batch Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "additionalProperties": true,
+                  "title": "Response Costs Api V1 Batches  Batch Id  Costs Get"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/batches/{batch_id}/analytics/trends": {
       "get": {
         "tags": [
