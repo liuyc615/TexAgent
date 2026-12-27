@@ -224,6 +224,9 @@ export const backendApi = {
     const query = customerTier ? `?customer_tier=${encodeURIComponent(customerTier)}` : ''
     return request(`/batches/${this.ensureBatch()}/analytics/customers${query}`)
   },
+  async getAIEffectiveness() {
+    return request(`/batches/${this.ensureBatch()}/analytics/ai-effectiveness`)
+  },
   async getAnalyticsDrilldown(filters = {}) {
     const query = new URLSearchParams()
     for (const [key, value] of Object.entries(filters)) if (value !== '' && value != null) query.set(key, value)

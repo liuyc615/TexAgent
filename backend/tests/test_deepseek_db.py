@@ -889,6 +889,54 @@ class DeepSeekDatabaseTests(unittest.TestCase):
         self.assertEqual(customer["conversation_count"], 1)
         self.assertEqual(customer["satisfaction_average"], 4)
 
+    def test_ai_effectiveness_distinguishes_direct_edit_and_rejection(self):
+        batch = self.batch()
+        batch_id = batch["batch_id"]
+        now = self.db.get(DemoBatch, batch_id).clock_now
+        contact_id = self.db.scalar(select(Contact.id).where(Contact.batch_id == batch_id, Contact.customer_id == "C01"))
+        conversation_id = "CV-ai-effect"
+        self.db.add(Conversation(batch_id=batch_id, id=conversation_id, customer_id="C01", contact_id=contact_id,
+                                 channel="web", channel_account="WEB-DEMO", status="agent_processing",
+                                 owner_mode="pending_takeover", assignee_id=None, current_message_version=3,
+                                 last_message_at=now))
+        self.db.flush()
+        run_ids = ["RUN-ai-direct", "RUN-ai-edited", "RUN-ai-rejected"]
+        for index, run_id in enumerate(run_ids):
+            message_id = f"MSG-ai-effect-{index}"
+            self.db.add(Message(batch_id=batch_id, id=message_id, conversation_id=conversation_id, channel="web",
+                                channel_account="WEB-DEMO", source_message_id=f"ai-effect-source-{index}",
+                                direction="inbound", status="received", content="AI效果统计", attachment_refs=[], created_at=now))
+            self.db.flush()
+            self.db.add(AiRun(batch_id=batch_id, id=run_id, trace_id=f"TR-{run_id}", conversation_id=conversation_id,
+                              message_id=message_id, intent="spec", additional_intents=[], entities={}, route="review",
+                              risk_level="medium", required_queries=[], evidence_refs=[], staff_evidence_refs=[],
+                              state="invalidated" if index == 2 else "succeeded", reply_draft=None,
+                              original_reply_draft=f"AI原建议{index}", model_mode="mock", model_metadata={}))
+        self.db.flush()
+        self.db.add_all([
+            AuditLog(batch_id=batch_id, action_id="effect-send-direct", actor_id="CS-01", actor_role="agent",
+                     action_type="send_reply", resource_type="conversation", resource_id=conversation_id,
+                     result="succeeded", details={"run_id": run_ids[0], "final_body": "AI原建议0"}, created_at=now),
+            AuditLog(batch_id=batch_id, action_id="effect-send-edited", actor_id="CS-01", actor_role="agent",
+                     action_type="send_reply", resource_type="conversation", resource_id=conversation_id,
+                     result="succeeded", details={"run_id": run_ids[1], "final_body": "人工修改后发送"}, created_at=now),
+            AuditLog(batch_id=batch_id, action_id="effect-edit", actor_id="CS-01", actor_role="agent",
+                     action_type="save_reply_draft", resource_type="ai_run", resource_id=run_ids[1],
+                     result="succeeded", details={"body": "人工修改后发送"}, created_at=now),
+            AuditLog(batch_id=batch_id, action_id="effect-reject", actor_id="CS-01", actor_role="agent",
+                     action_type="reject_reply_draft", resource_type="ai_run", resource_id=run_ids[2],
+                     result="succeeded", details={}, created_at=now),
+        ])
+        self.db.commit()
+        response = self.client.get(f"/api/v1/batches/{batch_id}/analytics/ai-effectiveness")
+        self.assertEqual(response.status_code, 200, response.text)
+        result = response.json()
+        self.assertEqual(result["completed_review_count"], 3)
+        self.assertEqual(result["directly_adopted_count"], 1)
+        self.assertEqual(result["modified_and_sent_count"], 1)
+        self.assertEqual(result["rejected_count"], 1)
+        self.assertAlmostEqual(result["direct_adoption_rate"], 1 / 3, places=4)
+
     def test_analytics_trends_returns_daily_zero_filled_window_and_rejects_unknown_metric(self):
         from datetime import datetime, time, timedelta
         from zoneinfo import ZoneInfo

@@ -235,6 +235,7 @@ P7 使用服务端 Session、HttpOnly Cookie 和 CSRF 校验。所有业务接�
 - `GET /batches/{batch_id}/analytics/drilldown` 按日期、渠道、客户等级、状态和问题类型查询授权范围内的会话或正式工单明细，支持分页。日期按北京时间自然日计算，最多 91 天。
 - `GET /batches/{batch_id}/analytics/compare` 将指定 1～91 天日期窗口与紧邻的等长上一周期对比，返回会话、AI 处理、回复、接管、工单和可见成本的变化值。上一周期为零时变化率返回空值。
 - `GET /batches/{batch_id}/analytics/customers` 按客户等级汇总授权会话量、关联订单数量与米数、未解决及逾期工单、满意度和最近服务时间，支持分页。
+- `GET /batches/{batch_id}/analytics/ai-effectiveness` 按 AI 原始回复建议、最终发送内容及拒绝审计统计原样采用、修改后发送、拒绝和待审核数量。旧记录没有原始建议快照时不纳入效果分母。
 - `GET /batches/{batch_id}/customers/{customer_id}` 返回当前授权范围内的联系人、会话、订单、工单及服务概况，包括重复咨询、订单数量、未解决和逾期工单、问题类型分布。没有成交金额来源时返回空值及原因，不推算金额。
 - `PUT /batches/{batch_id}/conversations/{conversation_id}/feedback` 由客服在会话结束后记录 1～5 分及客户原话，使用 `action_id` 和反馈版本幂等更新，写入审计。
 

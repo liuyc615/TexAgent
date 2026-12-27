@@ -679,6 +679,7 @@ def run_message(db: Session, batch: DemoBatch, message: Message, conversation: C
         staff_evidence_refs=result.get("staff_evidence_refs", []),
         state="waiting_review" if needs_review else "succeeded",
         reply_draft=result.get("reply_draft"),
+        original_reply_draft=result.get("reply_draft"),
         prompt_version=PROMPT_VERSION if result.get("llm_calls") else "mock-rules-v1",
         model_mode=usage_summary["mode"],
         input_tokens=usage_summary["input_tokens"],

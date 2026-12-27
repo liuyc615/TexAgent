@@ -217,6 +217,79 @@ def conversation_analytics(batch_id: UUID, actor: Actor = Depends(require("analy
     }
 
 
+@router.get("/batches/{batch_id}/analytics/ai-effectiveness", summary="统计人工审核的 AI 回复建议结果")
+def ai_effectiveness(
+    batch_id: UUID,
+    from_date: date | None = Query(default=None, alias="from"),
+    to_date: date | None = Query(default=None, alias="to"),
+    actor: Actor = Depends(require("analytics:read")),
+    db: Session = Depends(get_db),
+) -> dict:
+    from fastapi import HTTPException
+
+    if from_date and to_date and (to_date < from_date or (to_date - from_date).days > 90):
+        raise HTTPException(422, {"code": "INVALID_DATE_RANGE", "message": "AI 效果分析日期范围须为 1 至 91 天"})
+    beijing = ZoneInfo("Asia/Shanghai")
+    start_at = datetime.combine(from_date, time.min, tzinfo=beijing) if from_date else None
+    end_at = datetime.combine(to_date + timedelta(days=1), time.min, tzinfo=beijing) if to_date else None
+    allowed = select(Conversation.id).where(Conversation.batch_id == batch_id, conversation_filter(actor))
+    run_stmt = select(AiRun).where(
+        AiRun.batch_id == batch_id, AiRun.conversation_id.in_(allowed),
+        AiRun.route.in_(["review", "handoff", "human_only"]), AiRun.original_reply_draft.is_not(None),
+    )
+    if start_at:
+        run_stmt = run_stmt.where(AiRun.created_at >= start_at)
+    if end_at:
+        run_stmt = run_stmt.where(AiRun.created_at < end_at)
+    runs = db.scalars(run_stmt).all()
+    run_map = {item.id: item for item in runs}
+    run_ids = list(run_map)
+    if run_ids:
+        sent_events = db.scalars(select(AuditLog).where(
+            AuditLog.batch_id == batch_id, AuditLog.action_type == "send_reply",
+            AuditLog.resource_type == "conversation",
+            AuditLog.details["run_id"].as_string().in_(run_ids),
+        )).all()
+        rejected_events = db.scalars(select(AuditLog).where(
+            AuditLog.batch_id == batch_id, AuditLog.action_type == "reject_reply_draft",
+            AuditLog.resource_type == "ai_run", AuditLog.resource_id.in_(run_ids),
+        )).all()
+        edited_run_ids = set(db.scalars(select(AuditLog.resource_id).where(
+            AuditLog.batch_id == batch_id, AuditLog.action_type == "save_reply_draft",
+            AuditLog.resource_type == "ai_run", AuditLog.resource_id.in_(run_ids),
+        )))
+    else:
+        sent_events, rejected_events, edited_run_ids = [], [], set()
+    direct_ids, modified_ids, rejected_ids = set(), set(), set()
+    for event in sent_events:
+        run_id = str((event.details or {}).get("run_id", ""))
+        run = run_map.get(run_id)
+        if run is None:
+            continue
+        final_body = (event.details or {}).get("final_body")
+        if run_id in edited_run_ids or final_body != run.original_reply_draft:
+            modified_ids.add(run_id)
+        else:
+            direct_ids.add(run_id)
+    for event in rejected_events:
+        if event.resource_id in run_map:
+            rejected_ids.add(event.resource_id)
+    completed = direct_ids | modified_ids | rejected_ids
+    total = len(completed)
+    return {
+        "completed_review_count": total,
+        "directly_adopted_count": len(direct_ids),
+        "modified_and_sent_count": len(modified_ids),
+        "rejected_count": len(rejected_ids),
+        "pending_review_count": max(0, len(run_map) - total),
+        "direct_adoption_rate": round(len(direct_ids) / total, 4) if total else None,
+        "modified_send_rate": round(len(modified_ids) / total, 4) if total else None,
+        "rejection_rate": round(len(rejected_ids) / total, 4) if total else None,
+        "window": {"from": from_date, "to": to_date},
+        "calculated_at": actor.batch.clock_now,
+    }
+
+
 @router.get("/batches/{batch_id}/analytics/overview", summary="查询演示批次运营概览")
 def overview(
     batch_id: UUID,
