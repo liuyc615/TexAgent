@@ -353,6 +353,7 @@ def build_workflow(db: Session):
                         "kind": "knowledge", "status": "ok", **hit.metadata(rank),
                         "lexical_score": hit.lexical, "cosine_score": hit.cosine,
                         "body": hit.text, "product_id": hit.version.product_id, "imported": hit.chunk is not None,
+                        "manual": getattr(hit.version, "source_type", None) == "manual",
                         "search_mode": found.mode, "degraded": bool(found.error),
                     })
                     if state["intent"] != "quality":
@@ -371,6 +372,7 @@ def build_workflow(db: Session):
                         "kind": "knowledge", "status": "ok", "visibility": "internal", **hit.metadata(rank),
                         "lexical_score": hit.lexical, "cosine_score": hit.cosine,
                         "body": hit.text, "product_id": hit.version.product_id, "imported": hit.chunk is not None,
+                        "manual": getattr(hit.version, "source_type", None) == "manual",
                         "search_mode": staff_found.mode, "degraded": bool(staff_found.error),
                     } for rank, hit in enumerate(staff_found.hits, 1))
             elif query_name == "order":
@@ -410,7 +412,7 @@ def build_workflow(db: Session):
                 reason = f"STOCK_{result['status']}".upper()
         if any(item.get("degraded") for item in state["evidence"]):
             route_name, reason = "review", "DEGRADED"
-        elif route_name == "auto" and any(item.get("imported") for item in state["evidence"]):
+        elif route_name == "auto" and any(item.get("imported") or item.get("manual") for item in state["evidence"]):
             route_name, reason = "review", "IMPORTED_KNOWLEDGE_REVIEW"
         elif route_name == "auto" and state["intent"] == "spec" and not any(
             item["kind"] == "knowledge" and item["status"] == "ok"

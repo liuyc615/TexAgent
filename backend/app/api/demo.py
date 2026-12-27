@@ -21,7 +21,7 @@ from app.core.config import get_settings
 from app.schemas import KnowledgeDocumentListResponse, KnowledgeSearchResponse
 from app.services.knowledge_search import search
 from app.services.citations import source_entities, timeline_refs
-from app.services.knowledge_index import prepare_chunks
+from app.api.knowledge_management import metadata
 from typing import Literal
 
 router = APIRouter(tags=["Demo data"])
@@ -274,7 +274,8 @@ def knowledge_documents(batch_id: UUID, page: int = 1, page_size: int = 20, acto
         KnowledgeDocument.title, KnowledgeDocument.id, KnowledgeVersion.version.desc(),
     ).offset(offset).limit(limit)).all()
     return {"items": [{"document_id": doc.id, "product_id": version.product_id,
-                       "color_code": color, "body": version.body, "title": doc.title,
+                       "color_code": color or version.color_code, "body": version.body, "title": version.title_snapshot or doc.title,
+                       "row_version": doc.row_version, "category": version.category, "trust_level": version.trust_level,
                        "version": version.version, "status": version.status,
                        "visibility": version.visibility, "valid_from": version.valid_from,
                        "valid_to": version.valid_to, "imported": chunk_id is not None}
@@ -297,7 +298,8 @@ def knowledge_versions(batch_id: UUID, document_id: str, actor: Actor = Depends(
     if actor.user.role != "manager":
         stmt = stmt.where(knowledge_filter(actor))
     rows = db.scalars(stmt.order_by(KnowledgeVersion.version.desc())).all()
-    return {"items": [{"version": r.version, "status": r.status, "visibility": r.visibility, "valid_from": r.valid_from, "valid_to": r.valid_to, "body": r.body} for r in rows]}
+    doc = db.get(KnowledgeDocument, (batch_id, document_id))
+    return {"items": [{**(metadata(doc, r) if actor.user.role == "manager" else {}), "version": r.version, "status": r.status, "visibility": r.visibility, "valid_from": r.valid_from, "valid_to": r.valid_to, "body": r.body} for r in rows]}
 
 
 @router.post(
@@ -464,69 +466,9 @@ def knowledge_drafts(batch_id: UUID, actor: Actor = Depends(require("knowledge:p
         & (KnowledgeDocument.id == KnowledgeVersion.document_id)
     ).outerjoin(KnowledgeChunk, (KnowledgeChunk.batch_id == KnowledgeVersion.batch_id)
                 & (KnowledgeChunk.version_id == KnowledgeVersion.id) & (KnowledgeChunk.ordinal == 0))
-    .where(KnowledgeVersion.batch_id == batch_id, KnowledgeVersion.status == "draft",
-            KnowledgeVersion.valid_to.is_(None) | (KnowledgeVersion.valid_to >= actor.batch.clock_now)))
-    return {"items": [{"id": doc.id, "title": doc.title, "body": version.body, "version": version.version,
+    .where(KnowledgeVersion.batch_id == batch_id, KnowledgeVersion.status == "draft"))
+    return {"items": [{"id": doc.id, **metadata(doc, version), "body": version.body, "version": version.version,
                        "visibility": version.visibility, "product_id": version.product_id,
                        "category": version.category, "source_type": version.source_type,
                        "source_ticket_id": version.source_ticket_id,
                        "imported": imported is not None} for version, doc, imported in rows]}
-
-
-@router.post("/batches/{batch_id}/knowledge/documents/{document_id}/versions/{version}:publish")
-def publish(batch_id: UUID, document_id: str, version: int, actor: Actor = Depends(require("knowledge:publish")),
-            visibility: Literal["public", "internal"] | None = None, db: Session = Depends(get_db)):
-    row = db.scalar(select(KnowledgeVersion).where(
-        KnowledgeVersion.batch_id == batch_id, KnowledgeVersion.document_id == document_id,
-        KnowledgeVersion.version == version,
-    ).with_for_update())
-    if not row:
-        raise HTTPException(404, {"code": "NOT_FOUND", "message": "未找到该知识版本"})
-    if (row.status != "draft" or row.valid_from > actor.batch.clock_now
-            or (row.valid_to and row.valid_to < actor.batch.clock_now)):
-        raise HTTPException(409, {"code": "INVALID_VERSION", "message": "只能发布有效期内的草稿"})
-    if row.source_type == "ticket" and visibility == "public":
-        raise HTTPException(409, {"code":"INTERNAL_ONLY", "message":"工单经验仅供内部参考"})
-    chunks = list(db.scalars(select(KnowledgeChunk).where(
-        KnowledgeChunk.batch_id == batch_id, KnowledgeChunk.version_id == row.id,
-    ).order_by(KnowledgeChunk.ordinal)))
-    replaced = []
-    if chunks:
-        if get_settings().embedding_mode == "local":
-            doc = db.get(KnowledgeDocument, (batch_id, document_id))
-            try:
-                prepare_chunks(chunks, doc.title)
-            except RuntimeError as exc:
-                raise HTTPException(409, {"code": "INDEX_NOT_READY", "message": str(exc)}) from exc
-        if visibility:
-            row.visibility = visibility
-        for previous in db.scalars(select(KnowledgeVersion).where(
-            KnowledgeVersion.batch_id == batch_id, KnowledgeVersion.document_id == document_id,
-            KnowledgeVersion.status == "published",
-        ).with_for_update()):
-            previous.status = "disabled"
-            replaced.append(previous.id)
-    row.status = "published"
-    record(db, actor, "knowledge_published", "knowledge", row.id,
-           {"visibility": row.visibility, "replaced_versions": replaced})
-    db.commit()
-    return {"document_id": document_id, "version": version, "status": row.status}
-
-
-@router.post("/batches/{batch_id}/knowledge/documents/{document_id}/versions/{version}:disable", summary="停用知识版本")
-def disable_knowledge_version(batch_id: UUID, document_id: str, version: int,
-                              actor: Actor = Depends(require("knowledge:publish")),
-                              db: Session = Depends(get_db)) -> dict:
-    row = db.scalar(select(KnowledgeVersion).where(
-        KnowledgeVersion.batch_id == batch_id, KnowledgeVersion.document_id == document_id,
-        KnowledgeVersion.version == version,
-    ).with_for_update())
-    if not row:
-        raise HTTPException(404, {"code": "NOT_FOUND", "message": "未找到该知识版本"})
-    if row.status != "published":
-        raise HTTPException(409, {"code": "INVALID_VERSION", "message": "只能停用已发布的知识版本"})
-    row.status = "disabled"
-    record(db, actor, "knowledge_disabled", "knowledge", row.id,
-           {"visibility": row.visibility, "version": row.version})
-    db.commit()
-    return {"document_id": document_id, "version": version, "status": row.status}

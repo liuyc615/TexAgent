@@ -92,7 +92,7 @@ function lines(row, other) {
     <p v-if="error" role="alert">{{ error }}</p>
     <div v-if="selected" class="columns">
       <article v-for="row in [selected, prior !== selected && prior].filter(Boolean)" :key="row.version">
-        <strong>第 {{ row.version }} 版 · {{ labels[row.status] }} · {{ row.visibility === 'public' ? '公开' : '内部' }}</strong>
+        <strong>{{ row.title }} 第 {{ row.version }} 版 · {{ labels[row.status] }} · {{ row.visibility === 'public' ? '公开' : '内部' }}</strong>
         <p>有效期 {{ row.valid_from }} 至 {{ row.valid_to || '长期' }}</p>
         <span v-for="(l, i) in lines(row, row === selected ? prior : selected)" :key="i" :class="{ changed: l.changed }">{{ l.text }}</span>
       </article>

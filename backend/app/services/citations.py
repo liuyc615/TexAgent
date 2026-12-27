@@ -61,6 +61,8 @@ def eligible(db, batch, citations, entities):
             return False
         if v.product_id and v.product_id != entities.get("product_id"):
             return False
+        if v.color_code and v.color_code != entities.get("color_code"):
+            return False
         body = v.body
         if c.chunk_id:
             chunk = db.get(KnowledgeChunk, (batch.id, c.chunk_id))

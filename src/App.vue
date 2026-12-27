@@ -3,6 +3,7 @@ import { computed, reactive, ref, onUnmounted, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { can, pages, roles, request, setSession, submit, viewer } from './session.js'
 import UserAdmin from './UserAdmin.vue'
+import KnowledgeEditor from './KnowledgeEditor.vue'
 import KnowledgeHistory from './KnowledgeHistory.vue'
 import ReplyCitations from './ReplyCitations.vue'
 import KnowledgeImport from './KnowledgeImport.vue'
@@ -97,15 +98,14 @@ async function openReferencedConversation(id) {
 }
 const knowledgeSearch = ref('')
 const knowledgeDrafts = ref([])
-const publishing = ref(false)
-const selectedDraft = ref(null)
-const publishVisibility = ref('internal')
-function reviewDraft(doc) {
-  selectedDraft.value = doc
-  publishVisibility.value = doc.visibility
-  modal.value = 'publish'
+const knowledgeEditor = ref(null)
+async function knowledgeSaved(close) {
+  if (close) {
+    knowledgeEditor.value = null
+    toast('知识变更已保存')
+  }
+  await refreshBackendState()
 }
-
 async function savedDrafts(drafts) {
   toast(`已保存 ${drafts.length} 份内部草稿，审核发布后才能检索`)
   try {
@@ -116,44 +116,6 @@ async function savedDrafts(drafts) {
   }
 }
 
-async function publishDraft() {
-  if (!selectedDraft.value || publishing.value) return
-  publishing.value = true
-  const doc = selectedDraft.value
-  try {
-    const prefix = '/batches/' + me.batch_id + '/knowledge/documents/'
-    const scope = doc.imported ? '?visibility=' + publishVisibility.value : ''
-    await request(prefix + encodeURIComponent(doc.id) + '/versions/' + doc.version + ':publish' + scope, { method: 'POST' })
-    knowledgeDrafts.value = knowledgeDrafts.value.filter((item) => item !== doc)
-    modal.value = ''
-    const knowledge = await backendApi.getKnowledge().catch(() => null)
-    if (!knowledge) return toast('已发布，列表刷新失败，请重新加载页面查看')
-    template.knowledge = knowledge.items.map((entry) => ({ ...entry, id: entry.document_id }))
-    toast('已发布知识版本，生效后可在知识库中查看')
-  } catch (error) {
-    try {
-      const current = await backendApi.getKnowledge()
-      const published = current.items.some(entry =>
-        entry.document_id === doc.id && entry.version === doc.version && entry.status === 'published')
-      if (published) {
-        template.knowledge = current.items.map(entry => ({ ...entry, id: entry.document_id }))
-        knowledgeDrafts.value = knowledgeDrafts.value.filter(item => item.id !== doc.id || item.version !== doc.version)
-        modal.value = ''
-        return toast('已发布，状态已重新核对')
-      }
-    } catch { /* Keep the review dialog available when status cannot be confirmed. */ }
-    toast(error.message)
-  }
-  finally { publishing.value = false }
-}
-async function disableKnowledge(doc) {
-  if (!isManager.value) return toast('只有管理层可以停用知识版本')
-  try {
-    await backendApi.disableKnowledge(doc.id, doc.version)
-    await refreshBackendState()
-    toast(`已停用 ${doc.id}@${doc.version}，后续检索不会引用该版本`)
-  } catch (error) { toast(`停用知识未完成：${error.message}`) }
-}
 const toastText = ref('')
 const showToast = ref(false)
 const modal = ref('')
@@ -875,6 +837,11 @@ refreshBackendState()
             </button>
           </details><section class="panel module-card"><div class="panel-header"><div><h2>工单列表</h2><span class="subtle-text">{{ isAgent || isManager ? '正式工单只在客服确认后创建' : '只显示分派给本人的工单' }} · {{ visibleTickets.length }} 条</span></div><button class="button button-primary" v-if="isAgent && current" @click="activeView = 'inbox'; openTicketDraft()">从当前会话创建草稿</button></div><div class="list-filters"><input v-model="ticketSearch" class="module-search" type="search" aria-label="搜索工单" placeholder="搜索工单号、标题、客户或负责人" /><select v-model="ticketStatusFilter" aria-label="按工单状态筛选"><option value="all">全部状态</option><option value="pending">待处理</option><option value="assigned">已分派</option><option value="in_progress">处理中</option><option value="awaiting_customer">等待客户</option><option value="resolved">已解决</option><option value="closed">已关闭</option></select></div><div class="ticket-table ticket-table-wide"><div class="ticket-row ticket-head"><span>工单</span><span>客户</span><span>负责人</span><span>状态</span><span>来源</span><span>操作</span></div><div v-for="ticket in visibleTickets" :key="ticket.id" class="ticket-row"><span><b>{{ ticket.id }}</b><button class="text-button primary" @click="showTicketDetails(ticket)">{{ focusedTicket?.id === ticket.id ? '收起详情' : '查看详情' }}</button><button v-if="['resolved','closed'].includes(ticket.status)" class="text-button primary" @click="openCandidate(ticket)">提交知识候选</button><small>{{ ticket.title }}</small><small>{{ ticket.priority }} · {{ formatDate(ticket.sla_due_at) }} 截止</small><small v-if="ticket.description">{{ ticket.description }}</small></span><span>{{ template.customers.find((item) => item.id === ticket.customer_id)?.name || ticket.customer_id }}</span><span>{{ ticketAssignee(ticket.assigned_to || ticket.assignee_id) }}</span><span><span class="status-chip" :class="ticket.status === 'closed' || ticket.status === 'resolved' ? 'success' : 'warning'">{{ ticketStatus(ticket.status) }}</span></span><span>AI 生成 / Mock</span><span><button v-if="!isAgent && !isManager && ticket.status === 'assigned'" class="text-button primary" @click="processTicket(ticket, 'accept')">接受工单</button><button v-else-if="isAgent && ticket.status === 'in_progress'" class="text-button primary" @click="processTicket(ticket, 'request_confirmation')">请客户确认</button><button v-else-if="isAgent && ticket.status === 'awaiting_customer'" class="text-button primary" @click="processTicket(ticket, 'customer_confirm')">客户确认</button><button v-if="isAgent && ticket.status === 'awaiting_customer'" class="text-button warning" @click="processTicket(ticket, 'customer_object')">客户异议</button><button v-else-if="!isManager && ticket.status === 'in_progress'" class="text-button primary" @click="processTicket(ticket, 'resolve')">标记解决</button><button v-else-if="isAgent && ticket.status === 'resolved'" class="text-button primary" @click="processTicket(ticket, 'close')">关闭工单</button><button v-else-if="ticket.status === 'pending' && isAgent" class="text-button primary" @click="openAssign(ticket)">分派</button><span v-else class="subtle-text">—</span></span></div><div v-if="visibleTickets.length === 0" class="empty-note">没有匹配的工单，请更换搜索词或状态筛选。</div></div><section v-if="focusedTicket" class="ticket-detail"><div class="panel-header"><div><h2>{{ focusedTicket.title || focusedTicket.ticket_id }}</h2><span class="subtle-text">{{ focusedTicket.ticket_id || focusedTicket.id }} · {{ ticketStatus(focusedTicket.status) }} · {{ focusedTicket.priority }} 优先级</span></div><button class="icon-action" @click="focusedTicket = null">关闭详情</button></div><p>{{ focusedTicket.description || '没有补充描述。' }}</p><div class="ticket-detail-meta"><span>客户原话 {{ focusedTicket.customer_text || '未记录' }}</span><span>关联订单 {{ focusedTicket.order_id || '无' }}</span><span>SLA 截止 {{ formatDate(focusedTicket.sla_due_at) }}</span></div><form v-if="isAgent" class="ticket-priority-form" @submit.prevent="saveTicketPriority"><label>人工调整优先级<select v-model="ticketPriorityEdit"><option value="low">低</option><option value="normal">普通</option><option value="high">高</option><option value="urgent">紧急</option></select></label><button class="button button-secondary" :disabled="focusedTicket.priority === ticketPriorityEdit">保存优先级</button><small>已有 SLA 截止时间保持不变，变更写入工单事件。</small></form><h3>处理记录</h3><ol class="ticket-timeline"><li v-for="event in focusedTicket.events || []" :key="event.event_id"><strong>{{ event.event_type }}</strong><span>{{ formatDate(event.created_at) }} · {{ event.actor_role }}</span><p v-if="event.note">{{ event.note }}</p></li></ol><p v-if="!focusedTicket.events?.length" class="empty-note">暂无工单事件。</p><h3>内部附件</h3><ul class="ticket-attachments"><li v-for="attachment in focusedTicket.attachments || []" :key="attachment.attachment_id"><a :href="attachment.download_url">{{ attachment.filename }}</a><small>{{ Math.max(1, Math.ceil(attachment.size_bytes / 1024)) }} KB · {{ formatDate(attachment.created_at) }}</small></li></ul><p v-if="!focusedTicket.attachments?.length" class="empty-note">暂无附件。</p><label v-if="can('ticket:process') && focusedTicket.status !== 'closed'" class="ticket-attachment-upload">上传内部附件（单个不超过 10 MB）<input type="file" accept=".pdf,.png,.jpg,.jpeg,.webp,.docx,.xlsx,.csv,.txt" :disabled="ticketAttachmentBusy" @change="uploadTicketAttachment" /></label><form v-if="can('ticket:process') && focusedTicket.status !== 'closed'" class="ticket-note-form" @submit.prevent="saveTicketNote"><textarea v-model="ticketNote" rows="3" maxlength="5000" placeholder="补充内部处理记录"></textarea><button class="button button-primary" :disabled="ticketNoteBusy || !ticketNote.trim()">{{ ticketNoteBusy ? '保存中…' : '保存处理记录' }}</button></form></section></section></template>
         <template v-else-if="activeView === 'knowledge'">
+          <div v-if="can('knowledge:publish')" class="panel module-card">
+            <button class="button button-primary" @click="knowledgeEditor = { mode: 'create' }">新建知识草稿</button>
+            <KnowledgeEditor v-if="knowledgeEditor" :batch-id="me.batch_id" :clock="template.clock_now"
+              v-bind="knowledgeEditor" @saved="knowledgeSaved" @close="knowledgeEditor = null" />
+          </div>
           <KnowledgeHistory v-if="backendReady" :batch-id="me.batch_id" :documents="template.knowledge"
             :key="template.knowledge.map(d => d.id + d.version).join()" @open="openReferencedConversation" />
           <KnowledgeImport v-if="can('knowledge:publish')" :batch-id="me.batch_id" :documents="template.knowledge"
@@ -889,7 +856,8 @@ refreshBackendState()
                 <h3>{{ doc.title }}</h3><p tabindex="0">{{ doc.body }}</p>
                 <div>
                   <small>{{ doc.source_ticket_id ? '工单经验 · ' + doc.source_ticket_id : doc.imported ? '文件导入' : '模拟知识' }} · {{ doc.visibility === 'internal' ? '内部草稿' : '公开草稿' }}</small>
-                  <button class="button button-secondary" @click="reviewDraft(doc)">审核发布</button>
+                  <button v-if="doc.source_type === 'manual'" class="text-button primary" @click="knowledgeEditor = { mode: 'edit', source: doc }">编辑草稿</button>
+                  <button class="button button-secondary" @click="knowledgeEditor = { mode: 'publish', source: doc }">审核发布</button>
                 </div>
               </article>
             </div>
@@ -904,7 +872,8 @@ refreshBackendState()
                 <div><span class="scenario-pill">{{ doc.id }}@{{ doc.version }}</span><span class="status-chip success">已发布</span></div>
                 <h3>{{ doc.title }}</h3>
                 <p tabindex="0">{{ doc.body }}</p>
-                <div class="knowledge-card-actions"><small>{{ doc.visibility === 'internal' ? '内部可见' : '公开知识' }} · {{ doc.source_ticket_id ? '工单经验 · ' + doc.source_ticket_id : doc.imported ? '文件导入' : '模拟知识' }}</small><button v-if="isManager" class="button button-secondary" @click="disableKnowledge(doc)">停用版本</button></div>
+                <div class="knowledge-card-actions"><small>{{ doc.visibility === 'internal' ? '内部可见' : '公开知识' }} · {{ doc.source_ticket_id ? '工单经验 · ' + doc.source_ticket_id : doc.imported ? '文件导入' : '模拟知识' }}</small><button v-if="isManager" class="text-button primary" @click="knowledgeEditor = { mode: 'revise', source: doc }">新建版本</button>
+                <button v-if="isManager" class="button button-secondary" @click="knowledgeEditor = { mode: 'disable', source: doc }">停用版本</button></div>
               </article>
             </div>
             <p v-if="backendReady && !publishedKnowledge.length" class="empty-note">没有符合条件的已发布知识。</p>
@@ -961,7 +930,7 @@ refreshBackendState()
         </section>
       </div>
     </main>
-    <div v-if="modal" class="modal-backdrop open" @click.self="!publishing && (modal = '')">
+    <div v-if="modal" class="modal-backdrop open" @click.self="modal = ''">
       <form v-if="modal === 'password'" class="modal auth-form" @submit.prevent="changePassword">
         <header class="modal-header"><h2>修改密码</h2><button type="button" class="icon-button" @click="modal = ''">×</button></header>
         <div class="modal-body">
@@ -972,25 +941,6 @@ refreshBackendState()
         </div>
         <footer class="modal-footer"><button class="button button-primary">确认修改</button></footer>
       </form>
-      <section v-else-if="modal === 'publish'" class="modal publish-dialog" role="dialog" aria-modal="true">
-        <header class="modal-header"><h2>确认发布知识版本</h2></header>
-        <div class="modal-body">
-          <strong>{{ selectedDraft.title }} · 第 {{ selectedDraft.version }} 版</strong>
-          <blockquote tabindex="0">{{ selectedDraft.body }}</blockquote>
-          <label v-if="selectedDraft.imported">发布范围
-            <select v-model="publishVisibility" :disabled="publishing">
-              <option value="internal">内部知识，仅客服和管理层可见</option>
-              <option value="public">公开知识，允许对客工作流引用</option>
-            </select>
-          </label>
-          <p v-else>{{ publishVisibility === 'internal' ? '内部知识，仅客服和管理层可见。' : '公开知识，允许对客工作流引用。' }}</p>
-          <p v-if="selectedDraft.version > 1 && selectedDraft.imported">发布后将停用这份文档的上一版。</p>
-        </div>
-        <footer class="modal-footer">
-          <button class="button button-secondary" :disabled="publishing" @click="modal = ''">取消</button>
-          <button class="button button-primary" :disabled="publishing" @click="publishDraft">确认发布</button>
-        </footer>
-      </section>
       <section v-else-if="modal === 'send'" class="modal" role="dialog" aria-modal="true"><header class="modal-header"><div><span class="eyebrow">SEND CONFIRMATION</span><h2>确认发送这条回复</h2></div><button class="icon-button" @click="modal = ''">×</button></header><div class="modal-body"><p class="confirm-copy">确认后会将当前文本写入当前批次的模拟对话。没有真实渠道发送。</p><blockquote>{{ modalText }}</blockquote>
           <ReplyCitations :key="sendActionId" :batch-id="me.batch_id" :item="current" :manual="manualReply"
             :unchanged="current.draftVersion === 1 && current.replyDraft === modalText"

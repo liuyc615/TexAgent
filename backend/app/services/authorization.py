@@ -55,6 +55,8 @@ def knowledge_filter(actor: Actor):
     )
     if "knowledge:internal" not in actor.grants:
         visible &= KnowledgeVersion.visibility == "public"
+    elif actor.user.role != "manager":
+        visible &= (KnowledgeVersion.visibility == "public") | KnowledgeVersion.allowed_roles.contains([actor.user.role])
     return visible
 
 

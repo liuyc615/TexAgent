@@ -427,7 +427,7 @@ class AuthTests(unittest.TestCase):
         latest, = saved.json()["drafts"]
         self.assertEqual((latest["id"], latest["version"], latest["chunk_count"]), (doc_id, 2, 2))
         old = self.db.get(KnowledgeVersion, (self.batch.id, doc_id + "@1"))
-        with patch("app.api.demo.get_settings", return_value=config), patch(
+        with patch("app.api.knowledge_management.get_settings", return_value=config), patch(
             "app.services.knowledge_index.encode_texts", return_value=None
         ):
             failure = self.admin.post(versions + "2:publish?visibility=public")
@@ -443,7 +443,7 @@ class AuthTests(unittest.TestCase):
             version.embedding = vector
             version.embedding_model = config.embedding_model
         self.db.commit()
-        with patch("app.api.demo.get_settings", return_value=config), patch(
+        with patch("app.api.knowledge_management.get_settings", return_value=config), patch(
             "app.services.knowledge_index.encode_texts", return_value=[vector, vector]
         ):
             published = self.admin.post(versions + "2:publish?visibility=public")
@@ -470,6 +470,48 @@ class AuthTests(unittest.TestCase):
         candidates = predict.call_args.args[2]
         self.assertIn(doc_id + "@2#0", candidates)
         self.assertNotIn(doc_id + "@1#0", candidates)
+
+    def test_manual_knowledge_review_replay_and_atomic_switch(self):
+        _, agent = self.member("agent")
+        base = self.prefix + "/knowledge/documents"
+        data = {"title": "色卡说明", "body": "客服提供色卡。", "visibility": "public"}
+        def write(url, fields, method="POST", key=None, client=None):
+            k = key or uuid4().hex
+            return (client or self.admin).request(method, url, headers={"Idempotency-Key": k},
+                                                  json={"action_id": k, **fields})
+        self.assertEqual(write(base, data, client=agent).status_code, 403)
+        self.assertEqual(write(base, dict(data, body="   ")).status_code, 422)
+        create = write(base, data, key="create")
+        self.assertEqual(create.status_code, 201, create.text)
+        doc = create.json()["document_id"]
+        self.assertTrue(write(base, data, key="create").json()["duplicate"])
+        self.assertEqual(write(base, dict(data, body="不同"), key="create").status_code, 409)
+        path = base + "/" + doc + "/versions"
+        draft = path + "/1"
+        self.assertEqual(agent.get(path).json()["items"], [])
+        self.assertEqual(self.admin.post(draft + ":publish").status_code, 409)
+        prep = write(draft + ":prepare", {"expected_row_version": 1}).json()
+        self.assertEqual(prep["index_state"], "ready")
+        def publish(url, prepared, key):
+            return write(url + ":publish", {"expected_row_version": prepared["row_version"],
+                "expected_published_version": prepared["expected_published_version"],
+                "reason": "已核对", "prepared_hash": prepared["prepared_hash"]}, key=key)
+        edited = write(draft, dict(data, expected_row_version=2, body="已修改的色卡说明"), "PATCH")
+        self.assertEqual(edited.status_code, 200, edited.text)
+        self.assertEqual(publish(draft, prep, "stale").status_code, 409)
+        prep = write(draft + ":prepare", {"expected_row_version": 3}).json()
+        first = publish(draft, prep, "first")
+        self.assertEqual(first.status_code, 200, first.text)
+        new = write(path, dict(data, base_version=1, expected_row_version=5))
+        self.assertEqual(new.status_code, 201, new.text)
+        self.assertEqual(agent.get(path).json()["items"][0]["body"], "已修改的色卡说明")
+        prep = write(path + "/2:prepare", {"expected_row_version": 6}).json()
+        self.assertEqual(publish(path + "/2", prep, "second").json()["disabled_version"], 1)
+        self.assertTrue(publish(path + "/2", prep, "second").json()["duplicate"])
+        self.assertEqual([v["version"] for v in agent.get(path).json()["items"]], [2])
+        off = write(path + "/2:disable", {"expected_row_version": 8, "reason": "需要补充"})
+        self.assertEqual(off.status_code, 200, off.text)
+        self.assertEqual(agent.get(path).json()["items"], [])
 
     def test_knowledge_publication_requires_manager_and_is_audited(self):
         _, agent = self.member("agent")

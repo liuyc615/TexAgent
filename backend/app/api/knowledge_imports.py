@@ -242,6 +242,7 @@ def confirm(batch_id: UUID, import_id: str, body: ConfirmRequest, actor: Manager
             if (not latest or latest.status != "published" or latest.version != target.expected_version
                     or latest.product_id != group["product_id"] or color != group["color_code"]):
                 raise _error(409, "KNOWLEDGE_VERSION_CONFLICT", "请核对目标型号、色号、当前版本和未发布的草稿。")
+            doc.row_version += 1
             number = latest.version + 1
             title = doc.title
         else:
@@ -252,6 +253,8 @@ def confirm(batch_id: UUID, import_id: str, body: ConfirmRequest, actor: Manager
         db.add(KnowledgeVersion(
             batch_id=batch_id, id=version_id, document_id=doc_id, version=number,
             product_id=group["product_id"], body=group["body"], status="draft",
+            title_snapshot=title, source_type="file", source_import_id=import_id,
+            source_group=target.group_id, color_code=group["color_code"], owner_id=actor.user.id,
             visibility="internal", valid_from=actor.batch.initial_time,
         ))
         db.flush()

@@ -10,8 +10,9 @@ from app.db.session import SessionLocal
 from app.services.embeddings import encode_texts
 
 
-def prepare_chunks(chunks: list[KnowledgeChunk], title: str) -> None:
-    texts = ["\n".join(s for s in (title, c.section_path, c.text) if s) for c in chunks]
+def prepare_chunks(chunks: list[KnowledgeChunk] | list[KnowledgeVersion], title: str) -> None:
+    texts = ["\n".join(s for s in (title, c.section_path, c.text) if s)
+             if isinstance(c, KnowledgeChunk) else f"{title}\n{c.body}" for c in chunks]
     vectors = encode_texts(texts)
     if not vectors or len(vectors) != len(chunks) or any(
         len(v) != 512 or not all(map(math.isfinite, v)) or not any(v) for v in vectors

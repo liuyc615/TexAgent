@@ -261,6 +261,7 @@ class KnowledgeDocument(Base):
     batch_id: Mapped[UUID] = mapped_column(PGUUID(as_uuid=True), primary_key=True)
     id: Mapped[str] = mapped_column(String, primary_key=True)
     title: Mapped[str] = mapped_column(String, nullable=False)
+    row_version: Mapped[int] = mapped_column(Integer, nullable=False, server_default="1")
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, server_default=func.now())
 
 
@@ -272,6 +273,10 @@ class KnowledgeVersion(Base):
         UniqueConstraint("batch_id", "document_id", "version", name="uq_knowledge_document_version"),
         CheckConstraint("visibility IN ('public', 'internal')", name="ck_knowledge_visibility"),
         CheckConstraint("status IN ('draft', 'published', 'disabled', 'expired')", name="ck_knowledge_status"),
+        ForeignKeyConstraint(["batch_id", "owner_id"], ["users.batch_id", "users.id"], name="fk_knowledge_owner"),
+        ForeignKeyConstraint(["batch_id", "source_import_id"], ["knowledge_imports.batch_id", "knowledge_imports.id"], name="fk_knowledge_import"),
+        CheckConstraint("version > 0 AND (valid_to IS NULL OR valid_from <= valid_to) AND length(btrim(body)) > 0", name="ck_kv_content"),
+        Index("uq_kv_one_published", "batch_id", "document_id", unique=True, postgresql_where=text("status = 'published'")),
         Index("ix_knowledge_versions_source_ticket", "batch_id", "source_ticket_id"),
         ForeignKeyConstraint(["batch_id","source_ticket_id"], ["tickets.batch_id","tickets.id"], name="fk_candidate_ticket"),
         Index("ix_knowledge_batch_status_visibility", "batch_id", "status", "visibility"),
@@ -297,6 +302,19 @@ class KnowledgeVersion(Base):
     category: Mapped[str | None] = mapped_column(String)
     source_type: Mapped[str | None] = mapped_column(String)
     source_ticket_id: Mapped[str | None] = mapped_column(String)
+    title_snapshot: Mapped[str | None] = mapped_column(Text)
+    owner_id: Mapped[str | None] = mapped_column(String)
+    color_code: Mapped[str | None] = mapped_column(String)
+    trust_level: Mapped[str] = mapped_column(String, server_default="guidance")
+    allowed_roles: Mapped[list[str]] = mapped_column(JSONB, server_default='["agent","manager"]')
+    facts: Mapped[dict] = mapped_column(JSONB, server_default="{}")
+    source_import_id: Mapped[str | None] = mapped_column(String)
+    source_group: Mapped[str | None] = mapped_column(String)
+    index_state: Mapped[str] = mapped_column(String, server_default="pending")
+    index_profile: Mapped[str | None] = mapped_column(String)
+    prepared_hash: Mapped[str | None] = mapped_column(String(64))
+    published_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    published_by: Mapped[str | None] = mapped_column(String)
     embedding: Mapped[list[float] | None] = mapped_column(Vector(512), nullable=True)
     embedding_model: Mapped[str | None] = mapped_column(String)
 

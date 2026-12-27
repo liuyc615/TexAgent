@@ -135,6 +135,9 @@ class KnowledgeSearchResponse(BaseModel):
 
 
 class KnowledgeDocumentItem(BaseModel):
+    row_version: int
+    category: str | None = None
+    trust_level: str
     document_id: str
     title: str
     body: str
@@ -334,3 +337,47 @@ class DeliveryReceiptRequest(StrictRequest):
     action_id: str = Field(min_length=1, max_length=100)
     status: Literal["sent", "failed", "unknown"]
     external_message_id: str | None = Field(default=None, max_length=200)
+
+
+class KnowledgeDocumentCreate(StrictRequest):
+    action_id: str = Field(min_length=1, max_length=100)
+    title: str = Field(min_length=1, max_length=180)
+    category: str = Field(default="general", min_length=1, max_length=50)
+    product_id: str | None = Field(default=None, max_length=100)
+    color_code: str | None = Field(default=None, max_length=40)
+    visibility: Literal["public", "internal"] = "internal"
+    trust_level: Literal["authoritative", "guidance", "reference"] = "guidance"
+    body: str = Field(min_length=1, max_length=30000)
+    valid_from: datetime | None = None
+    valid_to: datetime | None = None
+    allowed_roles: list[Literal["agent", "manager", "quality", "sales", "planner"]] = Field(
+        default_factory=lambda: ["agent", "manager"], max_length=5,
+    )
+    owner_id: str | None = None
+
+
+class KnowledgeVersionChange(KnowledgeDocumentCreate):
+    expected_row_version: int = Field(ge=1)
+
+
+class KnowledgeVersionCreate(KnowledgeVersionChange):
+    base_version: int = Field(ge=1)
+
+
+class ReviewAction(StrictRequest):
+    action_id: str = Field(min_length=1, max_length=100)
+    expected_row_version: int = Field(ge=1)
+
+
+class PrepareAction(ReviewAction):
+    profile: Literal["keyword", "hybrid"] | None = None
+    visibility: Literal["public", "internal"] | None = None
+
+
+class DisableAction(ReviewAction):
+    reason: str = Field(min_length=1, max_length=500, pattern=r"\S")
+
+
+class PublishAction(DisableAction):
+    expected_published_version: int | None
+    prepared_hash: str = Field(min_length=64, max_length=64)

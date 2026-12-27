@@ -180,6 +180,7 @@ def search(
         & (KnowledgeChunk.version_id == KnowledgeVersion.id),
     ).where(
         KnowledgeChunk.color_code.is_(None) | (KnowledgeChunk.color_code == color_code),
+        KnowledgeVersion.color_code.is_(None) | (KnowledgeVersion.color_code == color_code),
         KnowledgeVersion.batch_id == batch.id, KnowledgeVersion.status == "published",
         KnowledgeVersion.visibility == scope, KnowledgeVersion.valid_from <= clock,
         KnowledgeVersion.valid_to.is_(None) | (KnowledgeVersion.valid_to >= clock),
@@ -188,6 +189,8 @@ def search(
         KnowledgeVersion.product_id.is_(None), KnowledgeDocument.id, KnowledgeVersion.version.desc(),
         KnowledgeChunk.ordinal,
     )
+    if scope == "internal":
+        stmt = stmt.where(KnowledgeVersion.allowed_roles.contains(["agent"]))
     terms = _search_terms(query)
     rows = []
     for version, doc, chunk, passage in db.execute(stmt).all():
