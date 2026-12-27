@@ -905,6 +905,49 @@ class DeepSeekDatabaseTests(unittest.TestCase):
         self.assertEqual(rejected.status_code, 409, rejected.text)
         self.assertIn("DRAFT_INVALIDATED", rejected.text)
 
+    def test_ticket_analytics_returns_scoped_status_and_sla_metrics(self):
+        from datetime import timedelta
+
+        batch = self.batch()
+        batch_id = batch["batch_id"]
+        now = self.db.get(DemoBatch, batch_id).clock_now
+        contact_id = self.db.scalar(select(Contact.id).where(Contact.batch_id == batch_id, Contact.customer_id == "C01"))
+        conversation_id, message_id, ticket_id = "CV-sla-stats", "MSG-sla-stats", "TK-sla-stats"
+        ticket_created = now - timedelta(hours=2)
+        ticket_resolved = now - timedelta(minutes=90)
+        ticket_due = now - timedelta(hours=1)
+        self.db.add(Conversation(batch_id=batch_id, id=conversation_id, customer_id="C01", contact_id=contact_id,
+                                 channel="web", channel_account="WEB-DEMO", status="waiting_customer",
+                                 owner_mode="human", assignee_id="CS-01", current_message_version=1,
+                                 last_message_at=ticket_created))
+        self.db.flush()
+        self.db.add(Message(batch_id=batch_id, id=message_id, conversation_id=conversation_id, channel="web",
+                            channel_account="WEB-DEMO", source_message_id="sla-stats-message", direction="inbound",
+                            status="received", content="SLA分析样例", attachment_refs=[], created_at=ticket_created))
+        self.db.flush()
+        self.db.add(Ticket(batch_id=batch_id, id=ticket_id, conversation_id=conversation_id, message_id=message_id,
+                           customer_id="C01", contact_id=contact_id, channel="web", customer_text="SLA分析样例",
+                           title="SLA统计", description="统计用例", agent_id="CS-01", priority="normal",
+                           status="resolved", assigned_to=None, row_version=2, sla_due_at=ticket_due,
+                           created_at=ticket_created, source_type="created"))
+        self.db.flush()
+        self.db.add(TicketEvent(batch_id=batch_id, id="TE-sla-stats", ticket_id=ticket_id, sequence_no=1,
+                                event_type="ticket_resolve", from_status="in_progress", to_status="resolved",
+                                actor_id="CS-01", actor_role="agent", note="已解决", evidence_refs=[], details={},
+                                created_at=ticket_resolved))
+        self.db.commit()
+        response = self.client.get(f"/api/v1/batches/{batch['batch_id']}/analytics/tickets")
+        self.assertEqual(response.status_code, 200, response.text)
+        data = response.json()
+        self.assertEqual(set(data["status_counts"]), {
+            "pending", "assigned", "in_progress", "awaiting_customer", "resolved", "closed",
+        })
+        self.assertEqual(sum(data["status_counts"].values()), 1)
+        self.assertEqual(data["status_counts"]["resolved"], 1)
+        self.assertEqual(data["overdue_count"], 0)
+        self.assertEqual(data["on_time_resolution_rate"], 1)
+        self.assertEqual(data["average_resolution_seconds"], 1800)
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -3,15 +3,58 @@ from zoneinfo import ZoneInfo
 from uuid import UUID
 
 from fastapi import APIRouter, Depends, Query
-from sqlalchemy import func, select
+from sqlalchemy import case, func, select
 from sqlalchemy.orm import Session
 
-from app.db.models import AiRun, AuditLog, Conversation, Message, Ticket
+from app.db.models import AiRun, AuditLog, Conversation, Message, Ticket, TicketEvent
 from app.db.session import get_db
 from app.dependencies.auth import Actor, require
 from app.services.authorization import conversation_filter, ticket_filter
 
 router = APIRouter(tags=["Analytics"])
+
+
+@router.get("/batches/{batch_id}/analytics/tickets", summary="查询工单状态与 SLA 分析")
+def ticket_analytics(batch_id: UUID, actor: Actor = Depends(require("analytics:read")),
+                     db: Session = Depends(get_db)) -> dict:
+    tickets = select(Ticket).where(
+        Ticket.batch_id == batch_id, Ticket.source_type == "created", ticket_filter(actor),
+    ).subquery()
+    status_counts = {status: count for status, count in db.execute(
+        select(tickets.c.status, func.count()).group_by(tickets.c.status)
+    )}
+    now = actor.batch.clock_now
+    open_statuses = ["pending", "assigned", "in_progress", "awaiting_customer"]
+    overdue = db.scalar(select(func.count()).select_from(tickets).where(
+        tickets.c.status.in_(open_statuses), tickets.c.sla_due_at < now,
+    )) or 0
+    due_soon = db.scalar(select(func.count()).select_from(tickets).where(
+        tickets.c.status.in_(open_statuses), tickets.c.sla_due_at >= now,
+        tickets.c.sla_due_at <= now + timedelta(minutes=30),
+    )) or 0
+    resolved_at = select(
+        TicketEvent.ticket_id.label("ticket_id"), func.min(TicketEvent.created_at).label("resolved_at"),
+    ).where(TicketEvent.batch_id == batch_id, TicketEvent.to_status == "resolved").group_by(TicketEvent.ticket_id).subquery()
+    resolved = db.execute(select(
+        func.count(tickets.c.id),
+        func.sum(case((resolved_at.c.resolved_at <= tickets.c.sla_due_at, 1), else_=0)),
+        func.avg(func.extract("epoch", resolved_at.c.resolved_at - tickets.c.created_at)),
+    ).join(resolved_at, resolved_at.c.ticket_id == tickets.c.id).where(
+        tickets.c.status.in_(["resolved", "closed"]),
+    )).one()
+    resolved_count = resolved[0] or 0
+    on_time_count = int(resolved[1] or 0)
+    average_seconds = float(resolved[2]) if resolved[2] is not None else None
+    return {
+        "batch_id": batch_id,
+        "status_counts": {status: status_counts.get(status, 0) for status in
+                           ("pending", "assigned", "in_progress", "awaiting_customer", "resolved", "closed")},
+        "overdue_count": overdue, "due_soon_count": due_soon,
+        "resolved_count": resolved_count, "on_time_resolved_count": on_time_count,
+        "on_time_resolution_rate": round(on_time_count / resolved_count, 4) if resolved_count else None,
+        "average_resolution_seconds": average_seconds,
+        "calculated_at": now,
+    }
 
 
 @router.get("/batches/{batch_id}/analytics/overview", summary="查询演示批次运营概览")

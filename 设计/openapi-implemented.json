@@ -3328,6 +3328,56 @@
         }
       }
     },
+    "/api/v1/batches/{batch_id}/analytics/tickets": {
+      "get": {
+        "tags": [
+          "Analytics"
+        ],
+        "summary": "查询工单状态与 SLA 分析",
+        "operationId": "ticket_analytics_api_v1_batches__batch_id__analytics_tickets_get",
+        "security": [
+          {
+            "Session": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "batch_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "title": "Batch Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "additionalProperties": true,
+                  "title": "Response Ticket Analytics Api V1 Batches  Batch Id  Analytics Tickets Get"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/batches/{batch_id}/analytics/overview": {
       "get": {
         "tags": [
