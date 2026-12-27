@@ -125,7 +125,10 @@ export function presentTraceEvent(event) {
   const call = output.model_call
   const model = call && join([call.model || call.requested_model, call.status,
     call.usage_known ? '输入 ' + call.input_tokens + ' / 输出 ' + call.output_tokens + ' token' : '用量未返回'])
-  const summary = describeNode(event.node, input, output)
+  const attempts = output.attempts || []
+  const retry = attempts.length > 1 && attempts.map(a =>
+    `第 ${a.attempt} 次 ${a.error_code || '成功'}（${a.duration_ms} ms）`).join('，')
+  const summary = join([describeNode(event.node, input, output), retry || ''])
   const ms = validTime(event.duration_us) ? event.duration_us / 1000 : event.duration_ms
   return {
     sequence: event.sequence_no, node: event.node, status: event.status, summary, model,

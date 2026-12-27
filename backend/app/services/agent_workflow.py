@@ -42,6 +42,7 @@ class WorkflowState(TypedDict):
     trace_events: list[dict[str, object]]
     spec_check: NotRequired[dict]
     reply_draft: NotRequired[str | None]
+    deadline: NotRequired[float]
     llm_calls: NotRequired[list[dict[str, object]]]
 
 
@@ -214,8 +215,9 @@ def build_workflow(db: Session):
         calls = list(state.get("llm_calls", []))
         llm = None
         settings = get_settings()
+        deadline = started + settings.deepseek_timeout_seconds
         if settings.ai_mode == "live" and settings.deepseek_enable_understanding:
-            llm = deepseek_understand(text, entities)
+            llm = deepseek_understand(text, entities, deadline=deadline)
             if isinstance(llm.value, IntentPrediction):
                 candidate = llm.value
                 proposed = candidate.entities.model_dump(exclude_none=True)
@@ -231,16 +233,18 @@ def build_workflow(db: Session):
                         llm.status, llm.error_code = "rejected", "RULE_POLICY_PRIORITY"
                 else:
                     intent = candidate.intent
-            calls.append(llm.metadata())
+            calls.extend(llm.attempts())
         additional_intents = _additional_intents(text, intent)
         return {
             "intent": intent,
             "additional_intents": additional_intents,
             "entities": entities,
-            "llm_calls": calls,
+            "deadline": deadline, "llm_calls": calls,
             "trace_events": _append_trace(
                 state, "understand", started, {"message_id": state["message"].id},
                 {"intent": intent, "entities": entities, "model_call": llm.metadata() if llm else None,
+                 "attempts": [{"attempt": c["attempt"], "error_code": c["error_code"],
+                               "duration_ms": c["duration_ms"]} for c in llm.attempts()] if llm else [],
                  "inherited_fields": sorted(set(entities) - set(current_entities)),
                  "context_message_id": pending.get("source_message_id") if pending_intent and not topic_changed else None},
                 status="degraded" if llm and llm.error_code else "succeeded",
@@ -570,12 +574,17 @@ def build_workflow(db: Session):
         calls = list(state.get("llm_calls", []))
         llm = None
         settings = get_settings()
-        if (
+        if calls and calls[-1]["status"] == "fallback":
+            reason = "MODEL_FALLBACK"
+            if route_name not in {"handoff", "human_only"}:
+                route_name = "review"
+        elif (
             settings.ai_mode == "live"
             and state["intent"] not in {"stock", "greeting"}
             and route_name not in {"clarify", "handoff", "human_only"}
         ):
             llm = deepseek_compose(
+                deadline=state["deadline"], retry=not any(c["attempt"] > 1 for c in calls),
                 text=state["message"].content, intent=state["intent"], route=route_name,
                 evidence=[item for item in state["evidence"] if item.get("visibility") != "internal"],
                 evidence_refs=state["evidence_refs"],
@@ -589,7 +598,7 @@ def build_workflow(db: Session):
                     reply = prediction.body
                     used_refs = prediction.evidence_refs
             reason = "MODEL_FALLBACK" if llm.error_code else "MODEL_REVIEW"
-            calls.append(llm.metadata())
+            calls.extend(llm.attempts())
             # V1 cloud-generated drafts require review. Existing deterministic
             # inventory, greeting and clarification paths keep their routes.
             route_name = "review"
@@ -600,6 +609,8 @@ def build_workflow(db: Session):
             "trace_events": _append_trace(
                 state, "compose", started, {"route": state["route"], "evidence_refs": state["evidence_refs"]},
                 {"draft_created": True, "model_call": llm.metadata() if llm else None,
+                 "attempts": [{"attempt": c["attempt"], "error_code": c["error_code"],
+                               "duration_ms": c["duration_ms"]} for c in llm.attempts()] if llm else [],
                  "route": route_name, "reason_code": reason, "draft_evidence_refs": used_refs},
                 status="degraded" if llm and llm.error_code else "succeeded", error_code=llm.error_code if llm else None,
             ),

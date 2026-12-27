@@ -47,6 +47,37 @@ class ClientTests(unittest.TestCase):
 
         return DeepSeekClient(configuration or settings(), httpx.MockTransport(handle))
 
+    def test_retry_usage_and_duplicate_reporting(self):
+        import time
+        config = settings(deepseek_input_cny_per_million=2, deepseek_cached_input_cny_per_million=1,
+                          deepseek_output_cny_per_million=8)
+        client = self.make_client(completion({"body": 123}), configuration=config)
+        call = client.request_stage("compose", "", {}, ReplyPrediction, deadline=time.perf_counter() + 10)
+        self.assertEqual(len(self.requests), 2)
+        first, second = call.attempts()
+        self.assertNotEqual(first["call_id"], second["call_id"])
+        self.assertEqual(second["attempt"], 2)
+        summary = summarize_calls([first, first, second])
+        self.assertEqual(summary["input_tokens"], 200)
+        self.assertEqual(summary["estimated_cost"], Decimal("0.00076"))
+        self.assertEqual(len(summary["metadata"]["calls"]), 2)
+        self.assertEqual(client.request_stage("compose", "", {}, ReplyPrediction, deadline=0).error_code, "ROUND_TIMEOUT")
+        self.assertEqual(len(self.requests), 2)
+
+    def test_timeout_retry_then_success(self):
+        import time
+        def respond(request):
+            if not seen:
+                seen.append(request)
+                raise httpx.ReadTimeout("test")
+            return httpx.Response(200, json=completion({"body": "核实", "evidence_refs": []}))
+        seen = []
+        client = DeepSeekClient(settings(), httpx.MockTransport(respond))
+        call = client.request_stage("compose", "", {}, ReplyPrediction, deadline=time.perf_counter() + 10)
+        self.assertEqual(call.status, "succeeded")
+        self.assertEqual(call.previous[0]["error_code"], "TIMEOUT")
+        self.assertEqual(summarize_calls(call.attempts())["metadata"]["unpriced_call_count"], 2)
+
     def test_mock_has_zero_network_requests(self):
         config = Settings(_env_file=None, ai_mode="mock", deepseek_api_key="test")
         client = self.make_client(configuration=config)
@@ -327,6 +358,14 @@ class WorkflowTests(unittest.TestCase):
                 self.assertNotEqual(result["reply_draft"], body)
                 self.assertEqual(summarize_calls(result["llm_calls"])["input_tokens"], 100)
                 self.assertEqual(result["trace_events"][-1]["status"], "degraded")
+
+    def test_failed_understanding_never_auto_sends_or_continues_spending(self):
+        for status, count in [(401, 1), (402, 1), (503, 2)]:
+            result = self.execute("你好", configuration=settings(deepseek_enable_understanding=True),
+                                  transport_status=status)
+            self.assertEqual(result["route"], "review")
+            self.assertEqual(len(self.requests), count)
+            self.assertEqual(len(result["trace_events"][0]["output_summary"]["attempts"]), count)
 
     def test_cloud_failure_keeps_rule_draft(self):
         result = self.execute(transport_status=429)
