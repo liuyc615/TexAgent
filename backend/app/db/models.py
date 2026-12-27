@@ -411,6 +411,28 @@ class Ticket(Base):
     source_type: Mapped[str] = mapped_column(String, nullable=False, server_default="fixture")
 
 
+class TicketAttachment(Base):
+    __tablename__ = "ticket_attachments"
+    __table_args__ = (
+        ForeignKeyConstraint(["batch_id", "ticket_id"], ["tickets.batch_id", "tickets.id"], ondelete="CASCADE"),
+        UniqueConstraint("batch_id", "uploaded_by", "action_id", name="uq_ticket_attachment_action"),
+        Index("ix_ticket_attachments_batch_ticket_created", "batch_id", "ticket_id", "created_at"),
+    )
+
+    batch_id: Mapped[UUID] = mapped_column(PGUUID(as_uuid=True), primary_key=True)
+    id: Mapped[str] = mapped_column(String, primary_key=True)
+    ticket_id: Mapped[str] = mapped_column(String, nullable=False)
+    filename: Mapped[str] = mapped_column(String(255), nullable=False)
+    content_type: Mapped[str] = mapped_column(String(100), nullable=False)
+    sha256: Mapped[str] = mapped_column(String(64), nullable=False)
+    size_bytes: Mapped[int] = mapped_column(Integer, nullable=False)
+    data: Mapped[bytes] = mapped_column(LargeBinary, nullable=False)
+    uploaded_by: Mapped[str] = mapped_column(String, nullable=False)
+    action_id: Mapped[str] = mapped_column(String(100), nullable=False)
+    request_hash: Mapped[str] = mapped_column(String(64), nullable=False)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+
+
 class TicketDraft(Base):
     __tablename__ = "ticket_drafts"
     __table_args__ = (

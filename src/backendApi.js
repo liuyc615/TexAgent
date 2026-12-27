@@ -138,6 +138,17 @@ export const backendApi = {
   async getTicket(ticketId) {
     return request(`/batches/${this.ensureBatch()}/tickets/${encodeURIComponent(ticketId)}`)
   },
+  async getTicketAttachments(ticketId) {
+    return request(`/batches/${this.ensureBatch()}/tickets/${encodeURIComponent(ticketId)}/attachments`)
+  },
+  async uploadTicketAttachment(ticketId, file, actionId) {
+    const form = new FormData()
+    form.set('file', file)
+    form.set('action_id', actionId)
+    return request(`/batches/${this.ensureBatch()}/tickets/${encodeURIComponent(ticketId)}/attachments`, {
+      method: 'POST', body: form,
+    })
+  },
   async getCustomerProfile(customerId) {
     return request(`/batches/${this.ensureBatch()}/customers/${encodeURIComponent(customerId)}`)
   },

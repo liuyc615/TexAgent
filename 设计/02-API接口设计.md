@@ -229,6 +229,9 @@ P7 使用服务端 Session、HttpOnly Cookie 和 CSRF 校验。所有业务接�
 - `POST /batches/{batch_id}/ticket-drafts/{draft_id}:confirm` 由客服确认建单。
 - `POST /batches/{batch_id}/tickets/{ticket_id}:assign` 将工单分派给质量、销售或生产计划人员。
 - `POST /batches/{batch_id}/tickets/{ticket_id}:transition` 用于接受、备注、请求客户确认、退回、解决或关闭。
+- `GET /batches/{batch_id}/tickets/{ticket_id}/attachments` 返回授权范围内的内部附件元数据，不返回文件内容。
+- `POST /batches/{batch_id}/tickets/{ticket_id}/attachments` 以 multipart/form-data 上传内部附件，要求 `ticket:process` 权限和 `action_id`。支持 PDF、PNG、JPG、WebP、DOCX、XLSX、CSV、TXT，单个最大 10 MB，每张工单最多 20 个附件。重复 action 返回原附件，复用 action 上传不同文件返回 409。
+- `GET /batches/{batch_id}/tickets/{ticket_id}/attachments/{attachment_id}` 下载附件。附件始终作为工单内部资料，读取者必须拥有工单读取权限及对应资源范围。
 
 确认建单请求示例如下。
 

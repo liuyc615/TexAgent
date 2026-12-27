@@ -19,6 +19,7 @@ from app.api.demo import router as demo_router
 from app.api.knowledge_imports import router as knowledge_import_router
 from app.api.human import router as human_router
 from app.api.analytics import router as analytics_router
+from app.api.ticket_attachments import router as ticket_attachment_router
 from app.core.config import get_settings
 from app.core.logging import configure_logging
 from app.core.request_id import request_id_var
@@ -128,3 +129,4 @@ app.include_router(knowledge_import_router, prefix=settings.api_prefix, dependen
 app.include_router(agent_router, prefix=settings.api_prefix, dependencies=[Depends(current_actor)])
 app.include_router(human_router, prefix=settings.api_prefix, dependencies=[Depends(current_actor)])
 app.include_router(analytics_router, prefix=settings.api_prefix, dependencies=[Depends(current_actor)])
+app.include_router(ticket_attachment_router, prefix=settings.api_prefix, dependencies=[Depends(current_actor)])

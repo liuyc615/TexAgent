@@ -747,6 +747,53 @@ class DeepSeekDatabaseTests(unittest.TestCase):
         self.assertEqual(datetime.fromisoformat(refreshed["sla_due_at"].replace("Z", "+00:00")), due_at)
         self.assertEqual(refreshed["events"][-1]["details"]["previous_priority"], "normal")
 
+    def test_ticket_attachment_upload_is_scoped_idempotent_and_downloadable(self):
+        from datetime import timedelta
+
+        batch = self.batch()
+        batch_id = batch["batch_id"]
+        now = self.db.get(DemoBatch, batch_id).clock_now
+        identity = self.db.scalar(select(ContactIdentity).where(
+            ContactIdentity.batch_id == batch_id, ContactIdentity.channel == "web",
+            ContactIdentity.account == "WEB-DEMO", ContactIdentity.external_id == "web-C01",
+        ))
+        conversation_id, message_id, ticket_id = "CV-attachment", "MSG-attachment", "TK-attachment"
+        self.db.add(Conversation(batch_id=batch_id, id=conversation_id, customer_id="C01", contact_id=identity.contact_id,
+                                 channel="web", channel_account="WEB-DEMO", status="agent_processing",
+                                 owner_mode="human", assignee_id="CS-01", current_message_version=1, last_message_at=now))
+        self.db.flush()
+        self.db.add(Message(batch_id=batch_id, id=message_id, conversation_id=conversation_id, channel="web",
+                            channel_account="WEB-DEMO", source_message_id="attachment-source", direction="inbound",
+                            status="received", content="报告附件", attachment_refs=[], created_at=now))
+        self.db.flush()
+        self.db.add(Ticket(batch_id=batch_id, id=ticket_id, conversation_id=conversation_id, message_id=message_id,
+                           customer_id="C01", contact_id=identity.contact_id, channel="web", customer_text="报告附件",
+                           title="附件授权核对", description="测试内部文件", agent_id="CS-01", priority="normal",
+                           status="pending", assigned_to=None, row_version=1, sla_due_at=now + timedelta(hours=8),
+                           created_at=now, source_type="created"))
+        self.db.commit()
+        path = f"/api/v1/batches/{batch_id}/tickets/{ticket_id}/attachments"
+        payload = {"file": ("检测记录.txt", b"internal report", "text/plain")}
+        uploaded = self.client.post(path, files=payload, data={"action_id": "attachment-upload-1"})
+        self.assertEqual(uploaded.status_code, 201, uploaded.text)
+        attachment = uploaded.json()
+        duplicate = self.client.post(path, files=payload, data={"action_id": "attachment-upload-1"})
+        self.assertEqual(duplicate.status_code, 201, duplicate.text)
+        self.assertTrue(duplicate.json()["duplicate"])
+        collision = self.client.post(path, files={
+            "file": ("different.txt", b"different report", "text/plain"),
+        }, data={"action_id": "attachment-upload-1"})
+        self.assertEqual(collision.status_code, 409, collision.text)
+        items = self.client.get(path).json()["items"]
+        self.assertEqual([item["attachment_id"] for item in items], [attachment["attachment_id"]])
+        downloaded = self.client.get(path + "/" + attachment["attachment_id"])
+        self.assertEqual(downloaded.status_code, 200, downloaded.text)
+        self.assertEqual(downloaded.content, b"internal report")
+        self.assertEqual(downloaded.headers["x-content-type-options"], "nosniff")
+        quality = self.demo_client("quality")
+        self.assertIn(quality.get(path + "/" + attachment["attachment_id"]).status_code, (403, 404))
+        quality.close()
+
     def test_takeover_invalidates_old_pending_reply_draft(self):
         batch = self.batch()
         batch_id = batch["batch_id"]
