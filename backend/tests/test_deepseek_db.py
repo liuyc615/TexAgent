@@ -877,6 +877,17 @@ class DeepSeekDatabaseTests(unittest.TestCase):
         self.assertEqual(response.status_code, 200, response.text)
         self.assertEqual(len(response.json()["items"]), 3)
         self.assertEqual([item["value"] for item in response.json()["items"]], [0, 0, 1])
+        drilldown = self.client.get(f"/api/v1/batches/{batch_id}/analytics/drilldown", params={
+            "kind": "conversations", "channel": "web", "status": "waiting_customer",
+            "from": (initial_day + timedelta(days=1)).isoformat(),
+            "to": (initial_day + timedelta(days=1)).isoformat(),
+        })
+        self.assertEqual(drilldown.status_code, 200, drilldown.text)
+        self.assertEqual(drilldown.json()["total"], 1)
+        self.assertEqual(drilldown.json()["items"][0]["id"], conversation_id)
+        self.assertIsNone(drilldown.json()["items"][0]["first_response_at"])
+        invalid_drilldown = self.client.get(f"/api/v1/batches/{batch_id}/analytics/drilldown", params={"kind": "costs"})
+        self.assertEqual(invalid_drilldown.status_code, 422)
         rejected = self.client.get(prefix, params={"metric": "cost"})
         self.assertEqual(rejected.status_code, 422)
 

@@ -214,6 +214,11 @@ export const backendApi = {
   async getConversationAnalytics() {
     return request(`/batches/${this.ensureBatch()}/analytics/conversations`)
   },
+  async getAnalyticsDrilldown(filters = {}) {
+    const query = new URLSearchParams()
+    for (const [key, value] of Object.entries(filters)) if (value !== '' && value != null) query.set(key, value)
+    return request(`/batches/${this.ensureBatch()}/analytics/drilldown?${query}`)
+  },
   async getAIConfig() {
     return request('/ai/config')
   },

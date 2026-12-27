@@ -6,12 +6,120 @@ from fastapi import APIRouter, Depends, Query
 from sqlalchemy import case, func, select
 from sqlalchemy.orm import Session
 
-from app.db.models import AiRun, AuditLog, Conversation, Message, Ticket, TicketEvent
+from app.db.models import AiRun, AuditLog, Conversation, Customer, Message, Ticket, TicketEvent
 from app.db.session import get_db
 from app.dependencies.auth import Actor, require
 from app.services.authorization import conversation_filter, ticket_filter
 
 router = APIRouter(tags=["Analytics"])
+
+
+@router.get("/batches/{batch_id}/analytics/drilldown", summary="按授权范围筛选会话或工单明细")
+def analytics_drilldown(
+    batch_id: UUID,
+    kind: str = "conversations",
+    from_date: date | None = Query(default=None, alias="from"),
+    to_date: date | None = Query(default=None, alias="to"),
+    channel: str | None = None,
+    customer_tier: str | None = None,
+    status: str | None = None,
+    intent: str | None = None,
+    page: int = 1,
+    page_size: int = 20,
+    actor: Actor = Depends(require("analytics:read")),
+    db: Session = Depends(get_db),
+) -> dict:
+    from fastapi import HTTPException
+
+    if kind not in {"conversations", "tickets"}:
+        raise HTTPException(422, {"code": "INVALID_DRILLDOWN_KIND", "message": "仅支持会话或工单明细"})
+    if page < 1 or page_size < 1 or page_size > 100:
+        raise HTTPException(422, {"code": "INVALID_PAGINATION", "message": "分页参数无效"})
+    if from_date and to_date and to_date < from_date:
+        raise HTTPException(422, {"code": "INVALID_DATE_RANGE", "message": "结束日期不能早于开始日期"})
+    if from_date and to_date and (to_date - from_date).days > 90:
+        raise HTTPException(422, {"code": "INVALID_DATE_RANGE", "message": "明细日期范围最多 91 天"})
+    if customer_tier and customer_tier not in {"key", "standard", "new"}:
+        raise HTTPException(422, {"code": "INVALID_CUSTOMER_TIER", "message": "客户等级无效"})
+    beijing = ZoneInfo("Asia/Shanghai")
+    start_at = datetime.combine(from_date, time.min, tzinfo=beijing) if from_date else None
+    end_at = datetime.combine(to_date + timedelta(days=1), time.min, tzinfo=beijing) if to_date else None
+    offset = (page - 1) * page_size
+
+    if kind == "conversations":
+        first_inbound = select(
+            Message.conversation_id.label("conversation_id"), func.min(Message.created_at).label("first_inbound_at"),
+        ).where(Message.batch_id == batch_id, Message.direction == "inbound").group_by(Message.conversation_id).subquery()
+        first_outbound = select(
+            Message.conversation_id.label("conversation_id"), func.min(Message.created_at).label("first_response_at"),
+        ).join(first_inbound, first_inbound.c.conversation_id == Message.conversation_id).where(
+            Message.batch_id == batch_id, Message.direction == "outbound", Message.status == "sent",
+            Message.created_at >= first_inbound.c.first_inbound_at,
+        ).group_by(Message.conversation_id).subquery()
+        first_intent = select(AiRun.intent).where(
+            AiRun.batch_id == batch_id, AiRun.conversation_id == Conversation.id,
+        ).order_by(AiRun.created_at.asc()).limit(1).scalar_subquery()
+        stmt = select(Conversation, Customer.name, Customer.tier, first_inbound.c.first_inbound_at,
+                      first_outbound.c.first_response_at, first_intent.label("intent")).join(
+            Customer, (Customer.batch_id == Conversation.batch_id) & (Customer.id == Conversation.customer_id),
+        ).join(first_inbound, first_inbound.c.conversation_id == Conversation.id).outerjoin(
+            first_outbound, first_outbound.c.conversation_id == Conversation.id,
+        ).where(
+            Conversation.batch_id == batch_id, conversation_filter(actor),
+        )
+        if start_at:
+            stmt = stmt.where(first_inbound.c.first_inbound_at >= start_at)
+        if end_at:
+            stmt = stmt.where(first_inbound.c.first_inbound_at < end_at)
+        if channel:
+            stmt = stmt.where(Conversation.channel == channel)
+        if customer_tier:
+            stmt = stmt.where(Customer.tier == customer_tier)
+        if status:
+            stmt = stmt.where(Conversation.status == status)
+        if intent:
+            stmt = stmt.where(first_intent == intent)
+        count_stmt = select(func.count()).select_from(stmt.subquery())
+        total = db.scalar(count_stmt) or 0
+        rows = db.execute(stmt.order_by(first_inbound.c.first_inbound_at.desc())
+                          .offset(offset).limit(page_size)).all()
+        items = [{
+            "id": conversation.id, "customer_id": conversation.customer_id, "customer_name": name,
+            "customer_tier": tier, "channel": conversation.channel, "status": conversation.status,
+            "intent": row_intent, "first_message_at": first_at, "first_response_at": response_at,
+            "assignee_id": conversation.assignee_id,
+        } for conversation, name, tier, first_at, response_at, row_intent in rows]
+    else:
+        stmt = select(Ticket, Customer.name, Customer.tier).join(
+            Customer, (Customer.batch_id == Ticket.batch_id) & (Customer.id == Ticket.customer_id),
+        ).where(Ticket.batch_id == batch_id, Ticket.source_type == "created", ticket_filter(actor))
+        if start_at:
+            stmt = stmt.where(Ticket.created_at >= start_at)
+        if end_at:
+            stmt = stmt.where(Ticket.created_at < end_at)
+        if channel:
+            stmt = stmt.where(Ticket.channel == channel)
+        if customer_tier:
+            stmt = stmt.where(Customer.tier == customer_tier)
+        if status:
+            stmt = stmt.where(Ticket.status == status)
+        if intent:
+            stmt = stmt.where(select(AiRun.id).where(
+                AiRun.batch_id == batch_id, AiRun.conversation_id == Ticket.conversation_id,
+                AiRun.intent == intent,
+            ).exists())
+        total = db.scalar(select(func.count()).select_from(stmt.subquery())) or 0
+        rows = db.execute(stmt.order_by(Ticket.created_at.desc()).offset(offset).limit(page_size)).all()
+        items = [{
+            "id": ticket.id, "title": ticket.title or ticket.customer_text,
+            "customer_id": ticket.customer_id, "customer_name": name, "customer_tier": tier,
+            "channel": ticket.channel, "status": ticket.status, "priority": ticket.priority,
+            "assignee_id": ticket.assigned_to, "created_at": ticket.created_at,
+            "sla_due_at": ticket.sla_due_at,
+        } for ticket, name, tier in rows]
+    return {"kind": kind, "items": items, "page": page, "page_size": page_size, "total": total,
+            "filters": {"from": from_date, "to": to_date, "channel": channel,
+                        "customer_tier": customer_tier, "status": status, "intent": intent}}
 
 
 @router.get("/batches/{batch_id}/analytics/tickets", summary="查询工单状态与 SLA 分析")

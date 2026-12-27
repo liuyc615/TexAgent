@@ -232,6 +232,7 @@ P7 使用服务端 Session、HttpOnly Cookie 和 CSRF 校验。所有业务接�
 - `GET /batches/{batch_id}/tickets/{ticket_id}/attachments` 返回授权范围内的内部附件元数据，不返回文件内容。
 - `POST /batches/{batch_id}/tickets/{ticket_id}/attachments` 以 multipart/form-data 上传内部附件，要求 `ticket:process` 权限和 `action_id`。支持 PDF、PNG、JPG、WebP、DOCX、XLSX、CSV、TXT，单个最大 10 MB，每张工单最多 20 个附件。重复 action 返回原附件，复用 action 上传不同文件返回 409。
 - `GET /batches/{batch_id}/tickets/{ticket_id}/attachments/{attachment_id}` 下载附件。附件始终作为工单内部资料，读取者必须拥有工单读取权限及对应资源范围。
+- `GET /batches/{batch_id}/analytics/drilldown` 按日期、渠道、客户等级、状态和问题类型查询授权范围内的会话或正式工单明细，支持分页。日期按北京时间自然日计算，最多 91 天。
 
 确认建单请求示例如下。
 
