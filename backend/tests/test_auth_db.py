@@ -64,6 +64,29 @@ class AuthTests(unittest.TestCase):
         self.db.commit()
         return user.id, self.login(account.username)
 
+    def test_restart_demo_is_shared_and_isolated(self):
+        agent_id, agent = self.member("agent")
+        path = API + "/demo-batches/restart"
+        body = {"source_id": str(self.batch.id), "action_id": str(uuid4())}
+        self.assertEqual(agent.post(path, json=body).status_code, 403)
+        self.assertEqual(agent.get(API + "/demo-batches/history").status_code, 403)
+        self.batch.configuration = {**self.batch.configuration, "clock_now": "2027-01-01T00:00:00+08:00"}
+        self.db.commit()
+        result = self.admin.post(path, json=body)
+        self.assertEqual(result.status_code, 200, result.text)
+        fresh = result.json()["batch_id"]
+        self.assertNotEqual(fresh, str(self.batch.id))
+        self.assertTrue(self.admin.post(path, json=body).json()["duplicate"])
+        self.assertEqual(self.admin.post(path, json={**body, "action_id": str(uuid4())}).status_code, 409)
+        self.assertEqual(agent.get(self.prefix + "/tickets").status_code, 403)
+        self.assertEqual(agent.get(API + "/me").json()["user_id"], agent_id)
+        current = agent.get(API + "/demo-batches/current").json()
+        self.assertEqual(current["batch_id"], fresh)
+        self.assertEqual(current["clock_now"], current["initial_time"])
+        self.assertEqual(self.admin.get(API + "/me").json()["batch_id"], fresh)
+        self.assertEqual(self.admin.get(API + "/demo-batches/history").json()["items"][0]["batch_id"], str(self.batch.id))
+        self.assertEqual(len(self.admin.get(API + "/users").json()["items"]), 2)
+
     def test_session_lifecycle_and_csrf(self):
         anon = self.client()
         self.assertEqual(anon.get(API + "/health/live").status_code, 200)

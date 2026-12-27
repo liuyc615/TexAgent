@@ -21,7 +21,10 @@ class Actor:
 
     @property
     def grants(self) -> set[str]:
-        return permissions(self.user.role, self.user.system_access)
+        grants = permissions(self.user.role, self.user.system_access)
+        if self.user.role == "manager" and (self.user.system_access or self.account.password_hash is None):
+            grants.add("batch:restart")
+        return grants
 
     def require(self, permission: str) -> None:
         if permission not in self.grants:
@@ -40,7 +43,9 @@ def identity(db: Session, account: Account, session: LoginSession, batch_id: UUI
         .where(Membership.account_id == account.id, User.active, DemoBatch.status == "active")
     )
     if batch_id is None:
-        query = query.where(DemoBatch.purpose == "demo").order_by(DemoBatch.created_at.asc())
+        query = query.where(DemoBatch.purpose == "demo").order_by(
+            DemoBatch.configuration.has_key("previous_demo").desc(), DemoBatch.created_at.asc(), DemoBatch.id
+        )
     else:
         query = query.where(DemoBatch.id == batch_id)
     row = db.execute(query.limit(1)).first()

@@ -7,12 +7,12 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from app.db.models import (
-    AiRun, Contact, ContactIdentity, Conversation, Customer, CustomerFeedback, CustomerFollowup, CustomerOrder, Membership, User,
+    AiRun, Contact, ContactIdentity, Conversation, Customer, CustomerFeedback, CustomerFollowup, CustomerOrder, DemoBatch, Membership, User,
     InventorySnapshot, KnowledgeDocument, KnowledgeVersion, KnowledgeChunk,
     Message, Product, Ticket, TicketDraft, TicketDraftVersion, TicketEvent,
 )
 from app.db.session import get_db
-from app.schemas import CreateBatchRequest, IngestMessageRequest, KnowledgeSearchRequest
+from app.schemas import StrictRequest, CreateBatchRequest, IngestMessageRequest, KnowledgeSearchRequest
 from app.services.demo_batches import batch_response, create_batch
 from app.services.agent_workflow import run_message
 from app.dependencies.auth import Actor, current_actor, require
@@ -47,13 +47,71 @@ def post_batch(
                                     creator=actor.user.id, commit=False)
     if not duplicate:
         user_id = actor.user.id
-        if not evaluation:
+        if not evaluation and db.get(User, (batch.id, user_id)) is None:
             db.add(User(batch_id=batch.id, id=user_id, display_name=actor.user.display_name,
                         role=actor.user.role, system_access=actor.user.system_access))
             db.flush()
         db.add(Membership(account_id=actor.account.id, batch_id=batch.id, user_id=user_id))
         db.commit()
     return {**batch_response(batch), "duplicate": duplicate}
+
+
+class RestartDemo(StrictRequest):
+    source_id: UUID
+    action_id: UUID
+
+
+@router.post("/demo-batches/restart", summary="冻结当前演示并从基准数据重开")
+def restart_demo(body: RestartDemo, actor: Actor = Depends(require("batch:restart")),
+                 db: Session = Depends(get_db)):
+    # Scope the replay check to the caller and their current workspace.
+    source = db.scalar(select(DemoBatch).join(Membership, Membership.batch_id == DemoBatch.id).where(
+        DemoBatch.id == body.source_id, Membership.account_id == actor.account.id,
+        DemoBatch.purpose == "demo", DemoBatch.is_synthetic,
+    ).with_for_update(of=DemoBatch).execution_options(populate_existing=True))
+    key = f"restart:{actor.account.id}:{body.source_id}:{body.action_id}"
+    if source and source.status == "frozen" and source.configuration.get("restart_key") == key:
+        return {"batch_id": source.configuration["next_demo"], "duplicate": True}
+    if not source or source.id != actor.batch.id or source.status != "active":
+        raise HTTPException(409, {"code": "BATCH_CHANGED", "message": "演示批次已变化，请刷新页面"})
+    fresh, duplicate = create_batch(db, CreateBatchRequest(
+        template_id=source.template_id, purpose="demo", mode="mock",
+    ), key, creator=actor.user.id, commit=False)
+    if duplicate:
+        raise HTTPException(409, {"code": "BATCH_CHANGED", "message": "请刷新当前批次"})
+    members = db.execute(select(Membership.account_id, User).join(
+        User, (User.batch_id == Membership.batch_id) & (User.id == Membership.user_id)
+    ).where(Membership.batch_id == source.id).with_for_update()).all()
+    links = []
+    for account_id, old in members:
+        user = db.get(User, (fresh.id, old.id))
+        if user is None:
+            user = User(batch_id=fresh.id, id=old.id)
+            db.add(user)
+        user.role, user.display_name = old.role, old.display_name
+        user.active, user.system_access = old.active, old.system_access
+        links.append(Membership(account_id=account_id, batch_id=fresh.id, user_id=old.id))
+    db.flush()
+    db.add_all(links)
+    fresh.configuration = {**fresh.configuration, "previous_demo": str(source.id)}
+    source.status = "frozen"
+    source.configuration = {**source.configuration, "next_demo": str(fresh.id), "restart_key": key}
+    record(db, actor, "demo_restarted", "batch", str(source.id), {"next_batch_id": str(fresh.id)})
+    db.commit()
+    return {"batch_id": fresh.id, "duplicate": False}
+
+
+@router.get("/demo-batches/history", summary="查看已冻结演示批次的费用")
+def demo_history(actor: Actor = Depends(require("cost:read")), db: Session = Depends(get_db)):
+    rows = db.execute(select(DemoBatch.id, DemoBatch.created_at,
+        func.coalesce(func.sum(AiRun.estimated_cost_cny), 0),
+        func.coalesce(func.sum(AiRun.estimated_cost), 0),
+    ).join(Membership, Membership.batch_id == DemoBatch.id)
+        .outerjoin(AiRun, AiRun.batch_id == DemoBatch.id)
+        .where(Membership.account_id == actor.account.id, DemoBatch.purpose == "demo",
+               DemoBatch.status == "frozen").group_by(DemoBatch.id).order_by(DemoBatch.created_at.desc()))
+    return {"items": [{"batch_id": bid, "created_at": created, "estimated_cost_cny": cny,
+                       "legacy_estimated_cost_usd": usd} for bid, created, cny, usd in rows]}
 
 
 @router.get("/demo-batches/current", summary="获取当前账号的默认业务批次")

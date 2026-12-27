@@ -52,6 +52,21 @@ const selectedId = ref('V03')
 const searchText = ref('')
 const notices = ref([])
 const workspaceBusy = ref(false)
+const previousDemos = ref(null)
+async function showDemoHistory() {
+  try { previousDemos.value = (await request('/demo-batches/history')).items }
+  catch (error) { toast(error.message) }
+}
+async function restartDemo() {
+  if (workspaceBusy.value || !window.confirm('将为本工作区所有成员开启新批次，恢复基准数据和模拟时钟。旧批次冻结，未提交的审核无法继续。确认重新演示？')) return
+  workspaceBusy.value = true
+  try {
+    await submit('/demo-batches/restart', { source_id: me.batch_id, action_id: crypto.randomUUID() })
+    setSession(null, true)
+    location.reload()
+  } catch (error) { toast(error.message) }
+  finally { workspaceBusy.value = false }
+}
 const advanceMinutes = ref(30)
 const policy = reactive({})
 async function updateWorkspace(changes) {
@@ -947,6 +962,16 @@ refreshBackendState()
             <small>保存前生成的旧草稿不会补发。恢复后只影响新的客户消息。</small>
             <button class="button button-secondary" :disabled="workspaceBusy">保存自动回复策略</button>
           </form>
+          <div v-if="can('cost:read')" class="modal-body">
+            <h2>演示批次</h2>
+            <small>当前批次 {{ me.batch_id }} · 重新演示后，本工作区所有成员刷新即可进入新批次。历史费用保留，运营指标独立统计。</small>
+            <div class="heading-actions">
+              <button class="button button-secondary" @click="showDemoHistory">历史批次费用</button>
+              <button v-if="can('batch:restart')" class="button button-secondary" :disabled="workspaceBusy" @click="restartDemo">重新演示</button>
+            </div>
+            <small v-if="previousDemos?.length === 0">暂无历史批次</small>
+            <small v-for="item in previousDemos" :key="item.batch_id">{{ formatDate(item.created_at) }} · {{ item.batch_id }} · 已估算 ¥{{ item.estimated_cost_cny }}<template v-if="Number(item.legacy_estimated_cost_usd)"> · 旧版费用 USD {{ item.legacy_estimated_cost_usd }}</template></small>
+          </div>
           <div class="panel-header"><h2>个人信息</h2><span class="status-chip info">{{ me.demo ? '演示账号' : '密码登录' }}</span></div>
           <div class="settings-grid">
             <div><small>用户名</small><strong>{{ me.username }}</strong></div>

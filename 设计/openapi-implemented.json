@@ -451,6 +451,74 @@
         }
       }
     },
+    "/api/v1/demo-batches/restart": {
+      "post": {
+        "tags": [
+          "Demo data"
+        ],
+        "summary": "冻结当前演示并从基准数据重开",
+        "operationId": "restart_demo_api_v1_demo_batches_restart_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/RestartDemo"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "Session": []
+          }
+        ]
+      }
+    },
+    "/api/v1/demo-batches/history": {
+      "get": {
+        "tags": [
+          "Demo data"
+        ],
+        "summary": "查看已冻结演示批次的费用",
+        "operationId": "demo_history_api_v1_demo_batches_history_get",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "Session": []
+          }
+        ]
+      }
+    },
     "/api/v1/demo-batches/current": {
       "get": {
         "tags": [
@@ -7350,6 +7418,27 @@
           "body"
         ],
         "title": "ReplyDraftSaveRequest"
+      },
+      "RestartDemo": {
+        "properties": {
+          "source_id": {
+            "type": "string",
+            "format": "uuid",
+            "title": "Source Id"
+          },
+          "action_id": {
+            "type": "string",
+            "format": "uuid",
+            "title": "Action Id"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "source_id",
+          "action_id"
+        ],
+        "title": "RestartDemo"
       },
       "RetryDeliveryRequest": {
         "properties": {
