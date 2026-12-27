@@ -409,8 +409,7 @@ def build_workflow(db: Session, *, force_mock: bool = False):
                     evidence.append({"kind": "order", "status": "ok", "order_id": order.id, "stage": order.stage, "estimated_date": order.estimated_date.isoformat() if order.estimated_date else None})
                     references.append(f"order:{order.id}")
                 else:
-                    any_order = db.scalar(select(CustomerOrder.id).where(CustomerOrder.batch_id == batch.id, CustomerOrder.id == entities["order_id"]))
-                    evidence.append({"kind": "order", "status": "scope_denied" if any_order else "not_found"})
+                    evidence.append({"kind": "order", "status": "unavailable"})
         return {
             "evidence": evidence, "spec_check": spec_check,
             "evidence_refs": references,
@@ -492,7 +491,7 @@ def build_workflow(db: Session, *, force_mock: bool = False):
             used_refs = list(state["spec_check"]["by_ref"])
         elif route_name in {"review", "handoff", "human_only"}:
             stock_result = next((item for item in state["evidence"] if item["kind"] == "stock"), None)
-            scope_denied = any(item.get("status") == "scope_denied" for item in state["evidence"])
+            order_unavailable = any(item.get("kind") == "order" and item.get("status") == "unavailable" for item in state["evidence"])
             if state["intent"] == "stock" and stock_result:
                 if stock_result.get("status") == "stale":
                     reply = "这条库存数据更新时间较早，库存待核实，我先请客服同事核实最新情况。"
@@ -500,8 +499,8 @@ def build_workflow(db: Session, *, force_mock: bool = False):
                     reply = "库存查询失败，暂时无法确认可用数量，请客服核实后再回复。"
                 elif stock_result.get("status") == "not_found":
                     reply = "未查到记录：该型号和色号当前没有可用库存信息，我先请客服核实后再回复。"
-            elif state["intent"] == "order" and scope_denied:
-                reply = "当前来访者身份与订单查询权限不匹配，为避免信息泄露，请先核实身份后再处理。"
+            elif state["intent"] == "order" and order_unavailable:
+                reply = "暂时无法核对该订单，请先核实身份和订单编号，再由客服确认。"
             elif state["intent"] == "quality":
                 quality_text = state["message"].content
                 if any(term in quality_text for term in ("缩水", "水洗", "洗后", "尺寸")):
@@ -525,7 +524,7 @@ def build_workflow(db: Session, *, force_mock: bool = False):
                 reply = "交期未确认，交期和到货承诺需要客服及生产计划复核，需人工确认后再回复。"
             elif state["intent"] == "spec":
                 reply = "需要核实该规格资料后再回复。"
-            elif state["intent"] not in {"quality", "cert", "after_sales", "stock"} and not scope_denied:
+            elif state["intent"] not in {"quality", "cert", "after_sales", "stock"} and not order_unavailable:
                 reply = "我先为您转交客服同事核实，确认后再回复您。"
         elif route_name == "clarify":
             if state["intent"] == "stock":
@@ -840,6 +839,8 @@ def run_response(run: AiRun) -> dict:
         "trace_id": run.trace_id,
         "message_id": run.message_id,
         "state": run.state,
+        "low_confidence": any(call.get("error_code") == "LOW_CONFIDENCE"
+                              for call in (run.model_metadata or {}).get("calls", [])),
         "intent": run.intent,
         "additional_intents": run.additional_intents,
         "entities": run.entities,

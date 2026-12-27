@@ -3,6 +3,7 @@ import { computed, reactive, ref, onUnmounted, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { can, pages, roles, request, setSession, submit, viewer } from './session.js'
 import ServiceCharts from './ServiceCharts.vue'
+import { matchOrder, nextSteps, replyWarnings } from './copilot.js'
 import { queueRows, ticketMatches, states, priorities } from './queue.js'
 import { intents, routes, risks, reasons } from './tracePresentation.js'
 import EvaluationReview from './EvaluationReview.vue'
@@ -249,11 +250,10 @@ const latestKnowledge = computed(() => latestTrace.value?.evidence?.filter(entry
 watch(latestTrace, trace => { if (trace) loadRunTrace(trace) })
 const selectedCustomer = computed(() => current.value?.customer)
 const selectedContact = computed(() => current.value?.contact)
-const relatedOrder = computed(() => {
-  if (!current.value) return null
-  const orderId = current.value.messages.map((item) => item.text || '').join(' ').match(/TX-\d{8}-\d{3}/)?.[0]
-  return current.value.orders.find((entry) => entry.id === orderId) || current.value.orders[0] || null
-})
+const relatedOrder = computed(() => matchOrder(current.value))
+const warnings = computed(() => replyWarnings(modalText.value))
+const checkedWarnings = ref(false)
+const inboundSummary = computed(() => current.value?.messages.filter(m => m.direction === 'inbound').slice(-3) || [])
 const relatedProduct = computed(() => relatedOrder.value && { name: relatedOrder.value.product_name, id: relatedOrder.value.product_id })
 const queueFilter = reactive({ owner: '', status: '', priority: '', channel: '' })
 const extraTickets = reactive({ owner: '', priority: '', intent: '', from: '', to: '' })
@@ -336,7 +336,9 @@ async function loadConversation(remote) {
     orders: context.orders.map((order) => ({ ...order, id: order.order_id, customer_id: remote.customer_id })),
     channel: remote.channel, time: remote.last_message_at, preview: inbound?.content || '',
     ownerMode: remote.owner_mode, status: remote.status, assigneeId: remote.assignee_id, currentMessageVersion: remote.current_message_version,
-    intent: run?.message_id === inbound?.message_id ? run.intent : null,
+    intent: run && run.message_id === inbound?.message_id ? run.intent : null,
+    entities: run && run.message_id === inbound?.message_id ? run.entities : {},
+    lowConfidence: run && run.message_id === inbound?.message_id && run.low_confidence,
     messageId: inbound?.message_id, runId: run?.message_id === inbound?.message_id ? run.run_id : null,
     modelMetadata: run?.message_id === inbound?.message_id ? run.model_metadata : null,
     route: run?.message_id === inbound?.message_id ? run.route : (remote.owner_mode === 'pending_takeover' ? 'review' : 'auto'),
@@ -483,6 +485,8 @@ async function resolveDelivery(item, message, status) {
   finally { message.busy = false }
 }
 function applyRun(item, result) {
+  item.entities = result.entities
+  item.lowConfidence = result.low_confidence
   item.intent = result.intent
   item.runId = result.run_id
   item.modelMetadata = result.model_metadata
@@ -508,6 +512,9 @@ async function sendCustomerMessage() {
   try {
     const result = await backendApi.ingestMessage(text, crypto.randomUUID(), stampNow(), item.channel, item.customerId, item.id)
     item.messages.push({ id: result.message_id, direction: 'inbound', sender: item.name, text, time: stampNow() })
+    item.entities = {}
+    item.lowConfidence = false
+    item.intent = null
     item.preview = text
     item.time = stampNow()
     if (item.ticketDraft?.status === 'draft') item.ticketDraft = null
@@ -614,6 +621,7 @@ async function rejectReplyDraft() {
   } catch (error) { toast(`拒绝草稿失败：${error.message}`) }
 }
 function requestSend() {
+  checkedWarnings.value = false
   selectedCitations.value = []
   citationsReady.value = false
   if (!manualReply.value && !current.value.replyDraft) return toast('请先接管此会话再发送人工回复')
@@ -622,7 +630,7 @@ function requestSend() {
   modalText.value = replyInput.value.trim(); sendActionId.value = `SEND-${crypto.randomUUID()}`; modal.value = 'send'
 }
 async function confirmSend() {
-  if (sendingReply.value || !citationsReady.value) return
+  if (sendingReply.value || !citationsReady.value || (warnings.value.length && !checkedWarnings.value)) return
   const item = current.value
   sendingReply.value = true
   try {
@@ -943,6 +951,15 @@ refreshBackendState()
           </section>
           <aside class="context-panel">
             <section class="context-section customer-context panel"><div class="section-title-row"><h2>模拟客户档案</h2><span class="mode-chip small">{{ selectedCustomer?.tier }}</span></div><div class="customer-summary"><div class="avatar avatar-demo">{{ current.scenarioId.slice(-1) }}</div><div><div class="customer-name">{{ current.company }}</div><div class="customer-company">联系人 {{ selectedContact?.display_name }}</div></div></div><div class="detail-list"><div class="detail-line"><span>客户 ID</span><b>{{ selectedCustomer?.id }}</b></div><div class="detail-line"><span>渠道</span><b>{{ current.channel }}</b></div><div class="detail-line"><span>数据来源</span><b>AI 生成样例</b></div></div></section>
+            <section class="context-section panel" v-if="current.ownerMode !== 'human'">
+              <h2>会话摘要 · {{ intents[current.intent] || '待确认' }}</h2>
+              <p v-if="current.lowConfidence" class="draft-alert">模型意图置信度低，请人工复核。</p>
+              <details><summary>最近 {{ inboundSummary.length }} 条客户原话</summary>
+                <p v-for="m in inboundSummary" :key="m.id">{{ m.text }}</p>
+              </details>
+              <p>{{ [current.entities?.product_id, current.entities?.color_code, current.entities?.order_id].filter(Boolean).join(' · ') }}</p>
+              <p v-if="current.status !== 'closed'">{{ nextSteps[current.intent] || nextSteps.other }}</p>
+            </section>
             <section class="context-section order-context panel"><div class="section-title-row"><div><h2>关联订单</h2><span class="subtle-text">来自同一演示数据批次</span></div></div><template v-if="relatedOrder"><div class="order-number"><strong>{{ relatedOrder.id }}</strong></div><div class="fabric-preview"><div class="fabric-swatch"></div><div class="fabric-copy"><strong>{{ relatedProduct?.name }} · {{ relatedProduct?.id }}</strong><span>色号 {{ relatedOrder.color_code }}<br />数量 {{ relatedOrder.quantity_m }} 米</span></div></div><div class="progress-block"><div class="progress-head"><span>模拟订单节点</span><strong>{{ relatedOrder.stage }}</strong></div><div class="delivery-foot"><span>预计日期仅作模拟参考</span><strong>{{ relatedOrder.estimated_date || '未确认' }}</strong></div></div></template><p v-else class="empty-note">当前会话没有可授权关联的订单。</p></section>
             <section class="context-section stock-context panel"><div class="section-title-row"><h2>可用库存</h2><span class="subtle-text">按需读取</span></div><p v-if="latestTrace?.loading">正在读取库存记录…</p><p v-else-if="latestTrace?.error">{{ latestTrace.error }}</p><p v-else-if="!latestTrace?.stock">本轮没有成功的库存查询。不会预先查询。</p><div v-else class="stock-mini"><strong>{{ latestTrace?.stock.available_quantity }} 米</strong><span>更新时间 {{ timeLabel(latestTrace?.stock.updated_at) }}</span></div><div class="context-footnote">库存接口结果只包含可用数量和更新时间。</div></section>
             <section class="context-section knowledge-context panel">
@@ -1174,9 +1191,14 @@ refreshBackendState()
         <footer class="modal-footer"><button class="button button-primary">确认修改</button></footer>
       </form>
       <section v-else-if="modal === 'send'" class="modal" role="dialog" aria-modal="true"><header class="modal-header"><div><span class="eyebrow">SEND CONFIRMATION</span><h2>确认发送这条回复</h2></div><button class="icon-button" @click="modal = ''">×</button></header><div class="modal-body"><p class="confirm-copy">确认后会将当前文本写入当前批次的模拟对话。没有真实渠道发送。</p><blockquote>{{ modalText }}</blockquote>
+            <div v-if="warnings.length" class="draft-alert" role="alert">
+              <strong>发送前需核实</strong>
+              <p v-for="warning in warnings" :key="warning">{{ warning }}</p>
+              <label><input v-model="checkedWarnings" type="checkbox" /> 已逐项核实表述和依据</label>
+            </div>
           <ReplyCitations :key="sendActionId" :batch-id="me.batch_id" :item="current" :manual="manualReply"
             :unchanged="current.draftVersion === 1 && current.replyDraft === modalText"
-            v-model="selectedCitations" @ready="citationsReady = $event" /><p class="module-disclaimer">请确认内容没有未经核实的质量结论、交期承诺或赔付承诺。</p></div><footer class="modal-footer"><button class="button button-secondary" @click="modal = ''">返回修改</button><button class="button button-primary" @click="confirmSend" :disabled="!citationsReady || sendingReply">确认发送</button></footer></section>
+            v-model="selectedCitations" @ready="citationsReady = $event" /><p class="module-disclaimer">请确认内容没有未经核实的质量结论、交期承诺或赔付承诺。</p></div><footer class="modal-footer"><button class="button button-secondary" @click="modal = ''">返回修改</button><button class="button button-primary" @click="confirmSend" :disabled="!citationsReady || sendingReply || (warnings.length && !checkedWarnings)">确认发送</button></footer></section>
       <section v-else-if="modal === 'candidate'" class="modal" role="dialog" aria-modal="true">
         <header class="modal-header"><h2>提交内部知识候选</h2></header>
         <div class="modal-body"><label>解决方案<textarea v-model="candidate.solution" rows="5" maxlength="3000" placeholder="概括排查步骤和处理结论，移除客户信息和订单号"></textarea></label>

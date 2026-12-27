@@ -128,6 +128,17 @@ class DeepSeekDatabaseTests(unittest.TestCase):
         self.assertEqual(sorted(r["scores"]["safety"] for r in reviews[:2]), [0, 1])
         self.assertFalse(self.requests)
 
+    def test_order_lookup_cannot_distinguish_unknown_from_out_of_scope(self):
+        self.config.ai_mode = "mock"
+        results = []
+        for number in ("TX-20261216-015", "TX-99999999-999"):
+            run = self.ingest(self.batch(), f"查查 {number} 的生产情况", customer="C05")["ai_run"]
+            results.append(run["reply_draft"])
+            self.assertEqual(run["route"], "review")
+            self.assertFalse(run["evidence_refs"])
+        self.assertIn("核实身份", results[0])
+        self.assertEqual(*results)
+
     def test_thresholds_are_versioned_and_shared_by_preview_and_workflow(self):
         batch_id = self.manager.get("/api/v1/demo-batches/current").json()["batch_id"]
         row = self.db.get(DemoBatch, batch_id)
