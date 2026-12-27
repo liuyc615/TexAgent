@@ -5547,6 +5547,70 @@
         }
       }
     },
+    "/api/v1/batches/{batch_id}/analytics/ai-daily": {
+      "get": {
+        "tags": [
+          "Analytics"
+        ],
+        "summary": "按日查询 AI 服务质量、用量和人民币估算",
+        "operationId": "ai_daily_api_v1_batches__batch_id__analytics_ai_daily_get",
+        "security": [
+          {
+            "Session": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "batch_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "title": "Batch Id"
+            }
+          },
+          {
+            "name": "days",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "enum": [
+                "7",
+                "14"
+              ],
+              "type": "string",
+              "default": "7",
+              "title": "Days"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "additionalProperties": true,
+                  "title": "Response Ai Daily Api V1 Batches  Batch Id  Analytics Ai Daily Get"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/batches/{batch_id}/analytics/trends": {
       "get": {
         "tags": [
