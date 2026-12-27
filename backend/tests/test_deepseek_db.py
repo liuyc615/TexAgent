@@ -602,6 +602,10 @@ class DeepSeekDatabaseTests(unittest.TestCase):
         self.assertFalse(ref["reusable"])
         self.assertIn("220", ref["quote"]["body"])
         self.assertEqual(ref["confirmed_by"], "CS-01")
+        stats = self.client.get(base + "/analytics/knowledge-effectiveness").json()
+        self.assertEqual(stats["draft_citation_adoption_rate"], 1)
+        self.assertIn({"version_id": "K01@2", "message_count": 1}, stats["version_usage"])
+        self.assertEqual(self.client.get(base + "/analytics/knowledge-effectiveness?to=2000-01-01").json()["version_usage"], [])
         self.assertEqual(self.client.get(path + "/knowledge-citations").json()["items"][0]["outbound_message_id"],
                          row["message_id"])
 
@@ -627,6 +631,9 @@ class DeepSeekDatabaseTests(unittest.TestCase):
         timeline = self.client.get(conv + "/messages").json()["items"]
         self.assertEqual(timeline[-1]["evidence_refs"], ["K01@2"])
         self.assertEqual(timeline[-1]["citations"][0]["confirmed_by"], "system")
+        stats = self.client.get(base + "/analytics/knowledge-effectiveness").json()
+        self.assertIsNone(stats["draft_citation_adoption_rate"])
+        self.assertEqual(stats["version_usage"], [{"version_id": "K01@2", "message_count": 1}])
         path = base + "/messages/" + data["message_id"] + "/knowledge-citations"
         payload = {"conversation_version": 1, "reference": "K01@2", "query": "JX-220 克重"}
         attached = self.client.post(path, json=payload).json()
@@ -680,6 +687,9 @@ class DeepSeekDatabaseTests(unittest.TestCase):
         outbound = [item for item in timeline["items"] if item["direction"] == "outbound"]
         self.assertEqual(len(outbound), 1)
         self.assertFalse(outbound[0]["automated"])
+        stats = self.client.get(prefix + "/analytics/knowledge-effectiveness").json()
+        self.assertEqual(stats["draft_citation_adoption_rate"], 0)
+        self.assertEqual(stats["version_usage"], [])
         audit = self.manager.get(f"{prefix}/audit-logs").json()
         self.assertEqual(audit["total"], 1)
         self.assertEqual(audit["items"][0]["action_type"], "send_reply")

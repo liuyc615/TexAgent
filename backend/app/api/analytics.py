@@ -6,7 +6,7 @@ from fastapi import APIRouter, Depends, Query
 from sqlalchemy import case, func, select
 from sqlalchemy.orm import Session
 
-from app.db.models import AiRun, AuditLog, Conversation, Customer, CustomerFeedback, CustomerOrder, Message, Ticket, TicketEvent, TraceEvent
+from app.db.models import AiRun, AuditLog, Conversation, Customer, CustomerFeedback, CustomerOrder, KnowledgeCitation, Message, MessageKnowledgeRef, Ticket, TicketEvent, TraceEvent
 from app.db.session import get_db
 from app.dependencies.auth import Actor, require
 from app.services.authorization import conversation_filter, ticket_filter
@@ -320,6 +320,11 @@ def knowledge_effectiveness(
     )).all() if run_map else []
     event_by_run = {event.run_id: event for event in events}
     hit_count = degraded_count = measured_count = unknown_count = 0
+    staff_hit_count = staff_count = 0
+    rerank = {"applied": 0, "fallback": 0, "skipped": 0}
+    timings = {}
+    rerank_times = []
+    vector_calls = vector_fallbacks = 0
     by_intent: dict[str, dict[str, int]] = {}
     for run in runs:
         event = event_by_run.get(run.id)
@@ -329,19 +334,90 @@ def knowledge_effectiveness(
             unknown_count += 1
             continue
         measured_count += 1
-        hit = any(item.get("status") == "ok" for item in knowledge_items)
-        degraded = bool((summary.get("knowledge") or {}).get("degraded"))
+        hit = any(item.get("status") == "ok" and item.get("visibility", "public") != "internal" for item in knowledge_items)
+        staff_hit = any(item.get("status") == "ok" and item.get("visibility") == "internal" for item in knowledge_items)
+        details = summary.get("knowledge") or {}
+        degraded = bool(details.get("degraded"))
+        if run.intent == "quality":
+            staff_count += 1
+        if details.get("vector_requested"):
+            vector_calls += 1
+            vector_fallbacks += int(degraded)
+        status = details.get("rerank_status")
+        if status in rerank:
+            rerank[status] += 1
+            if status != "skipped" and details.get("rerank_ms") is not None:
+                rerank_times.append(details["rerank_ms"])
+        if details.get("search_ms") is not None:
+            timings.setdefault(details["search_mode"], []).append(details["search_ms"])
         hit_count += int(hit)
+        staff_hit_count += int(staff_hit)
         degraded_count += int(degraded)
         group = by_intent.setdefault(run.intent, {"queries": 0, "hits": 0, "degraded": 0})
         group["queries"] += 1
         group["hits"] += int(hit)
         group["degraded"] += int(degraded)
+    # Use the send audit as the denominator, including replies with no final citation.
+    sent = select(Message.id).where(
+        Message.batch_id == batch_id, Message.conversation_id.in_(allowed),
+        Message.direction == "outbound", Message.status == "sent",
+    )
+    if start_at:
+        sent = sent.where(Message.created_at >= start_at)
+    if end_at:
+        sent = sent.where(Message.created_at < end_at)
+    sent_ids = set(db.scalars(sent))
+    draft_runs = select(KnowledgeCitation.run_id).where(
+        KnowledgeCitation.batch_id == batch_id, KnowledgeCitation.draft_used,
+        KnowledgeCitation.purpose == "customer",
+    )
+    reviews = db.scalars(select(AuditLog.details).where(
+        AuditLog.batch_id == batch_id, AuditLog.action_type == "send_reply",
+        AuditLog.result == "succeeded", AuditLog.resource_id.in_(allowed),
+        AuditLog.details["run_id"].astext.in_(draft_runs),
+    ))
+    reviewed = {item["message_id"]: item["run_id"] for item in reviews if item.get("message_id") in sent_ids}
+    adopted = set()
+    version_messages = {}
+    for message_id, version, run_id, used in db.execute(select(
+        MessageKnowledgeRef.outbound_message_id, KnowledgeCitation.version_id,
+        KnowledgeCitation.run_id, KnowledgeCitation.draft_used,
+    ).join_from(MessageKnowledgeRef, KnowledgeCitation).where(
+        MessageKnowledgeRef.batch_id == batch_id, MessageKnowledgeRef.outbound_message_id.in_(sent),
+        KnowledgeCitation.purpose == "customer",
+    )):
+        version_messages.setdefault(version, set()).add(message_id)
+        if used and run_id and reviewed.get(message_id) == run_id:
+            adopted.add(message_id)
+    usage = [{"version_id": key, "message_count": len(ids)} for key, ids in sorted(version_messages.items())]
+    denominator = len(reviewed)
+    attempts = rerank["applied"] + rerank["fallback"]
+
+    def latency(samples):
+        from math import ceil
+        values = sorted(samples)
+        return {"count": len(values), **{
+            f"p{percent}_ms": values[ceil(len(values) * percent / 100) - 1] if values else None
+            for percent in (50, 95)
+        }}
+
     return {
         "query_count": len(runs), "measured_query_count": measured_count, "unknown_query_count": unknown_count,
         "hit_count": hit_count, "miss_count": measured_count - hit_count,
         "hit_rate": round(hit_count / measured_count, 4) if measured_count else None,
         "degraded_query_count": degraded_count,
+        "public_hit_count": hit_count,
+        "staff_hit_count": staff_hit_count,
+        "staff_query_count": staff_count,
+        "staff_hit_rate": round(staff_hit_count / staff_count, 4) if staff_count else None,
+        "search_latency": {key: latency(values) for key, values in timings.items()},
+        "vector_degraded_rate": round(vector_fallbacks / vector_calls, 4) if vector_calls else None,
+        "rerank": {**rerank, **latency(rerank_times),
+                   "fallback_rate": round(rerank["fallback"] / attempts, 4) if attempts else None},
+        "draft_citation_adoption_rate": round(len(adopted) / denominator, 4) if denominator else None,
+        "draft_citation_adoption_count": len(adopted),
+        "draft_citation_send_count": denominator,
+        "version_usage": usage,
         "by_intent": [{"intent": intent, **counts,
                        "hit_rate": round(counts["hits"] / counts["queries"], 4) if counts["queries"] else None}
                       for intent, counts in sorted(by_intent.items())],

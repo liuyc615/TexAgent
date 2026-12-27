@@ -342,9 +342,12 @@ def build_workflow(db: Session):
                                 else "色差 色偏 染色 样卡 留样 同一光源 对比图 复核"),
                 }
                 search_query = f"{message.content} {intent_terms.get(state['intent'], '')}".strip()
+                search_started = time.perf_counter()
                 found = search(db, batch, search_query, product_id, get_settings(),
                                color_code=entities.get("color_code"))
                 knowledge_trace = found.trace()
+                knowledge_trace["search_ms"] = round((time.perf_counter() - search_started) * 1000, 2)
+                knowledge_trace["vector_requested"] = get_settings().embedding_mode == "local"
                 for rank, hit in enumerate(found.hits, 1):
                     evidence.append({
                         "kind": "knowledge", "status": "ok", **hit.metadata(rank),
