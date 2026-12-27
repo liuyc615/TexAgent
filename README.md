@@ -15,7 +15,7 @@ TexAgent 是面向纺织行业的智能客服 Agent 演示项目，名称取自 
 
 ## 知识文件导入
 
-在 `backend` 目录运行 `uv run alembic upgrade head` 升级至当前迁移头 `20261226_0013`。管理层登录后进入“知识库”，选择 PDF、DOCX、Excel（.xlsx）、CSV、Markdown 或 TXT，逐段核对正文与来源。勾选分组后保存为内部草稿，单独审核发布或停用版本后才可控制检索范围。扫描 PDF 需预先完成 OCR。
+在 `backend` 目录运行 `uv run alembic upgrade head` 升级至当前迁移头。管理层登录后进入“知识库”，选择 PDF、DOCX、Excel（.xlsx）、CSV、Markdown 或 TXT，逐段核对正文与来源。勾选分组后保存为内部草稿，单独审核发布或停用版本后才可控制检索范围。扫描 PDF 需预先完成 OCR。
 
 客服和管理层可在“知识库 → 知识试搜”选择客户消息、检索范围和本次 Top K，查看命中片段、来源位置、分数及重排状态。试搜不会生成或发送回复。
 
