@@ -866,6 +866,45 @@ class DeepSeekDatabaseTests(unittest.TestCase):
         audit = self.db.scalar(select(AuditLog).where(AuditLog.action_id == "reject-draft-1"))
         self.assertEqual(audit.details["reason"], body["reason"])
 
+    def test_manager_pause_invalidates_existing_drafts_even_after_resume(self):
+        batch = self.batch()
+        batch_id = batch["batch_id"]
+        now = self.db.get(DemoBatch, batch_id).clock_now
+        contact_id = self.db.scalar(select(Contact.id).where(Contact.batch_id == batch_id, Contact.customer_id == "C01"))
+        conversation_id, message_id, run_id = "CV-pause-old", "MSG-pause-old", "RUN-pause-old"
+        self.db.add(Conversation(batch_id=batch_id, id=conversation_id, customer_id="C01", contact_id=contact_id,
+                                 channel="web", channel_account="WEB-DEMO", status="pending_agent",
+                                 owner_mode="pending_takeover", current_message_version=1, last_message_at=now))
+        self.db.flush()
+        self.db.add(Message(batch_id=batch_id, id=message_id, conversation_id=conversation_id, channel="web",
+                            channel_account="WEB-DEMO", source_message_id="pause-old-source", direction="inbound",
+                            status="received", content="需要复核的旧消息", attachment_refs=[], created_at=now))
+        self.db.flush()
+        run = AiRun(batch_id=batch_id, id=run_id, trace_id="TR-pause-old", conversation_id=conversation_id,
+                    message_id=message_id, intent="quality", additional_intents=[], entities={}, route="review",
+                    risk_level="high", required_queries=[], evidence_refs=[], staff_evidence_refs=[],
+                    state="waiting_review", reply_draft="暂停前生成的回复", reply_draft_version=1,
+                    model_mode="mock", model_metadata={})
+        self.db.add(run)
+        self.db.commit()
+        prefix = f"/api/v1/batches/{batch_id}"
+        paused = self.manager.post(prefix + "/workspace", json={
+            "action_id": "pause-old-draft", "expected_version": 1, "auto_paused": True,
+        })
+        self.assertEqual(paused.status_code, 200, paused.text)
+        self.assertEqual(run.state, "invalidated")
+        self.assertEqual(paused.json()["workspace"]["auto_paused"], True)
+        resumed = self.manager.post(prefix + "/workspace", json={
+            "action_id": "resume-new-messages", "expected_version": 2, "auto_paused": False,
+        })
+        self.assertEqual(resumed.status_code, 200, resumed.text)
+        rejected = self.client.post(prefix + f"/runs/{run_id}:send", json={
+            "action_id": "send-paused-old-draft", "confirm": True,
+            "conversation_version": 1, "expected_draft_version": 1,
+        })
+        self.assertEqual(rejected.status_code, 409, rejected.text)
+        self.assertIn("DRAFT_INVALIDATED", rejected.text)
+
 
 if __name__ == "__main__":
     unittest.main()

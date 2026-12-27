@@ -753,6 +753,14 @@ def update_workspace(batch_id: UUID, body: WorkspaceChange, actor: Actor = Depen
         raise HTTPException(409, {"code": "POLICY_CHANGED", "message": "设置已更新，请刷新后重试"})
     changes = body.model_dump(exclude_none=True, exclude={"expected_version", "action_id", "advance_minutes"})
     policy = {**previous, **changes, "version": body.expected_version + 1}
+    invalidated_reply_drafts = 0
+    if changes.get("auto_paused") is True and not previous["auto_paused"]:
+        pending_runs = db.scalars(select(AiRun).where(
+            AiRun.batch_id == batch_id, AiRun.state == "waiting_review", AiRun.reply_draft.is_not(None),
+        ).with_for_update()).all()
+        for pending_run in pending_runs:
+            pending_run.state = "invalidated"
+            invalidated_reply_drafts += 1
     before = batch.clock_now
     now = before + timedelta(minutes=body.advance_minutes)
     batch.configuration = {**batch.configuration, "workspace": policy, "clock_now": now.isoformat()}
@@ -774,7 +782,8 @@ def update_workspace(batch_id: UUID, body: WorkspaceChange, actor: Actor = Depen
     record.resource_id = str(policy["version"])
     _audit(db, batch_id=batch_id, action_id=body.action_id, actor=actor, action_type="workspace",
            resource_type="batch", resource_id=str(batch_id), result="succeeded",
-           details={"previous": previous, "new": policy, "minutes": body.advance_minutes})
+           details={"previous": previous, "new": policy, "minutes": body.advance_minutes,
+                    "invalidated_reply_drafts": invalidated_reply_drafts})
     db.commit()
     return {"workspace": policy, "clock_now": now, "duplicate": False}
 
