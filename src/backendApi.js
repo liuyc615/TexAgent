@@ -132,6 +132,14 @@ export const backendApi = {
   async getTicket(ticketId) {
     return request(`/batches/${this.ensureBatch()}/tickets/${encodeURIComponent(ticketId)}`)
   },
+  async getCustomerProfile(customerId) {
+    return request(`/batches/${this.ensureBatch()}/customers/${encodeURIComponent(customerId)}`)
+  },
+  async updateCustomerProfile(customerId, actionId, expectedVersion, serviceTags, followup) {
+    return request(`/batches/${this.ensureBatch()}/customers/${encodeURIComponent(customerId)}`, {
+      method: 'PATCH', body: JSON.stringify({ action_id: actionId, expected_version: expectedVersion, service_tags: serviceTags, followup }),
+    })
+  },
   async assignTicket(ticketId, actionId, assigneeId, role, expectedVersion) {
     const batchId = this.ensureBatch()
     return request(`/batches/${batchId}/tickets/${ticketId}:assign`, {

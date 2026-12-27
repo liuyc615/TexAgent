@@ -140,6 +140,24 @@ class Customer(Base):
     name: Mapped[str] = mapped_column(String, nullable=False)
     tier: Mapped[str] = mapped_column(String, nullable=False)
     sales_user_id: Mapped[str | None] = mapped_column(String)
+    service_tags: Mapped[list[str]] = mapped_column(JSONB, nullable=False, server_default="[]")
+    row_version: Mapped[int] = mapped_column(Integer, nullable=False, server_default="1")
+
+
+class CustomerFollowup(Base):
+    __tablename__ = "customer_followups"
+    __table_args__ = (
+        ForeignKeyConstraint(["batch_id", "customer_id"], ["customers.batch_id", "customers.id"], ondelete="CASCADE"),
+        Index("ix_customer_followups_batch_customer_created", "batch_id", "customer_id", "created_at"),
+    )
+
+    batch_id: Mapped[UUID] = mapped_column(PGUUID(as_uuid=True), primary_key=True)
+    id: Mapped[str] = mapped_column(String, primary_key=True)
+    customer_id: Mapped[str] = mapped_column(String, nullable=False)
+    actor_id: Mapped[str] = mapped_column(String, nullable=False)
+    actor_role: Mapped[str] = mapped_column(String, nullable=False)
+    content: Mapped[str] = mapped_column(Text, nullable=False)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
 
 
 class Contact(Base):

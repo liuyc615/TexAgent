@@ -783,6 +783,26 @@ class DeepSeekDatabaseTests(unittest.TestCase):
         self.assertEqual(rejected.status_code, 409, rejected.text)
         self.assertIn("DRAFT_INVALIDATED", rejected.text)
 
+    def test_customer_profile_tags_and_followups_are_versioned_and_audited(self):
+        batch = self.batch()
+        prefix = f"/api/v1/batches/{batch['batch_id']}/customers/C01"
+        initial = self.client.get(prefix)
+        self.assertEqual(initial.status_code, 200, initial.text)
+        self.assertEqual(initial.json()["service_tags"], [])
+        body = {"action_id": "customer-profile-1", "expected_version": initial.json()["row_version"],
+                "service_tags": ["重点客户", "关注交期"], "followup": "已记录本周的面料需求跟进。"}
+        updated = self.client.patch(prefix, json=body)
+        self.assertEqual(updated.status_code, 200, updated.text)
+        self.assertEqual(updated.json()["service_tags"], ["重点客户", "关注交期"])
+        replay = self.client.patch(prefix, json=body)
+        self.assertTrue(replay.json()["duplicate"])
+        detail = self.client.get(prefix).json()
+        self.assertEqual(detail["row_version"], 2)
+        self.assertEqual(len(detail["followups"]), 1)
+        self.assertEqual(detail["followups"][0]["content"], "已记录本周的面料需求跟进。")
+        conflict = self.client.patch(prefix, json={**body, "action_id": "customer-profile-stale", "expected_version": 1})
+        self.assertEqual(conflict.status_code, 409, conflict.text)
+
 
 if __name__ == "__main__":
     unittest.main()

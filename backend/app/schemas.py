@@ -202,6 +202,13 @@ class EndConversationRequest(StrictRequest):
     reason: str = Field(min_length=1, max_length=200)
 
 
+class CustomerProfileChangeRequest(StrictRequest):
+    action_id: str = Field(min_length=1, max_length=100)
+    expected_version: int = Field(ge=1)
+    service_tags: list[str] | None = Field(default=None, max_length=20)
+    followup: str | None = Field(default=None, min_length=1, max_length=2000)
+
+
 class CopilotToggleRequest(StrictRequest):
     action_id: str = Field(min_length=1, max_length=100)
     expected_version: int = Field(ge=0)

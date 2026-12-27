@@ -9,7 +9,7 @@ from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
 from app.db.models import (
-    AiRun, AuditLog, CustomerOrder, User, Membership, IdempotencyRecord, Message, Ticket,
+    AiRun, AuditLog, Customer, CustomerFollowup, CustomerOrder, User, Membership, IdempotencyRecord, Message, Ticket,
     TicketDraft, TicketDraftVersion, TicketEvent,
     KnowledgeDocument, KnowledgeVersion,
 )
@@ -19,10 +19,56 @@ from app.services.authorization import conversation_for, ticket_for_update, tick
 from app.schemas import (
     WorkspaceChange, DeliveryReceiptRequest, EndConversationRequest, ActionConfirmRequest, CopilotToggleRequest, TakeoverRequest, TicketAssignRequest,
     TicketConfirmRequest, TicketDraftConfirmRequest, TicketDraftCreateRequest,
-    TicketDraftVersionRequest, TicketKnowledgeCandidateRequest, TicketTransitionRequest, ReplyDraftSaveRequest,
+    TicketDraftVersionRequest, TicketKnowledgeCandidateRequest, TicketTransitionRequest, ReplyDraftSaveRequest, CustomerProfileChangeRequest,
 )
 
 router = APIRouter(tags=["Human workflow"])
+
+
+@router.patch("/batches/{batch_id}/customers/{customer_id}", summary="更新客户服务标签或记录跟进")
+def update_customer_profile(batch_id: UUID, customer_id: str, body: CustomerProfileChangeRequest,
+                            actor: Actor = Depends(current_actor), db: Session = Depends(get_db)) -> dict:
+    if actor.user.role not in {"agent", "sales", "manager"}:
+        raise HTTPException(403, {"code": "CUSTOMER_PROFILE_WRITE_FORBIDDEN", "message": "当前角色不能更新客户档案"})
+    customer = db.scalar(select(Customer).where(
+        Customer.batch_id == batch_id, Customer.id == customer_id,
+    ).with_for_update())
+    if customer is None:
+        raise HTTPException(404, {"code": "CUSTOMER_NOT_FOUND", "message": "客户档案不可用"})
+    payload = {"customer_id": customer_id, **body.model_dump()}
+    existing = _action(actor, db, "update_customer_profile", body.action_id, payload)
+    if existing and existing.resource_id != "pending":
+        return {"customer_id": customer_id, "service_tags": customer.service_tags,
+                "row_version": customer.row_version, "duplicate": True}
+    if customer.row_version != body.expected_version:
+        raise HTTPException(409, {"code": "CUSTOMER_VERSION_CONFLICT", "message": "客户档案已更新，请刷新后重试"})
+    if body.service_tags is None and body.followup is None:
+        raise HTTPException(422, {"code": "CUSTOMER_CHANGE_REQUIRED", "message": "请提供标签或跟进内容"})
+    if body.service_tags is not None:
+        tags = [" ".join(tag.split()) for tag in body.service_tags]
+        if any(not tag or len(tag) > 40 for tag in tags) or len({tag.casefold() for tag in tags}) != len(tags):
+            raise HTTPException(422, {"code": "INVALID_CUSTOMER_TAGS", "message": "标签不能为空、不可重复且不能超过 40 字"})
+        customer.service_tags = tags
+    followup_id = None
+    if body.followup:
+        followup_id = f"CF-{uuid4().hex[:12]}"
+        db.add(CustomerFollowup(batch_id=batch_id, id=followup_id, customer_id=customer_id,
+                                actor_id=actor.user.id, actor_role=actor.user.role,
+                                content=body.followup.strip(), created_at=actor.batch.clock_now))
+    customer.row_version += 1
+    record = db.scalar(select(IdempotencyRecord).where(
+        IdempotencyRecord.operation == _operation(actor, "update_customer_profile"),
+        IdempotencyRecord.key == body.action_id,
+    ))
+    if record:
+        record.resource_id = customer_id
+    _audit(db, batch_id=batch_id, action_id=body.action_id, actor=actor,
+           action_type="update_customer_profile", resource_type="customer", resource_id=customer_id,
+           result="succeeded", details={"service_tags": customer.service_tags, "followup_id": followup_id,
+                                        "followup": body.followup, "row_version": customer.row_version})
+    db.commit()
+    return {"customer_id": customer_id, "service_tags": customer.service_tags,
+            "row_version": customer.row_version, "followup_id": followup_id, "duplicate": False}
 
 
 @router.post("/batches/{batch_id}/conversations/{conversation_id}:close", summary="结束当前会话")

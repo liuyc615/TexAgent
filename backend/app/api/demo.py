@@ -7,7 +7,7 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from app.db.models import (
-    AiRun, Contact, ContactIdentity, Conversation, Customer, CustomerOrder, Membership, User,
+    AiRun, Contact, ContactIdentity, Conversation, Customer, CustomerFollowup, CustomerOrder, Membership, User,
     InventorySnapshot, KnowledgeDocument, KnowledgeVersion, KnowledgeChunk,
     Message, Product, Ticket, TicketDraft, TicketDraftVersion, TicketEvent,
 )
@@ -57,6 +57,39 @@ def post_batch(
 @router.get("/demo-batches/current", summary="获取当前账号的默认业务批次")
 def current_batch(actor: Actor = Depends(current_actor)) -> dict:
     return batch_response(actor.batch)
+
+
+@router.get("/batches/{batch_id}/customers/{customer_id}", summary="查询客户 360 档案")
+def customer_profile(batch_id: UUID, customer_id: str, actor: Actor = Depends(require("conversation:read")),
+                     db: Session = Depends(get_db)) -> dict:
+    customer = db.get(Customer, (batch_id, customer_id))
+    if customer is None:
+        raise HTTPException(404, {"code": "CUSTOMER_NOT_FOUND", "message": "客户档案不可用"})
+    contacts = db.scalars(select(Contact).where(Contact.batch_id == batch_id, Contact.customer_id == customer_id)).all()
+    followups = db.scalars(select(CustomerFollowup).where(
+        CustomerFollowup.batch_id == batch_id, CustomerFollowup.customer_id == customer_id,
+    ).order_by(CustomerFollowup.created_at.desc()).limit(100)).all()
+    conversations = db.scalars(select(Conversation).where(
+        Conversation.batch_id == batch_id, Conversation.customer_id == customer_id, conversation_filter(actor),
+    ).order_by(Conversation.last_message_at.desc()).limit(100)).all()
+    orders = db.scalars(select(CustomerOrder).where(
+        CustomerOrder.batch_id == batch_id, CustomerOrder.customer_id == customer_id,
+    ).order_by(CustomerOrder.id).limit(100)).all()
+    tickets = db.scalars(select(Ticket).where(
+        Ticket.batch_id == batch_id, Ticket.customer_id == customer_id, ticket_filter(actor),
+    ).order_by(Ticket.created_at.desc()).limit(100)).all()
+    return {
+        "customer_id": customer.id, "name": customer.name, "tier": customer.tier,
+        "service_tags": customer.service_tags, "row_version": customer.row_version,
+        "contacts": [{"contact_id": item.id, "display_name": item.display_name} for item in contacts],
+        "followups": [{"followup_id": item.id, "actor_id": item.actor_id, "actor_role": item.actor_role,
+                       "content": item.content, "created_at": item.created_at} for item in followups],
+        "conversations": [{"conversation_id": item.id, "status": item.status, "last_message_at": item.last_message_at} for item in conversations],
+        "orders": [{"order_id": item.id, "product_id": item.product_id, "color_code": item.color_code,
+                    "quantity_m": item.quantity_m, "stage": item.stage} for item in orders],
+        "tickets": [{"ticket_id": item.id, "title": item.title, "status": item.status,
+                     "priority": item.priority, "sla_due_at": item.sla_due_at} for item in tickets],
+    }
 
 
 @router.get("/batches/{batch_id}/conversations", summary="分页查询会话")
