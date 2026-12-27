@@ -254,6 +254,9 @@ export const backendApi = {
   async getCosts() {
     return request(`/batches/${this.ensureBatch()}/costs`)
   },
+  async getAIDaily() {
+    return request(`/batches/${this.ensureBatch()}/analytics/ai-daily?days=14`)
+  },
   async compareAnalyticsPeriods(from, to) {
     const query = new URLSearchParams({ from, to })
     return request(`/batches/${this.ensureBatch()}/analytics/compare?${query}`)

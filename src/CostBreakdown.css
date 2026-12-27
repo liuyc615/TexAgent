@@ -1,6 +1,10 @@
-.page-content.cost-breakdown-wrap { padding-top: 10px; padding-bottom: 0; }
-section.module-card:has(> .cost-card) { display: none; }
 .cost-breakdown { padding: 18px; border-top: 3px solid #247e70; }
+@container (max-width: 510px) {
+  .cost-breakdown .cost-summary-grid { grid-template-columns: 1fr }
+  .cost-breakdown .cost-summary-grid article { border-right: 0; border-bottom: 1px solid #e3e9e9 }
+  .cost-breakdown .cost-breakdown-header { flex-wrap: wrap; gap: 8px }
+  .cost-breakdown { padding: 10px }
+}
 .cost-breakdown-header { display: flex; align-items: start; justify-content: space-between; gap: 18px; }
 .cost-breakdown-header h2 { margin: 4px 0; color: #294b4b; font-size: 18px; }
 .cost-breakdown-header p { margin: 0; color: #718087; font-size: 11px; }
