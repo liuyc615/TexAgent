@@ -45,6 +45,7 @@ const reasons = {
   MODEL_REVIEW: '模型草稿须人工审核',
   IMPORTED_KNOWLEDGE_REVIEW: '导入的知识需要客服复核', DEGRADED: '检索降级，需人工复核',
   NO_EVIDENCE: '未找到适用的知识依据',
+  POLICY_CHANGED: '生成期间策略或模拟时间已变化，需重新核实',
   AUTO_PAUSED: '管理层已暂停自动回复', SUGGEST_ONLY: '当前仅生成建议，不自动发送',
   INTENT_NOT_ENABLED: '该意图未启用自动回复',
 }

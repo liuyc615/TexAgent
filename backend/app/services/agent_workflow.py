@@ -671,25 +671,37 @@ def run_message(db: Session, batch: DemoBatch, message: Message, conversation: C
         "trace_events": [],
         "llm_calls": [],
     }
+    initial_policy = _batch_policy(batch)
     result = build_workflow(db).invoke(state)
+    # The graph may have spent seconds on retrieval or cloud calls. Read the committed
+    # policy again and serialize the short outbound write with workspace updates.
+    if isinstance(batch, DemoBatch):
+        db.refresh(batch, with_for_update={"read": True})
+        if batch.status != "active":
+            from fastapi import HTTPException
+            raise HTTPException(409, {"code": "BATCH_CHANGED", "message": "批次已冻结，请刷新页面"})
     route_name = result["route"]
     policy = _batch_policy(batch)
     policy_reason = None
     if route_name in {"auto", "clarify"}:
         if policy.get("auto_paused"):
             policy_reason = "AUTO_PAUSED"
+        elif initial_policy.get("version") != policy.get("version"):
+            policy_reason = "POLICY_CHANGED"
         elif policy.get("suggest_only"):
             policy_reason = "SUGGEST_ONLY"
         elif result["intent"] not in policy.get("auto_intents", []):
             policy_reason = "INTENT_NOT_ENABLED"
     if policy_reason:
+        state_route = route_name
         route_name = "review"
         result["route"] = route_name
         result["risk_level"] = "medium"
         result["trace_events"].append({
             "sequence_no": len(result["trace_events"]) + 1,
             "node": "policy_check", "status": "succeeded",
-            "input_summary": {"route": "auto", "intent": result["intent"]},
+            "input_summary": {"route": state_route, "intent": result["intent"],
+                              "initial_version": initial_policy.get("version"), "version": policy.get("version")},
             "output_summary": {"route": "review", "reason_code": policy_reason,
                                "auto_send": False},
             "duration_ms": 0,
@@ -720,7 +732,7 @@ def run_message(db: Session, batch: DemoBatch, message: Message, conversation: C
         estimated_cost_cny=(None if usage_summary["metadata"]["cost_status"] == "incomplete"
                             and not any(call.get("estimated_cost_cny") is not None for call in result.get("llm_calls", []) if call.get("attempted"))
                             else usage_summary["estimated_cost"]),
-        model_metadata={**usage_summary["metadata"], "copilot_mode": conversation.owner_mode == "human_copilot"},
+        model_metadata={**usage_summary["metadata"], "policy_version": policy.get("version"), "copilot_mode": conversation.owner_mode == "human_copilot"},
         duration_ms=0,  # Finalized after the optional simulated outbound write.
     )
     db.add(run)

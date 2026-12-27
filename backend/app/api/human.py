@@ -312,7 +312,7 @@ def send_reply(batch_id: UUID, run_id: str, body: ActionConfirmRequest, actor: A
         raise HTTPException(409, detail={"code": "STALE_DRAFT", "message": "回复草稿已更新，请重新核对并确认"})
     if run.route in {"auto", "clarify"} and db.get(Message, (batch_id, run.id + "-AI")):
         raise HTTPException(409, {"code": "DELIVERY_EXISTS", "message": "已提交模拟发送，请在原消息核对回执"})
-    if run.state != "waiting_review" or not run.reply_draft:
+    if run.route in {"auto", "clarify"} or run.state != "waiting_review" or not run.reply_draft:
         raise HTTPException(409, detail={"code": "DRAFT_INVALIDATED", "message": "当前回复草稿已失效，请基于最新消息重新处理"})
     content = body.body or run.reply_draft
     if not content:
@@ -355,7 +355,7 @@ def save_reply_draft(batch_id: UUID, run_id: str, body: ReplyDraftSaveRequest,
         return {"run_id": run_id, "draft_version": run.reply_draft_version, "body": run.reply_draft, "duplicate": True}
     if run.reply_draft_version != body.expected_draft_version:
         raise HTTPException(409, {"code": "STALE_DRAFT", "message": "回复草稿版本已变化，请刷新后重试"})
-    if run.state != "waiting_review" or not run.reply_draft:
+    if run.route in {"auto", "clarify"} or run.state != "waiting_review" or not run.reply_draft:
         raise HTTPException(409, {"code": "DRAFT_NOT_EDITABLE", "message": "当前草稿不可编辑"})
     run.reply_draft = body.body
     run.reply_draft_version += 1
@@ -386,7 +386,7 @@ def reject_reply_draft(batch_id: UUID, run_id: str, body: ReplyDraftRejectReques
     existing = _action(actor, db, "reject_reply_draft", body.action_id, payload)
     if existing and existing.resource_id != "pending":
         return {"run_id": run_id, "state": run.state, "duplicate": True}
-    if run.state != "waiting_review" or not run.reply_draft:
+    if run.route in {"auto", "clarify"} or run.state != "waiting_review" or not run.reply_draft:
         raise HTTPException(409, {"code": "DRAFT_NOT_REJECTABLE", "message": "当前回复草稿已处理或失效"})
     if run.reply_draft_version != body.expected_draft_version:
         raise HTTPException(409, {"code": "STALE_DRAFT", "message": "回复草稿版本已变化，请刷新后重试"})
@@ -879,7 +879,9 @@ def retry_delivery(batch_id: UUID, message_id: str, body: RetryDeliveryRequest,
             or body.expected_attempt != message.delivery_attempt or message.status != "failed"
             or not run or run.state != "failed" or conversation.owner_mode != "ai"):
         raise HTTPException(409, {"code": "RETRY_UNAVAILABLE", "message": "仅允许重试当前轮已确认失败且未接管的消息"})
-    if actor.batch.policy["auto_paused"] or actor.batch.policy["suggest_only"]:
+    db.refresh(actor.batch, with_for_update={"read": True})
+    if (actor.batch.policy["auto_paused"] or actor.batch.policy["suggest_only"]
+            or run.intent not in actor.batch.policy["auto_intents"]):
         raise HTTPException(409, {"code": "AUTO_PAUSED", "message": "当前策略禁止重发自动回复"})
     refs = list(db.scalars(select(KnowledgeCitation).join(MessageKnowledgeRef).where(
         KnowledgeCitation.batch_id == batch_id, MessageKnowledgeRef.outbound_message_id == message.id)))
@@ -893,7 +895,7 @@ def retry_delivery(batch_id: UUID, message_id: str, body: RetryDeliveryRequest,
             InventorySnapshot.color_code == run.entities.get("color_code"),
         ).order_by(InventorySnapshot.updated_at.desc()).limit(1))
         if (not snapshot or snapshot.updated_at < actor.batch.clock_now - timedelta(
-                minutes=actor.batch.policy.get("stock_max_age_minutes", 30))
+                minutes=int(actor.batch.configuration.get("policy", {}).get("stock_max_age_minutes", 30)))
                 or not any(ref.endswith(snapshot.updated_at.isoformat()) for ref in run.evidence_refs)):
             raise HTTPException(409, {"code": "STOCK_STALE", "message": "库存已变化或过期，请重新核实"})
     mode = actor.batch.policy["receipt_mode"]

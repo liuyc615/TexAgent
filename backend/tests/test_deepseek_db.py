@@ -450,6 +450,28 @@ class DeepSeekDatabaseTests(unittest.TestCase):
         self.assertIn("K07@3", str(manager_trace))
         self.assertIn("K07@3", str(agent_trace))
 
+    def test_policy_refresh_after_draft_generation(self):
+        from app.services.agent_workflow import build_workflow
+        from sqlalchemy import update
+        batch = self.batch()
+        graph = build_workflow(self.db)
+        def pause_before_send(state):
+            output = graph.invoke(state)
+            self.assertEqual(output["route"], "auto")
+            row = state["batch"]
+            self.db.execute(update(DemoBatch).where(DemoBatch.id == row.id).values(
+                configuration={**row.configuration, "workspace": {"version": 2, "auto_paused": True}}
+            ).execution_options(synchronize_session=False))
+            return output
+        with patch("app.services.agent_workflow.build_workflow") as workflow:
+            workflow.return_value.invoke.side_effect = pause_before_send
+            result = self.ingest(batch, text="你好")
+        run = self.managed_run(batch, result)
+        self.assertEqual(run["route"], "review")
+        self.assertEqual(run["model_metadata"]["policy_version"], 2)
+        self.assertFalse(self.db.scalar(select(Message.id).where(
+            Message.batch_id == batch["batch_id"], Message.direction == "outbound")))
+
     def test_manager_pause_blocks_new_automatic_reply_without_retroactive_send(self):
         batch = self.batch()
         prefix = f"/api/v1/batches/{batch['batch_id']}"
