@@ -697,6 +697,14 @@ def costs(batch_id: UUID, actor: Actor = Depends(require("cost:read")),
     }
 
 
+@router.get("/batches/{batch_id}/analytics/ai-daily", summary="按日查询 AI 服务质量、用量和人民币估算")
+def ai_daily(batch_id: UUID, days: Literal["7", "14"] = "7",
+             actor: Actor = Depends(require("cost:read")), db: Session = Depends(get_db)) -> dict:
+    from app.services.ai_daily import daily_report
+
+    return daily_report(db, actor, int(days))
+
+
 @router.get("/batches/{batch_id}/analytics/trends", summary="查询演示批次日趋势")
 def trends(
     batch_id: UUID, metric: str = "conversations",

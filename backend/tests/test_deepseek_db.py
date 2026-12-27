@@ -812,6 +812,56 @@ class DeepSeekDatabaseTests(unittest.TestCase):
         self.assertFalse(metrics["cost_is_complete"])
         self.assertEqual(metrics["unpriced_call_count"], 1)
 
+    def test_ai_daily_links_costs_to_inbound_and_feedback_to_registration(self):
+        from datetime import datetime, timedelta, timezone
+        from app.db.models import CustomerFeedback
+
+        batch = self.batch(purpose="demo")
+        bid = batch["batch_id"]
+        path = f"/api/v1/batches/{bid}/analytics/ai-daily"
+        self.assertEqual(self.client.get(path).status_code, 403)
+        self.assertEqual(self.manager.get(path + "?days=31").status_code, 422)
+        self.assertEqual(len(self.manager.get(path).json()["items"]), 7)
+        result = self.ingest(batch, conversation_id="V01")
+        stored = self.db.get(AiRun, (bid, result["ai_run"]["run_id"]))
+        at = datetime.fromisoformat(batch["clock_now"]).astimezone(timezone.utc).replace(hour=15, minute=59)
+        self.db.get(Message, (bid, stored.message_id)).created_at = at
+        stored.duration_ms = 250
+        self.db.add(CustomerFeedback(batch_id=bid, conversation_id=stored.conversation_id,
+                                     customer_id="C01", rating=4, customer_quote="很满意",
+                                     recorded_by="CS-01", created_at=at + timedelta(minutes=1),
+                                     updated_at=at + timedelta(days=1)))
+        self.db.commit()
+        response = self.manager.get(path + "?days=14")
+        self.assertEqual(response.status_code, 200, response.text)
+        rows = response.json()["items"]
+        self.assertEqual(len(rows), 14)
+        prior, service, feedback = rows[-3:]
+        self.assertIsNone(prior["p95_ms"])
+        self.assertEqual(service["messages"], 1)
+        self.assertEqual(service["unanswered"], 0)
+        self.assertEqual(service["calls"], 1)
+        self.assertEqual(service["p95_ms"], 250)
+        self.assertEqual(service["tokens"], [80, 20, 25])
+        self.assertEqual(list(map(Decimal, service["cost_parts_cny"])),
+                         [Decimal("0.00016"), Decimal("0.000004"), Decimal("0.000075")])
+        self.assertEqual(Decimal(service["estimated_cny"]), stored.estimated_cost_cny)
+        self.assertEqual(feedback["ratings"], [0, 0, 0, 1, 0])
+        self.assertEqual(feedback["messages"], 0)
+        self.assertEqual(sum(service["ratings"]), 0)
+
+    def test_ai_daily_distinguishes_stock_miss_and_normal_clarification(self):
+        self.config.ai_mode = "mock"
+        batch = self.batch()
+        self.ingest(batch, "还有库存吗？")
+        self.ingest(batch, "JX-999 的 19-4024 有库存吗？", customer="C02")
+        row = self.manager.get(f"/api/v1/batches/{batch['batch_id']}/analytics/ai-daily").json()["items"][-1]
+        self.assertEqual(row["messages"], 2)
+        self.assertEqual(row["unanswered"], 1)
+        self.assertEqual(row["reasons"]["business"], 1)
+        self.assertEqual(row["unknown"], 0)
+        self.assertEqual(row["calls"], 0)
+
     def test_overview_rates_use_latest_run_per_conversation(self):
         batch = self.batch(purpose="demo")
         first = self.ingest(batch, text="JX-220 色号 19-4024 还有多少库存？", conversation_id="V01", customer="C01", channel="web")
