@@ -804,10 +804,24 @@ class DeepSeekDatabaseTests(unittest.TestCase):
         self.assertEqual(conflict.status_code, 409, conflict.text)
 
     def test_analytics_trends_returns_daily_zero_filled_window_and_rejects_unknown_metric(self):
-        from datetime import timedelta
+        from datetime import datetime, time, timedelta
+        from zoneinfo import ZoneInfo
 
         batch = self.batch()
         initial_day = self.db.get(DemoBatch, batch["batch_id"]).initial_time.date()
+        batch_id = batch["batch_id"]
+        contact_id = self.db.scalar(select(Contact.id).where(Contact.batch_id == batch_id, Contact.customer_id == "C01"))
+        conversation_id, message_id = "CV-trend", "MSG-trend"
+        self.db.add(Conversation(batch_id=batch_id, id=conversation_id, customer_id="C01", contact_id=contact_id,
+                                 channel="web", channel_account="WEB-DEMO", status="waiting_customer",
+                                 owner_mode="ai", current_message_version=1,
+                                 last_message_at=datetime.combine(initial_day + timedelta(days=1), time(12), tzinfo=ZoneInfo("Asia/Shanghai"))))
+        self.db.flush()
+        self.db.add(Message(batch_id=batch_id, id=message_id, conversation_id=conversation_id, channel="web",
+                            channel_account="WEB-DEMO", source_message_id="trend-source", direction="inbound",
+                            status="received", content="趋势样例", attachment_refs=[],
+                            created_at=datetime.combine(initial_day + timedelta(days=1), time(12), tzinfo=ZoneInfo("Asia/Shanghai"))))
+        self.db.commit()
         prefix = f"/api/v1/batches/{batch['batch_id']}/analytics/trends"
         response = self.client.get(prefix, params={
             "metric": "conversations", "from": (initial_day - timedelta(days=1)).isoformat(),
@@ -815,7 +829,7 @@ class DeepSeekDatabaseTests(unittest.TestCase):
         })
         self.assertEqual(response.status_code, 200, response.text)
         self.assertEqual(len(response.json()["items"]), 3)
-        self.assertEqual([item["value"] for item in response.json()["items"]], [0, 0, 0])
+        self.assertEqual([item["value"] for item in response.json()["items"]], [0, 0, 1])
         rejected = self.client.get(prefix, params={"metric": "cost"})
         self.assertEqual(rejected.status_code, 422)
 

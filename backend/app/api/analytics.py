@@ -1,4 +1,5 @@
-from datetime import date, datetime, time, timedelta, timezone
+from datetime import date, datetime, time, timedelta
+from zoneinfo import ZoneInfo
 from uuid import UUID
 
 from fastapi import APIRouter, Depends, Query
@@ -121,23 +122,27 @@ def trends(
     if end_day < start_day or (end_day - start_day).days > 90:
         from fastapi import HTTPException
         raise HTTPException(422, {"code": "INVALID_TREND_RANGE", "message": "趋势日期范围须为 1 至 91 天"})
-    start_at = datetime.combine(start_day, time.min, tzinfo=timezone.utc)
-    end_at = datetime.combine(end_day + timedelta(days=1), time.min, tzinfo=timezone.utc)
+    beijing = ZoneInfo("Asia/Shanghai")
+    start_at = datetime.combine(start_day, time.min, tzinfo=beijing)
+    end_at = datetime.combine(end_day + timedelta(days=1), time.min, tzinfo=beijing)
     if metric == "conversations":
-        stmt = select(func.date(Message.created_at).label("day"), func.count(func.distinct(Message.conversation_id))).where(
+        grouped_day = func.date(func.timezone("Asia/Shanghai", Message.created_at))
+        stmt = select(grouped_day.label("day"), func.count(func.distinct(Message.conversation_id))).where(
             Message.batch_id == batch_id, Message.conversation_id.in_(allowed), Message.direction == "inbound",
             Message.created_at >= start_at, Message.created_at < end_at,
-        ).group_by(func.date(Message.created_at))
+        ).group_by(grouped_day)
     elif metric == "runs":
-        stmt = select(func.date(AiRun.created_at).label("day"), func.count()).where(
+        grouped_day = func.date(func.timezone("Asia/Shanghai", AiRun.created_at))
+        stmt = select(grouped_day.label("day"), func.count()).where(
             AiRun.batch_id == batch_id, AiRun.conversation_id.in_(allowed),
             AiRun.created_at >= start_at, AiRun.created_at < end_at,
-        ).group_by(func.date(AiRun.created_at))
+        ).group_by(grouped_day)
     elif metric == "tickets":
-        stmt = select(func.date(Ticket.created_at).label("day"), func.count()).where(
+        grouped_day = func.date(func.timezone("Asia/Shanghai", Ticket.created_at))
+        stmt = select(grouped_day.label("day"), func.count()).where(
             Ticket.batch_id == batch_id, Ticket.source_type == "created", ticket_filter(actor),
             Ticket.created_at >= start_at, Ticket.created_at < end_at,
-        ).group_by(func.date(Ticket.created_at))
+        ).group_by(grouped_day)
     else:
         from fastapi import HTTPException
         raise HTTPException(422, {"code": "INVALID_TREND_METRIC", "message": "不支持的趋势指标"})
