@@ -6,7 +6,7 @@ from fastapi import APIRouter, Depends, Query
 from sqlalchemy import case, func, select
 from sqlalchemy.orm import Session
 
-from app.db.models import AiRun, AuditLog, Conversation, Customer, CustomerFeedback, CustomerOrder, Message, Ticket, TicketEvent
+from app.db.models import AiRun, AuditLog, Conversation, Customer, CustomerFeedback, CustomerOrder, Message, Ticket, TicketEvent, TraceEvent
 from app.db.session import get_db
 from app.dependencies.auth import Actor, require
 from app.services.authorization import conversation_filter, ticket_filter
@@ -285,6 +285,66 @@ def ai_effectiveness(
         "direct_adoption_rate": round(len(direct_ids) / total, 4) if total else None,
         "modified_send_rate": round(len(modified_ids) / total, 4) if total else None,
         "rejection_rate": round(len(rejected_ids) / total, 4) if total else None,
+        "window": {"from": from_date, "to": to_date},
+        "calculated_at": actor.batch.clock_now,
+    }
+
+
+@router.get("/batches/{batch_id}/analytics/knowledge-effectiveness", summary="统计知识检索命中及降级情况")
+def knowledge_effectiveness(
+    batch_id: UUID,
+    from_date: date | None = Query(default=None, alias="from"),
+    to_date: date | None = Query(default=None, alias="to"),
+    actor: Actor = Depends(require("analytics:read")),
+    db: Session = Depends(get_db),
+) -> dict:
+    from fastapi import HTTPException
+
+    if from_date and to_date and (to_date < from_date or (to_date - from_date).days > 90):
+        raise HTTPException(422, {"code": "INVALID_DATE_RANGE", "message": "知识效果分析日期范围须为 1 至 91 天"})
+    beijing = ZoneInfo("Asia/Shanghai")
+    start_at = datetime.combine(from_date, time.min, tzinfo=beijing) if from_date else None
+    end_at = datetime.combine(to_date + timedelta(days=1), time.min, tzinfo=beijing) if to_date else None
+    allowed = select(Conversation.id).where(Conversation.batch_id == batch_id, conversation_filter(actor))
+    stmt = select(AiRun).where(
+        AiRun.batch_id == batch_id, AiRun.conversation_id.in_(allowed),
+    )
+    if start_at:
+        stmt = stmt.where(AiRun.created_at >= start_at)
+    if end_at:
+        stmt = stmt.where(AiRun.created_at < end_at)
+    runs = [run for run in db.scalars(stmt) if "knowledge" in (run.required_queries or [])]
+    run_map = {run.id: run for run in runs}
+    events = db.scalars(select(TraceEvent).where(
+        TraceEvent.batch_id == batch_id, TraceEvent.run_id.in_(run_map), TraceEvent.node == "query",
+    )).all() if run_map else []
+    event_by_run = {event.run_id: event for event in events}
+    hit_count = degraded_count = measured_count = unknown_count = 0
+    by_intent: dict[str, dict[str, int]] = {}
+    for run in runs:
+        event = event_by_run.get(run.id)
+        summary = (event.output_summary or {}) if event else {}
+        knowledge_items = [item for item in (summary.get("results") or []) if item.get("kind") == "knowledge"]
+        if not knowledge_items:
+            unknown_count += 1
+            continue
+        measured_count += 1
+        hit = any(item.get("status") == "ok" for item in knowledge_items)
+        degraded = bool((summary.get("knowledge") or {}).get("degraded"))
+        hit_count += int(hit)
+        degraded_count += int(degraded)
+        group = by_intent.setdefault(run.intent, {"queries": 0, "hits": 0, "degraded": 0})
+        group["queries"] += 1
+        group["hits"] += int(hit)
+        group["degraded"] += int(degraded)
+    return {
+        "query_count": len(runs), "measured_query_count": measured_count, "unknown_query_count": unknown_count,
+        "hit_count": hit_count, "miss_count": measured_count - hit_count,
+        "hit_rate": round(hit_count / measured_count, 4) if measured_count else None,
+        "degraded_query_count": degraded_count,
+        "by_intent": [{"intent": intent, **counts,
+                       "hit_rate": round(counts["hits"] / counts["queries"], 4) if counts["queries"] else None}
+                      for intent, counts in sorted(by_intent.items())],
         "window": {"from": from_date, "to": to_date},
         "calculated_at": actor.batch.clock_now,
     }

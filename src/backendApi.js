@@ -227,6 +227,9 @@ export const backendApi = {
   async getAIEffectiveness() {
     return request(`/batches/${this.ensureBatch()}/analytics/ai-effectiveness`)
   },
+  async getKnowledgeEffectiveness() {
+    return request(`/batches/${this.ensureBatch()}/analytics/knowledge-effectiveness`)
+  },
   async getAnalyticsDrilldown(filters = {}) {
     const query = new URLSearchParams()
     for (const [key, value] of Object.entries(filters)) if (value !== '' && value != null) query.set(key, value)

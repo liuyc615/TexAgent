@@ -136,6 +136,13 @@ class DeepSeekDatabaseTests(unittest.TestCase):
         self.config.knowledge_top_k = 8
         data = self.ingest(batch)
         self.assertEqual(len(data["ai_run"]["evidence_refs"]), 8)
+        knowledge_effectiveness = self.client.get(
+            f"/api/v1/batches/{batch['batch_id']}/analytics/knowledge-effectiveness",
+        )
+        self.assertEqual(knowledge_effectiveness.status_code, 200, knowledge_effectiveness.text)
+        self.assertEqual(knowledge_effectiveness.json()["query_count"], 1)
+        self.assertEqual(knowledge_effectiveness.json()["hit_count"], 1)
+        self.assertEqual(knowledge_effectiveness.json()["hit_rate"], 1)
         prompt = json.loads(json.loads(self.requests[-1].content)["messages"][1]["content"])
         self.assertEqual(len(prompt["evidence"]), 8)
         self.assertEqual(len(prompt["allowed_evidence_refs"]), 8)
