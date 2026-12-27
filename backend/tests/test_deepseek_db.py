@@ -515,6 +515,38 @@ class DeepSeekDatabaseTests(unittest.TestCase):
         final = self.client.get(prefix + f"/conversations/{result['conversation_id']}/messages").json()
         self.assertEqual(len([item for item in final["items"] if item["direction"] == "outbound"]), 1)
 
+    def test_review_and_manual_receipts(self):
+        for manual in (False, True):
+            batch = self.batch()
+            prefix = f"/api/v1/batches/{batch['batch_id']}"
+            data = self.ingest(batch)
+            conversation = prefix + "/conversations/" + data["conversation_id"]
+            if manual:
+                self.client.post(conversation + "/takeover", json={
+                    "action_id": str(uuid4()), "expected_version": 1, "reason": "review"}).raise_for_status()
+            self.manager.post(prefix + "/workspace", json={
+                "action_id": str(uuid4()), "expected_version": 1, "receipt_mode": "unknown"}).raise_for_status()
+            send = (conversation + "/messages:send" if manual
+                    else prefix + "/runs/" + data["ai_run"]["run_id"] + ":send")
+            payload = {"action_id": str(uuid4()), "confirm": True, "conversation_version": 1,
+                       "body": "收到，正在为您核对。", "citation_ids": []}
+            first = self.client.post(send, json=payload)
+            self.assertEqual(first.status_code, 202, first.text)
+            self.assertEqual(first.json()["outbound_status"], "unknown")
+            self.assertEqual(self.client.post(send, json=payload).json()["outbound_status"], "unknown")
+            self.assertEqual(self.client.post(send, json=dict(payload, action_id=str(uuid4()))).status_code, 409)
+            path = prefix + "/messages/" + first.json()["outbound_message_id"]
+            self.client.post(path + ":receipt", json={"action_id": str(uuid4()), "status": "failed"}).raise_for_status()
+            self.manager.post(prefix + "/workspace", json={
+                "action_id": str(uuid4()), "expected_version": 2, "receipt_mode": "success"}).raise_for_status()
+            retry = self.client.post(path + ":retry", json={"action_id": str(uuid4()), "expected_attempt": 1,
+                                                           "confirm": True, "conversation_version": 1})
+            self.assertEqual(retry.status_code, 200, retry.text)
+            self.assertEqual(retry.json()["status"], "sent")
+            detail = self.client.get(conversation).json()
+            self.assertEqual(detail["status"], "waiting_customer")
+            self.assertEqual(detail["owner_mode"], "human_copilot" if manual else "ai")
+
     def test_unknown_blocks_resend_and_failed_retries_same_message_once(self):
         batch = self.batch()
         prefix = f"/api/v1/batches/{batch['batch_id']}"

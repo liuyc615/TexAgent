@@ -284,13 +284,39 @@ def resume_ai(batch_id: UUID, conversation_id: str, body: CopilotToggleRequest, 
         return {"conversation_id": conversation.id, "owner_mode": "ai", "status": "waiting_customer", "current_message_version": conversation.current_message_version, "duplicate": True}
     conversation.owner_mode = "ai"
     conversation.assignee_id = None
-    conversation.status = "waiting_customer"
+    apply_delivery(conversation, outbound, None)
     record = db.scalar(select(IdempotencyRecord).where(IdempotencyRecord.operation == _operation(actor, "resume_ai"), IdempotencyRecord.key == body.action_id))
     if record:
         record.resource_id = conversation.id
     _audit(db, batch_id=batch_id, action_id=body.action_id, actor=actor, action_type="resume_ai", resource_type="conversation", resource_id=conversation.id, result="succeeded")
     db.commit()
     return {"conversation_id": conversation.id, "owner_mode": conversation.owner_mode, "status": conversation.status, "assignee_id": conversation.assignee_id, "current_message_version": conversation.current_message_version, "duplicate": False}
+
+
+def simulated_status(batch):
+    mode = batch.policy["receipt_mode"]
+    return "sent" if mode == "success" else mode
+
+
+def apply_delivery(conversation, message, run, current=True):
+    if run and run.state != "invalidated":
+        run.state = {"sent": "succeeded", "unknown": "waiting_review", "failed": "failed"}[message.status]
+    if not current or (message.id.endswith("-AI") and conversation.owner_mode != "ai"):
+        return
+    if message.status == "sent":
+        if run and conversation.owner_mode == "pending_takeover":
+            conversation.owner_mode = "ai"
+        conversation.status = "waiting_customer"
+    else:
+        conversation.status = "pending_agent"
+
+
+def check_pending(db, conversation, content):
+    if db.scalar(select(Message.id).where(
+        Message.batch_id == conversation.batch_id, Message.conversation_id == conversation.id,
+        Message.direction == "outbound", Message.status == "unknown", Message.content == content,
+    ).limit(1)):
+        raise HTTPException(409, {"code": "RECEIPT_PENDING", "message": "相同消息回执待核对，请勿重复发送"})
 
 
 @router.post("/batches/{batch_id}/runs/{run_id}:send", status_code=202, summary="客服确认发送回复草稿")
@@ -300,12 +326,13 @@ def send_reply(batch_id: UUID, run_id: str, body: ActionConfirmRequest, actor: A
     if run is None:
         raise HTTPException(404, detail={"code": "AI_RUN_NOT_FOUND", "message": "AI 运行记录不存在"})
     conversation = conversation_for(db, actor, run.conversation_id, lock=True)
+    db.refresh(batch, with_for_update={"read": True})
     db.refresh(run, with_for_update=True)
     if not body.confirm:
         raise HTTPException(400, detail={"code": "CONFIRM_REQUIRED", "message": "发送前必须明确确认"})
     existing = _action(actor, db, "send_reply", body.action_id, {"run_id": run_id, **body.model_dump()})
     if existing and existing.resource_id != "pending":
-        return {"outbound_message_id": existing.resource_id, "outbound_status": "sent", "duplicate": True, "run_id": run_id, "owner_mode": conversation.owner_mode, "current_message_version": conversation.current_message_version}
+        return {"outbound_message_id": existing.resource_id, "outbound_status": db.get(Message, (batch_id, existing.resource_id)).status, "duplicate": True, "run_id": run_id, "owner_mode": conversation.owner_mode, "current_message_version": conversation.current_message_version}
     if body.conversation_version is not None and conversation.current_message_version != body.conversation_version:
         raise HTTPException(409, detail={"code": "STALE_CONVERSATION", "message": "会话已更新，请刷新草稿"})
     if body.expected_draft_version is not None and run.reply_draft_version != body.expected_draft_version:
@@ -320,23 +347,19 @@ def send_reply(batch_id: UUID, run_id: str, body: ActionConfirmRequest, actor: A
     latest_message = db.scalar(select(Message).where(Message.batch_id == batch_id, Message.conversation_id == conversation.id).order_by(Message.created_at.desc()).limit(1))
     message_created_at = latest_message.created_at + timedelta(microseconds=1) if latest_message else batch.clock_now
     message_id = f"MSG-{uuid4().hex[:12]}"
+    check_pending(db, conversation, content)
     selected = citations.for_send(db, batch, conversation, body, run)
-    outbound = Message(batch_id=batch_id, id=message_id, conversation_id=conversation.id, channel=conversation.channel, channel_account=conversation.channel_account, source_message_id=body.action_id, direction="outbound", status="sent", content=content, attachment_refs=[], evidence_refs=[c.reference for c in selected], created_at=message_created_at)
+    outbound = Message(batch_id=batch_id, id=message_id, conversation_id=conversation.id, channel=conversation.channel, channel_account=conversation.channel_account, source_message_id=body.action_id, direction="outbound", status=simulated_status(batch), content=content, attachment_refs=[], evidence_refs=[c.reference for c in selected], created_at=message_created_at)
     db.add(outbound)
     citations.link(db, outbound, selected, actor.user.id)
-    # A reviewed one-off reply returns a pending review conversation to AI.
-    # A consciously taken-over conversation keeps its human ownership.
-    if conversation.owner_mode not in {"human", "human_copilot"}:
-        conversation.owner_mode = "ai"
-    conversation.status = "waiting_customer"
     run.reply_draft = None
-    run.state = "succeeded"
+    apply_delivery(conversation, outbound, run)
     record = db.scalar(select(IdempotencyRecord).where(IdempotencyRecord.operation == _operation(actor, "send_reply"), IdempotencyRecord.key == body.action_id))
     if record:
         record.resource_id = message_id
-    _audit(db, batch_id=batch_id, action_id=body.action_id, actor=actor, action_type="send_reply", resource_type="conversation", resource_id=conversation.id, result="succeeded", details={"citation_ids": [c.id for c in selected], "run_id": run_id, "message_id": message_id, "draft_version": body.expected_draft_version or run.reply_draft_version, "final_body": content, "conversation_version": body.conversation_version})
+    _audit(db, batch_id=batch_id, action_id=body.action_id, actor=actor, action_type="send_reply", resource_type="conversation", resource_id=conversation.id, result="succeeded", details={"delivery_status": outbound.status, "citation_ids": [c.id for c in selected], "run_id": run_id, "message_id": message_id, "draft_version": body.expected_draft_version or run.reply_draft_version, "final_body": content, "conversation_version": body.conversation_version})
     db.commit()
-    return {"outbound_message_id": message_id, "outbound_status": "sent", "duplicate": False, "run_id": run_id, "owner_mode": conversation.owner_mode, "current_message_version": conversation.current_message_version}
+    return {"outbound_message_id": message_id, "outbound_status": outbound.status, "duplicate": False, "run_id": run_id, "owner_mode": conversation.owner_mode, "current_message_version": conversation.current_message_version}
 
 
 @router.put("/batches/{batch_id}/runs/{run_id}/draft", summary="保存客服编辑后的回复草稿")
@@ -420,26 +443,23 @@ def send_human_message(batch_id: UUID, conversation_id: str, body: ActionConfirm
     payload = {"conversation_id": conversation_id, **body.model_dump()}
     existing = _action(actor, db, "send_human_reply", body.action_id, payload)
     if existing and existing.resource_id != "pending":
-        return {"outbound_message_id": existing.resource_id, "outbound_status": "sent", "owner_mode": conversation.owner_mode, "duplicate": True, "current_message_version": conversation.current_message_version}
+        return {"outbound_message_id": existing.resource_id, "outbound_status": db.get(Message, (batch_id, existing.resource_id)).status, "owner_mode": conversation.owner_mode, "duplicate": True, "current_message_version": conversation.current_message_version}
     latest_message = db.scalar(select(Message).where(Message.batch_id == batch_id, Message.conversation_id == conversation.id).order_by(Message.created_at.desc()).limit(1))
     message_created_at = latest_message.created_at + timedelta(microseconds=1) if latest_message else batch.clock_now
     message_id = f"MSG-{uuid4().hex[:12]}"
-    if db.scalar(select(Message.id).where(
-        Message.batch_id == batch_id, Message.conversation_id == conversation_id,
-        Message.direction == "outbound", Message.status == "unknown", Message.content == body.body,
-    ).limit(1)):
-        raise HTTPException(409, {"code": "RECEIPT_PENDING", "message": "相同消息回执待核对，请勿重复发送"})
+    db.refresh(batch, with_for_update={"read": True})
+    check_pending(db, conversation, body.body)
     selected = citations.for_send(db, batch, conversation, body)
-    outbound = Message(batch_id=batch_id, id=message_id, conversation_id=conversation.id, channel=conversation.channel, channel_account=conversation.channel_account, source_message_id=body.action_id, direction="outbound", status="sent", content=body.body, attachment_refs=[], evidence_refs=[c.reference for c in selected], created_at=message_created_at)
+    outbound = Message(batch_id=batch_id, id=message_id, conversation_id=conversation.id, channel=conversation.channel, channel_account=conversation.channel_account, source_message_id=body.action_id, direction="outbound", status=simulated_status(batch), content=body.body, attachment_refs=[], evidence_refs=[c.reference for c in selected], created_at=message_created_at)
     db.add(outbound)
     citations.link(db, outbound, selected, actor.user.id)
     conversation.status = "waiting_customer"
     record = db.scalar(select(IdempotencyRecord).where(IdempotencyRecord.operation == _operation(actor, "send_human_reply"), IdempotencyRecord.key == body.action_id))
     if record:
         record.resource_id = message_id
-    _audit(db, batch_id=batch_id, action_id=body.action_id, actor=actor, action_type="send_human_reply", resource_type="conversation", resource_id=conversation.id, result="succeeded", details={"message_id": message_id, "citation_ids": [c.id for c in selected]})
+    _audit(db, batch_id=batch_id, action_id=body.action_id, actor=actor, action_type="send_human_reply", resource_type="conversation", resource_id=conversation.id, result="succeeded", details={"delivery_status": outbound.status, "message_id": message_id, "citation_ids": [c.id for c in selected]})
     db.commit()
-    return {"outbound_message_id": message_id, "outbound_status": "sent", "owner_mode": conversation.owner_mode, "duplicate": False, "current_message_version": conversation.current_message_version}
+    return {"outbound_message_id": message_id, "outbound_status": outbound.status, "owner_mode": conversation.owner_mode, "duplicate": False, "current_message_version": conversation.current_message_version}
 
 
 @router.post("/batches/{batch_id}/ticket-drafts", status_code=201, summary="保存工单草稿")
@@ -860,6 +880,12 @@ def delivery_target(db, actor, message_id):
     conversation = conversation_for(db, actor, message.conversation_id, lock=True)
     db.refresh(message, with_for_update=True)
     run = db.get(AiRun, (actor.batch.id, message.id.removesuffix("-AI"))) if message.id.endswith("-AI") else None
+    if not message.id.endswith("-AI"):
+        run_id = db.scalar(select(AuditLog.details["run_id"].astext).where(
+            AuditLog.batch_id == actor.batch.id, AuditLog.resource_id == conversation.id,
+            AuditLog.action_type == "send_reply", AuditLog.details["message_id"].astext == message.id,
+        ))
+        run = db.get(AiRun, (actor.batch.id, run_id)) if run_id else None
     latest = db.scalar(select(Message.id).where(
         Message.batch_id == actor.batch.id, Message.conversation_id == conversation.id,
     ).order_by(Message.created_at.desc(), Message.id.desc()).limit(1))
@@ -875,20 +901,28 @@ def retry_delivery(batch_id: UUID, message_id: str, body: RetryDeliveryRequest,
     prior = _action(actor, db, "retry_delivery", body.action_id, {"message_id": message_id, **body.model_dump()})
     if prior and prior.resource_id == message.id:
         return {"message_id": message.id, "status": message.status, "duplicate": True}
+    automatic = message.id.endswith("-AI")
     if (not current or conversation.current_message_version != body.conversation_version
             or body.expected_attempt != message.delivery_attempt or message.status != "failed"
-            or not run or run.state != "failed" or conversation.owner_mode != "ai"):
-        raise HTTPException(409, {"code": "RETRY_UNAVAILABLE", "message": "仅允许重试当前轮已确认失败且未接管的消息"})
+            or (run and run.state != "failed")
+            or (automatic and (not run or conversation.owner_mode != "ai"))
+            or (not automatic and conversation.owner_mode not in {"human", "human_copilot", "pending_takeover"})):
+        raise HTTPException(409, {"code": "RETRY_UNAVAILABLE", "message": "当前轮发送状态或接管状态已变化，请重新核对"})
     db.refresh(actor.batch, with_for_update={"read": True})
-    if (actor.batch.policy["auto_paused"] or actor.batch.policy["suggest_only"]
+    if automatic and (actor.batch.policy["auto_paused"] or actor.batch.policy["suggest_only"]
             or run.intent not in actor.batch.policy["auto_intents"]):
         raise HTTPException(409, {"code": "AUTO_PAUSED", "message": "当前策略禁止重发自动回复"})
     refs = list(db.scalars(select(KnowledgeCitation).join(MessageKnowledgeRef).where(
         KnowledgeCitation.batch_id == batch_id, MessageKnowledgeRef.outbound_message_id == message.id)))
-    if (not citations.eligible(db, actor.batch, refs, run.entities)
-            or (run.intent == "spec" and not refs)):
+    source = db.scalar(select(Message).where(
+        Message.batch_id == batch_id, Message.conversation_id == conversation.id,
+        Message.direction == "inbound",
+    ).order_by(Message.created_at.desc(), Message.id.desc()).limit(1))
+    entities = citations.source_entities(db, source) if source else {}
+    if (not citations.eligible(db, actor.batch, refs, entities)
+            or (automatic and run.intent == "spec" and run.route == "auto" and not refs)):
         raise HTTPException(409, {"code": "EVIDENCE_STALE", "message": "知识依据已失效，请重新核实"})
-    if run.intent == "stock" and run.route == "auto":
+    if run and run.intent == "stock" and any(r.startswith("inventory:") for r in run.evidence_refs):
         from app.db.models import InventorySnapshot
         snapshot = db.scalar(select(InventorySnapshot).where(
             InventorySnapshot.batch_id == batch_id, InventorySnapshot.product_id == run.entities.get("product_id"),
@@ -898,11 +932,9 @@ def retry_delivery(batch_id: UUID, message_id: str, body: RetryDeliveryRequest,
                 minutes=int(actor.batch.configuration.get("policy", {}).get("stock_max_age_minutes", 30)))
                 or not any(ref.endswith(snapshot.updated_at.isoformat()) for ref in run.evidence_refs)):
             raise HTTPException(409, {"code": "STOCK_STALE", "message": "库存已变化或过期，请重新核实"})
-    mode = actor.batch.policy["receipt_mode"]
-    message.status = "sent" if mode == "success" else mode
+    message.status = simulated_status(actor.batch)
     message.delivery_attempt += 1
-    run.state = {"sent": "succeeded", "unknown": "waiting_review", "failed": "failed"}[message.status]
-    conversation.status = "waiting_customer" if message.status == "sent" else "pending_agent"
+    apply_delivery(conversation, message, run)
     key = db.scalar(select(IdempotencyRecord).where(
         IdempotencyRecord.operation == _operation(actor, "retry_delivery"), IdempotencyRecord.key == body.action_id))
     key.resource_id = message.id
@@ -929,10 +961,7 @@ def delivery_receipt(batch_id: UUID, message_id: str, body: DeliveryReceiptReque
     if existing and existing.resource_id != "pending":
         return {"message_id": message.id, "status": message.status, "duplicate": True}
     message.status = body.status
-    if run and run.state != "invalidated":
-        run.state = {"sent": "succeeded", "failed": "failed", "unknown": "waiting_review"}[body.status]
-    if current and conversation.owner_mode == "ai":
-        conversation.status = "waiting_customer" if body.status == "sent" else "pending_agent"
+    apply_delivery(conversation, message, run, current)
     record = db.scalar(select(IdempotencyRecord).where(
         IdempotencyRecord.operation == _operation(actor, "delivery_receipt"),
         IdempotencyRecord.key == body.action_id,

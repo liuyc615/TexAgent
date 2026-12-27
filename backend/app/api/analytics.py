@@ -249,6 +249,11 @@ def ai_effectiveness(
             AuditLog.batch_id == batch_id, AuditLog.action_type == "send_reply",
             AuditLog.resource_type == "conversation",
             AuditLog.details["run_id"].as_string().in_(run_ids),
+            # Older audit records did not always include a message id.
+            (AuditLog.details["message_id"].astext.is_(None) |
+             AuditLog.details["message_id"].astext.in_(select(Message.id).where(
+                 Message.batch_id == batch_id, Message.direction == "outbound", Message.status == "sent",
+             ))),
         )).all()
         rejected_events = db.scalars(select(AuditLog).where(
             AuditLog.batch_id == batch_id, AuditLog.action_type == "reject_reply_draft",

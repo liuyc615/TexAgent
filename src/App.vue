@@ -551,16 +551,18 @@ async function confirmSend() {
       ? await backendApi.sendHumanReply(item.id, sendActionId.value, item.currentMessageVersion, modalText.value, selectedCitations.value)
       : await backendApi.sendReply(item.runId, sendActionId.value, item.currentMessageVersion, item.draftVersion, modalText.value, selectedCitations.value)
     const sent = rounds.value.find(message => message.trace.run_id === result.run_id)
-    if (sent) { sent.trace.state = 'succeeded'; loadRunTrace(sent.trace, true) }
+    const delivered = result.outbound_status === 'sent'
+    if (sent) { sent.trace.state = delivered ? 'succeeded' : result.outbound_status === 'unknown' ? 'waiting_review' : 'failed'; loadRunTrace(sent.trace, true) }
     item.ownerMode = result.owner_mode || item.ownerMode
     item.currentMessageVersion = result.current_message_version || item.currentMessageVersion
-    item.status = 'waiting_customer'
-    addTrace(item, 'human_confirm_send', 'succeeded', '客服确认模拟发送')
+    item.status = delivered ? 'waiting_customer' : 'pending_agent'
+    addTrace(item, 'human_confirm_send', delivered ? 'succeeded' : 'failed', '客服确认模拟发送')
     item.replyDraft = ''
     replyInput.value = ''
     sendActionId.value = null
     modal.value = ''
-    toast('Mock 收件箱已记录这条回复')
+    toast(delivered ? 'Mock 收件箱已记录这条回复' : result.outbound_status === 'unknown'
+      ? '发送结果待核对，请勿重复发送' : '发送失败，请核对后重试原消息')
     await syncOutbound(item)
   } catch (error) { toast('后端发送未完成：' + error.message) }
   finally { sendingReply.value = false }
@@ -827,7 +829,7 @@ refreshBackendState()
                         <button class="text-button primary" @click="resolveDelivery(current, message, 'sent')">核实已送达</button>
                         <button class="text-button warning" @click="resolveDelivery(current, message, 'failed')">核实未送达</button>
                       </template>
-                      <button v-if="message.status === 'failed' && message.auto && current.ownerMode === 'ai' && current.status !== 'closed' && current.messages.at(-1) === message"
+                      <button v-if="message.status === 'failed' && (message.auto ? current.ownerMode === 'ai' : current.ownerMode !== 'ai') && current.status !== 'closed' && current.messages.at(-1) === message"
                         class="text-button primary" @click="resolveDelivery(current, message, 'retry')">核对并重试原消息</button>
                     </div>
                     <details v-for="c in message.citations" :key="c.citation_id" class="message-citation">
