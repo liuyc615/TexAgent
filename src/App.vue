@@ -20,6 +20,7 @@ import { conversationQueueStatus } from './conversationStatus.js'
 import TracePanel from './TracePanel.vue'
 import { formatDuration, presentTrace, traceNodeLabel, traceOutcome } from './tracePresentation.js'
 import { presentCost } from './costPresentation.js'
+import CostBreakdown from './CostBreakdown.vue'
 import { useNotifications } from './notifications.js'
 
 const me = viewer.value
@@ -901,6 +902,10 @@ refreshBackendState()
           </div>
         </div></div></header>
       <div class="demo-banner"><strong>AI 生成的模拟数据</strong><span>批次 {{ template.template_id }} · 北京时间 {{ timeLabel() }} · 人工操作写入本地演示后端</span><span>{{ backendReady ? 'FastAPI 已连接' : '正在连接' }} · 无真实客户或渠道连接</span></div>
+
+      <div v-if="activeView === 'analytics' && isManager && !failure && backendReady" class="page-content cost-breakdown-wrap">
+        <CostBreakdown :costs="rollingBudget" :config="backendAIConfig" />
+      </div>
 
       <div v-if="failure" class="page-content" role="alert">{{ failure }} <button class="button button-secondary" @click="refreshBackendState">重新加载</button></div>
       <div v-else-if="!backendReady" class="page-content">正在读取工作台…</div>

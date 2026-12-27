@@ -1,5 +1,6 @@
 from collections import Counter, defaultdict
 from datetime import date, datetime, time, timedelta
+from decimal import Decimal
 from zoneinfo import ZoneInfo
 from uuid import UUID
 from typing import Literal
@@ -642,15 +643,53 @@ def costs(batch_id: UUID, actor: Actor = Depends(require("cost:read")),
     data = overview(batch_id, from_time=None, to_time=None, actor=actor, db=db)
     metrics = data["metrics"]
     estimated = float(metrics.get("estimated_cost_cny", 0))
-    # No supplier invoice is stored in the demo schema. Live estimates therefore
-    # remain pending reconciliation, while Mock runs have no external cost.
-    pending = estimated if actor.batch.mode == "live" else 0.0
+    runs = db.scalars(select(AiRun).where(AiRun.batch_id == batch_id)).all()
+    model_call_count = priced_call_count = usage_unknown_call_count = pricing_unconfigured_call_count = 0
+    cached_input_tokens = 0
+    input_cost_cny = cached_input_cost_cny = output_cost_cny = Decimal(0)
+    for run in runs:
+        metadata = run.model_metadata or {}
+        for call in metadata.get("calls", []):
+            if not call.get("attempted"):
+                continue
+            model_call_count += 1
+            if not call.get("usage_known"):
+                usage_unknown_call_count += 1
+                continue
+            call_input = max(0, int(call.get("input_tokens") or 0))
+            call_cached = min(call_input, max(0, int(call.get("cached_input_tokens") or 0)))
+            call_output = max(0, int(call.get("output_tokens") or 0))
+            cached_input_tokens += call_cached
+            prices = call.get("price_snapshot") or {}
+            input_price = prices.get("input_cny_per_million")
+            cached_price = prices.get("cached_input_cny_per_million")
+            output_price = prices.get("output_cny_per_million")
+            if input_price is None or output_price is None or (call_cached and cached_price is None):
+                pricing_unconfigured_call_count += 1
+                continue
+            input_cost_cny += Decimal(call_input - call_cached) * Decimal(str(input_price)) / Decimal(1_000_000)
+            cached_input_cost_cny += Decimal(call_cached) * Decimal(str(cached_price or 0)) / Decimal(1_000_000)
+            output_cost_cny += Decimal(call_output) * Decimal(str(output_price)) / Decimal(1_000_000)
+            priced_call_count += 1
+    # The batch mode can differ from the mode of historical calls in that batch.
+    # Until supplier invoices are stored, any externally attempted call remains pending.
+    pending = estimated if model_call_count else 0.0
     return {
         "estimated_cny": estimated,
         "billed_cny": None,
         "pending_reconciliation_cny": pending,
         "mode": actor.batch.mode,
         "currency": "CNY",
+        "input_tokens": int(metrics.get("input_tokens", 0)),
+        "cached_input_tokens": cached_input_tokens,
+        "output_tokens": int(metrics.get("output_tokens", 0)),
+        "model_call_count": model_call_count,
+        "priced_call_count": priced_call_count,
+        "usage_unknown_call_count": usage_unknown_call_count,
+        "pricing_unconfigured_call_count": pricing_unconfigured_call_count,
+        "input_cost_cny": str(input_cost_cny),
+        "cached_input_cost_cny": str(cached_input_cost_cny),
+        "output_cost_cny": str(output_cost_cny),
         "cost_is_complete": metrics.get("cost_is_complete", True),
         "unpriced_call_count": metrics.get("unpriced_call_count", 0),
         "legacy_usd_call_count": metrics.get("legacy_usd_call_count", 0),
