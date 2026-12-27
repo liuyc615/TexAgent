@@ -50,6 +50,7 @@ class Settings(BaseSettings):
     embedding_model: str = "BAAI/bge-small-zh-v1.5"
     embedding_model_path: str | None = None
     knowledge_top_k: int = Field(default=5, ge=1, le=10)
+    knowledge_min_lexical_score: float = Field(default=0.1, ge=0, le=1, allow_inf_nan=False)
     reranker_mode: str = Field(default="off", pattern="^(off|local)$")
     reranker_model_path: str | None = None
     reranker_top_n: int = Field(default=20, ge=10)

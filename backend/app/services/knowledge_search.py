@@ -83,6 +83,7 @@ class SearchResult:
     fingerprint: str | None = None
     elapsed_ms: float = 0
     candidates: list[Candidate] = field(default_factory=list)
+    min_lexical_score: float = 0.0
 
     @property
     def hits(self) -> list[Candidate]:
@@ -98,6 +99,7 @@ class SearchResult:
     def trace(self) -> dict:
         return {
             **self.summary(), "candidate_count": len(self.candidates),
+            "min_lexical_score": self.min_lexical_score,
             "returned_count": len(self.hits), "rerank_ms": self.elapsed_ms,
             "reranker_fingerprint": self.fingerprint, "error_code": self.error,
             "candidates": [
@@ -161,7 +163,8 @@ def search(
     color_code: str | None = None,
 ) -> SearchResult:
     """The caller authorizes the batch and scope. Each call searches one visibility only."""
-    result = SearchResult(settings.knowledge_top_k if top_k is None else top_k)
+    result = SearchResult(settings.knowledge_top_k if top_k is None else top_k,
+                          min_lexical_score=settings.knowledge_min_lexical_score)
     clock = getattr(batch, "clock_now", batch.initial_time)
     # Keep the full version body off the wire for documents with many chunks.
     stmt = select(
@@ -198,7 +201,11 @@ def search(
         text = _normalize(candidate.passage)
         candidate.lexical = sum(term in text for term in terms) / max(1, len(terms))
         rows.append(candidate)
-    lexical = sorted((c for c in rows if c.lexical), key=lambda c: c.lexical, reverse=True)
+    # Bigram coverage admits incidental overlap in long, mixed-intent prompts.
+    # Require a modest fraction of query terms before keyword retrieval can
+    # present a passage as evidence. Hybrid vector ranking retains its own branch.
+    lexical = sorted((c for c in rows if c.lexical >= settings.knowledge_min_lexical_score),
+                     key=lambda c: c.lexical, reverse=True)
     result.candidates = lexical[:RECALL_LIMIT]
     if not rows or settings.embedding_mode != "local":
         return result

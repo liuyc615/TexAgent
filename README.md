@@ -19,7 +19,7 @@ TexAgent 是面向纺织行业的智能客服 Agent 演示项目，名称取自 
 
 客服和管理层可在“知识库 → 知识试搜”选择客户消息、检索范围和本次 Top K，查看命中片段、来源位置、分数及重排状态。试搜不会生成或发送回复。
 
-最终 Top K 由 `backend/.env` 中的 `KNOWLEDGE_TOP_K` 控制，默认 5，可设 1～10。混合检索与本地 Reranker 的启用步骤见[后端说明](backend/README.md)，切片规则和接口见[知识库实现设计](设计/15-知识库实现设计.md)。
+最终 Top K 由 `backend/.env` 中的 `KNOWLEDGE_TOP_K` 控制，默认 5，可设 1～10。关键词候选最低覆盖率由 `KNOWLEDGE_MIN_LEXICAL_SCORE` 控制，默认 0.1，低于阈值的词项候选不作为证据。混合检索与本地 Reranker 的启用步骤见[后端说明](backend/README.md)，切片规则和接口见[知识库实现设计](设计/15-知识库实现设计.md)。
 
 ## P7 账号与权限
 

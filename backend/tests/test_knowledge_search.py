@@ -55,6 +55,29 @@ class KnowledgeTests(unittest.TestCase):
         for value in (0, 11, "invalid"):
             with self.assertRaises(ValidationError):
                 Settings(_env_file=None, knowledge_top_k=value)
+        for value in (-0.01, 1.01, float("nan")):
+            with self.assertRaises(ValidationError):
+                Settings(_env_file=None, knowledge_min_lexical_score=value)
+
+    def test_keyword_floor_removes_incidental_overlap_and_keeps_grounded_match(self):
+        self.config.embedding_mode = "mock"
+        self.config.reranker_mode = "off"
+        self.config.knowledge_min_lexical_score = 0.1
+        self.rows = [
+            (SimpleNamespace(id="K01@1", version=1, body="色差 留样 同一光源 对比图 复核",
+                             product_id=None, embedding_model=self.config.embedding_model),
+             SimpleNamespace(id="K01", title="色差处理 SOP")),
+            (SimpleNamespace(id="K18@1", version=1, body="复核报价时核对价格",
+                             product_id=None, embedding_model=self.config.embedding_model),
+             SimpleNamespace(id="K18", title="报价核对")),
+        ]
+        result = search(
+            self.db, self.batch, "我想咨询面料的色差问题，请问需要提供什么资料？ 同一光源 对比图 留样复核",
+            None, self.config,
+        )
+        self.assertEqual([item.ref for item in result.hits], ["K01@1"])
+        self.assertEqual(result.trace()["min_lexical_score"], 0.1)
+        self.assertEqual(result.summary()["reason_code"], None)
 
     def test_rerank_before_limit_and_stable_ties(self):
         with patch("app.services.knowledge_reranker._predict",
