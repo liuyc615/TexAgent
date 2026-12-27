@@ -8401,6 +8401,45 @@
             ],
             "title": "Normal Hours"
           },
+          "intent_confidence": {
+            "anyOf": [
+              {
+                "type": "number",
+                "maximum": 1.0,
+                "minimum": 0.8
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Intent Confidence"
+          },
+          "stock_max_age_minutes": {
+            "anyOf": [
+              {
+                "type": "integer",
+                "maximum": 30.0,
+                "minimum": 1.0
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Stock Max Age Minutes"
+          },
+          "knowledge_min_lexical_score": {
+            "anyOf": [
+              {
+                "type": "number",
+                "maximum": 1.0,
+                "exclusiveMinimum": 0.0
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Knowledge Min Lexical Score"
+          },
           "suggest_only": {
             "anyOf": [
               {

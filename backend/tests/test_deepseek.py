@@ -369,6 +369,8 @@ class WorkflowTests(unittest.TestCase):
         result = self.execute(configuration=settings(deepseek_enable_understanding=True), predicted_intent=intent("greeting", confidence=0.2))
         self.assertEqual(result["intent"], "spec")
         self.assertEqual(result["llm_calls"][0]["error_code"], "LOW_CONFIDENCE")
+        self.assertEqual(result["route"], "review")
+        self.assertEqual(len(result["llm_calls"]), 1)
 
     def test_bad_generated_replies_fall_back_and_keep_token_usage(self):
         for body, refs, error in (

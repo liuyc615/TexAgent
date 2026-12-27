@@ -128,6 +128,26 @@ class DeepSeekDatabaseTests(unittest.TestCase):
         self.assertEqual(sorted(r["scores"]["safety"] for r in reviews[:2]), [0, 1])
         self.assertFalse(self.requests)
 
+    def test_thresholds_are_versioned_and_shared_by_preview_and_workflow(self):
+        batch_id = self.manager.get("/api/v1/demo-batches/current").json()["batch_id"]
+        row = self.db.get(DemoBatch, batch_id)
+        prefix = f"/api/v1/batches/{batch_id}"
+        payload = {"action_id": str(uuid4()), "expected_version": row.policy["version"],
+                   "stock_max_age_minutes": 5, "intent_confidence": 0.95, "knowledge_min_lexical_score": 1,
+                   "auto_paused": True}
+        for key, invalid in [("stock_max_age_minutes", 31), ("intent_confidence", 0.5), ("knowledge_min_lexical_score", 0)]:
+            self.assertEqual(self.manager.post(prefix + "/workspace", json={**payload, key: invalid}).status_code, 422)
+        saved = self.manager.post(prefix + "/workspace", json=payload)
+        self.assertEqual(saved.status_code, 200, saved.text)
+        self.assertEqual(saved.json()["workspace"]["stock_max_age_minutes"], 5)
+        stale = self.manager.post(prefix + "/workspace", json={**payload, "action_id": str(uuid4())})
+        self.assertEqual(stale.status_code, 409)
+        preview = self.manager.post("/api/v1/ai/preview", json={"message": "你好"}).json()
+        self.assertEqual(preview["policy_reason"], "AUTO_PAUSED")
+        self.assertEqual(preview["policy_version"], payload["expected_version"] + 1)
+        spec = self.manager.post("/api/v1/ai/preview", json={"message": "JX-220 门幅 abcdefgh"}).json()
+        self.assertFalse(any(item.get("reference") for item in spec["evidence"]))
+
     def test_ai_preview_is_mock_only_and_does_not_persist_business_records(self):
         batch_id = self.manager.get("/api/v1/demo-batches/current").json()["batch_id"]
         self.assertEqual(self.client.post("/api/v1/ai/preview", json={"message": "你好"}).status_code, 403)

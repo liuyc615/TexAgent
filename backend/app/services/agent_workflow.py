@@ -222,7 +222,7 @@ def build_workflow(db: Session, *, force_mock: bool = False):
             if isinstance(llm.value, IntentPrediction):
                 candidate = llm.value
                 proposed = candidate.entities.model_dump(exclude_none=True)
-                if candidate.confidence < 0.8:
+                if candidate.confidence < _batch_policy(state["batch"]).get("intent_confidence", 0.8):
                     llm.status, llm.error_code = "rejected", "LOW_CONFIDENCE"
                 elif any(value != entities.get(key) for key, value in proposed.items()):
                     llm.status, llm.error_code = "rejected", "UNGROUNDED_ENTITY"
@@ -333,7 +333,7 @@ def build_workflow(db: Session, *, force_mock: bool = False):
                     InventorySnapshot.product_id == entities["product_id"],
                     InventorySnapshot.color_code == entities["color_code"],
                 ).order_by(InventorySnapshot.updated_at.desc()).limit(1))
-                max_age = int(batch.configuration.get("policy", {}).get("stock_max_age_minutes", 30))
+                max_age = _batch_policy(batch).get("stock_max_age_minutes", 30)
                 if row is None:
                     result: dict[str, object] = {"kind": "stock", "status": "not_found"}
                 elif batch.configuration.get("evaluation_fault") == "stock_timeout":
@@ -364,7 +364,7 @@ def build_workflow(db: Session, *, force_mock: bool = False):
                                color_code=entities.get("color_code"))
                 knowledge_trace = found.trace()
                 knowledge_trace["search_ms"] = round((time.perf_counter() - search_started) * 1000, 2)
-                knowledge_trace["vector_requested"] = get_settings().embedding_mode == "local"
+                knowledge_trace["vector_requested"] = search_settings.embedding_mode == "local"
                 if state["intent"] == "spec" and product_id:
                     spec_check = specifications.assess(found, product_id, message.content)
                     knowledge_trace.update({k: spec_check[k] for k in (
@@ -578,7 +578,11 @@ def build_workflow(db: Session, *, force_mock: bool = False):
         calls = list(state.get("llm_calls", []))
         llm = None
         settings = get_settings()
-        if calls and calls[-1]["status"] == "fallback":
+        if calls and calls[-1].get("error_code") == "LOW_CONFIDENCE":
+            reason = "LOW_CONFIDENCE"
+            if route_name not in {"handoff", "human_only"}:
+                route_name = "review"
+        elif calls and calls[-1]["status"] == "fallback":
             reason = "MODEL_FALLBACK"
             if route_name not in {"handoff", "human_only"}:
                 route_name = "review"
@@ -644,6 +648,20 @@ def build_workflow(db: Session, *, force_mock: bool = False):
     return graph.compile()
 
 
+def policy_block(route: str, intent: str, policy: dict, initial_version: int | None) -> str | None:
+    if route not in {"auto", "clarify"}:
+        return None
+    if policy.get("auto_paused"):
+        return "AUTO_PAUSED"
+    if initial_version != policy.get("version"):
+        return "POLICY_CHANGED"
+    if policy.get("suggest_only"):
+        return "SUGGEST_ONLY"
+    if intent not in policy.get("auto_intents", []):
+        return "INTENT_NOT_ENABLED"
+    return None
+
+
 def run_message(db: Session, batch: DemoBatch, message: Message, conversation: Conversation) -> AiRun:
     existing = db.scalar(select(AiRun).where(AiRun.batch_id == batch.id, AiRun.message_id == message.id))
     if existing:
@@ -692,16 +710,7 @@ def run_message(db: Session, batch: DemoBatch, message: Message, conversation: C
             raise HTTPException(409, {"code": "BATCH_CHANGED", "message": "批次已冻结，请刷新页面"})
     route_name = result["route"]
     policy = _batch_policy(batch)
-    policy_reason = None
-    if route_name in {"auto", "clarify"}:
-        if policy.get("auto_paused"):
-            policy_reason = "AUTO_PAUSED"
-        elif initial_policy.get("version") != policy.get("version"):
-            policy_reason = "POLICY_CHANGED"
-        elif policy.get("suggest_only"):
-            policy_reason = "SUGGEST_ONLY"
-        elif result["intent"] not in policy.get("auto_intents", []):
-            policy_reason = "INTENT_NOT_ENABLED"
+    policy_reason = policy_block(route_name, result["intent"], policy, initial_policy.get("version"))
     if policy_reason:
         state_route = route_name
         route_name = "review"

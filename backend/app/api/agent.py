@@ -9,7 +9,8 @@ from sqlalchemy.orm import Session
 from app.core.config import get_settings
 from app.db.models import AuditLog, Conversation, AiRun, Message, TraceEvent, KnowledgeCitation, KnowledgeVersion, MessageKnowledgeRef
 from app.db.session import get_db
-from app.services.agent_workflow import build_workflow, run_message
+from app.services.agent_workflow import build_workflow, policy_block, run_message
+from app.services.deepseek import PROMPT_VERSION
 from app.dependencies.auth import Actor, require
 from app.services.authorization import conversation_filter, conversation_for, visible_run, trace_summary
 from app.services.citations import describe, source_entities
@@ -25,6 +26,9 @@ def ai_config() -> dict:
     has_key = bool(settings.deepseek_api_key.get_secret_value().strip())
     return {
         "ai_mode": settings.ai_mode,
+        "prompt_version": PROMPT_VERSION if settings.ai_mode == "live" else "mock-rules-v1",
+        "knowledge_min_lexical_score": settings.knowledge_min_lexical_score,
+        "knowledge_top_k": settings.knowledge_top_k,
         "provider": "deepseek" if settings.ai_mode == "live" else "mock",
         "model": settings.deepseek_model if settings.ai_mode == "live" else None,
         "has_api_key": has_key,
@@ -64,29 +68,21 @@ def ai_preview(body: AIPreviewRequest, actor: Actor = Depends(require("config:wr
     }
     result = build_workflow(db, force_mock=True).invoke(state)
     policy = batch.policy or {}
-    policy_reason = None
-    if result["route"] in {"auto", "clarify"}:
-        if policy.get("auto_paused"):
-            policy_reason = "AUTO_PAUSED"
-        elif policy.get("suggest_only"):
-            policy_reason = "SUGGEST_ONLY"
-        elif result["intent"] not in policy.get("auto_intents", []):
-            policy_reason = "INTENT_NOT_ENABLED"
+    policy_reason = policy_block(result["route"], result["intent"], policy, policy.get("version"))
     if policy_reason:
         result["route"] = "review"
         result["risk_level"] = "medium"
     evidence = [
         {key: item[key] for key in ("kind", "status", "reference", "title", "source", "rank") if key in item}
         for item in result.get("evidence", [])
-        if item.get("visibility") != "internal"
-        and (item.get("kind") != "knowledge" or item.get("visibility", "customer") == "customer")
+        if item.get("visibility") != "internal" and item.get("kind") != "order"
     ]
     return {
         "preview": True, "mode": "mock", "persisted": False,
         "intent": result["intent"], "additional_intents": result.get("additional_intents", []),
         "entities": result.get("entities", {}), "route": result["route"],
         "risk_level": result.get("risk_level"), "reply_draft": result.get("reply_draft"),
-        "policy_reason": policy_reason, "evidence": evidence,
+        "policy_version": policy["version"], "policy_reason": policy_reason, "evidence": evidence,
     }
 
 

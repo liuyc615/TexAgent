@@ -346,6 +346,9 @@ class WorkspaceChange(StrictRequest):
     advance_minutes: int = Field(default=0, ge=0, le=43200)
     high_hours: int | None = Field(default=None, ge=1, le=720)
     normal_hours: int | None = Field(default=None, ge=1, le=720)
+    intent_confidence: float | None = Field(default=None, ge=0.8, le=1, allow_inf_nan=False)
+    stock_max_age_minutes: int | None = Field(default=None, ge=1, le=30)
+    knowledge_min_lexical_score: float | None = Field(default=None, gt=0, le=1, allow_inf_nan=False)
     suggest_only: bool | None = None
     auto_paused: bool | None = None
     auto_intents: list[Literal["stock", "spec", "greeting", "order"]] | None = None

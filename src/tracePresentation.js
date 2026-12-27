@@ -39,7 +39,8 @@ export const intents = {
 }
 const tools = { stock: '库存', knowledge: '知识库', customer: '客户资料', order: '订单' }
 const fields = { product_id: '型号', color_code: '色号', order_id: '订单号' }
-const reasons = {
+export const reasons = {
+  LOW_CONFIDENCE: '意图置信度低于策略门槛，需人工复核',
   STOCK_STALE: '库存快照已过期', STOCK_NOT_FOUND: '未匹配到库存', KNOWLEDGE_NOT_FOUND: '未找到可用知识',
   STOCK_STALE_REVIEW: '需客服核实最新库存', MODEL_FALLBACK: '模型未被采用，已回退到规则草稿',
   MODEL_REVIEW: '模型草稿须人工审核',
@@ -52,7 +53,7 @@ const reasons = {
   AUTO_PAUSED: '管理层已暂停自动回复', SUGGEST_ONLY: '当前仅生成建议，不自动发送',
   INTENT_NOT_ENABLED: '该意图未启用自动回复',
 }
-const risks = { low: '低风险', medium: '中风险', high: '高风险' }
+export const risks = { low: '低风险', medium: '中风险', high: '高风险' }
 const join = (values) => values.filter(Boolean).join(' · ')
 const validTime = (value) => Number.isFinite(value) && value >= 0
 

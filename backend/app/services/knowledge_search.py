@@ -163,8 +163,9 @@ def search(
     color_code: str | None = None,
 ) -> SearchResult:
     """The caller authorizes the batch and scope. Each call searches one visibility only."""
+    threshold = getattr(batch, "policy", {}).get("knowledge_min_lexical_score", settings.knowledge_min_lexical_score)
     result = SearchResult(settings.knowledge_top_k if top_k is None else top_k,
-                          min_lexical_score=settings.knowledge_min_lexical_score)
+                          min_lexical_score=threshold)
     clock = getattr(batch, "clock_now", batch.initial_time)
     # Keep the full version body off the wire for documents with many chunks.
     stmt = select(
@@ -204,7 +205,7 @@ def search(
     # Bigram coverage admits incidental overlap in long, mixed-intent prompts.
     # Require a modest fraction of query terms before keyword retrieval can
     # present a passage as evidence. Hybrid vector ranking retains its own branch.
-    lexical = sorted((c for c in rows if c.lexical >= settings.knowledge_min_lexical_score),
+    lexical = sorted((c for c in rows if c.lexical >= threshold),
                      key=lambda c: c.lexical, reverse=True)
     result.candidates = lexical[:RECALL_LIMIT]
     if not rows or settings.embedding_mode != "local":

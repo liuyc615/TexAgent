@@ -831,6 +831,8 @@ def update_workspace(batch_id: UUID, body: WorkspaceChange, actor: Actor = Depen
                      db: Session = Depends(get_db)) -> dict:
     batch = actor.batch
     db.refresh(batch, with_for_update=True)
+    if batch.status != "active":
+        raise HTTPException(409, {"code": "BATCH_CHANGED", "message": "批次已冻结，请刷新工作台"})
     previous = batch.policy
     if _action(actor, db, "workspace", body.action_id, body.model_dump()):
         return {"workspace": previous, "clock_now": batch.clock_now, "duplicate": True}
@@ -929,7 +931,7 @@ def retry_delivery(batch_id: UUID, message_id: str, body: RetryDeliveryRequest,
             InventorySnapshot.color_code == run.entities.get("color_code"),
         ).order_by(InventorySnapshot.updated_at.desc()).limit(1))
         if (not snapshot or snapshot.updated_at < actor.batch.clock_now - timedelta(
-                minutes=int(actor.batch.configuration.get("policy", {}).get("stock_max_age_minutes", 30)))
+                minutes=actor.batch.policy["stock_max_age_minutes"])
                 or not any(ref.endswith(snapshot.updated_at.isoformat()) for ref in run.evidence_refs)):
             raise HTTPException(409, {"code": "STOCK_STALE", "message": "库存已变化或过期，请重新核实"})
     message.status = simulated_status(actor.batch)
