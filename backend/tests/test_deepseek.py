@@ -22,6 +22,7 @@ from app.services.deepseek import DeepSeekClient, IntentPrediction, ReplyPredict
 def settings(**overrides):
     values = {
         "deepseek_message_budget_cny": "0.1",
+        "deepseek_rolling_budget_cny": "10",
         "deepseek_input_cny_per_million": "2",
         "deepseek_cached_input_cny_per_million": "0.04",
         "deepseek_output_cny_per_million": "8",
@@ -456,7 +457,15 @@ class WorkflowTests(unittest.TestCase):
         self.assertTrue(result["generated_replies_require_review"])
         self.assertTrue(result["budget_configured"])
         self.assertEqual(result["message_budget_cny"], "0.1")
+        self.assertEqual(result["rolling_budget_cny"], "10")
+        self.assertEqual(result["rolling_budget_days"], 30)
         self.assertNotIn("offline-test-secret", json.dumps(result))
+
+    def test_live_config_requires_rolling_budget(self):
+        with patch("app.api.agent.get_settings", return_value=settings(deepseek_rolling_budget_cny=None)):
+            result = ai_config()
+        self.assertFalse(result["budget_configured"])
+        self.assertIsNone(result["rolling_budget_cny"])
 
 
 if __name__ == "__main__":

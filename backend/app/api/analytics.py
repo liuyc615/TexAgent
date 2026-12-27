@@ -636,6 +636,9 @@ def overview(
 @router.get("/batches/{batch_id}/costs", summary="查询成本汇总，仅管理层可访问")
 def costs(batch_id: UUID, actor: Actor = Depends(require("cost:read")),
           db: Session = Depends(get_db)) -> dict:
+    from app.core.config import get_settings
+    from app.services.model_budget import snapshot
+
     data = overview(batch_id, from_time=None, to_time=None, actor=actor, db=db)
     metrics = data["metrics"]
     estimated = float(metrics.get("estimated_cost_cny", 0))
@@ -651,6 +654,7 @@ def costs(batch_id: UUID, actor: Actor = Depends(require("cost:read")),
         "cost_is_complete": metrics.get("cost_is_complete", True),
         "unpriced_call_count": metrics.get("unpriced_call_count", 0),
         "legacy_usd_call_count": metrics.get("legacy_usd_call_count", 0),
+        **snapshot(get_settings().deepseek_rolling_budget_cny),
     }
 
 

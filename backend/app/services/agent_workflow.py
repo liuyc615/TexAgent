@@ -45,6 +45,8 @@ class WorkflowState(TypedDict):
     reply_draft: NotRequired[str | None]
     deadline: NotRequired[float]
     llm_calls: NotRequired[list[dict[str, object]]]
+    live_budget_remaining: NotRequired[Decimal]
+    live_budget_block_reason: NotRequired[str | None]
 
 
 STOCK_TERMS = ("库存", "现货", "可用量", "还有多少", "还有货", "还有吗", "有货吗", "有货没有", "有多少", "几米", "有没有货", "余量", "剩多少", "可供数量", "inventory", "in stock", "available stock")
@@ -218,7 +220,8 @@ def build_workflow(db: Session, *, force_mock: bool = False):
         settings = get_settings()
         deadline = started + settings.deepseek_timeout_seconds
         if not force_mock and settings.ai_mode == "live" and settings.deepseek_enable_understanding:
-            llm = deepseek_understand(text, entities, deadline=deadline, budget_remaining=settings.deepseek_message_budget_cny)
+            llm = deepseek_understand(text, entities, deadline=deadline,
+                                      budget_remaining=state.get("live_budget_remaining", settings.deepseek_message_budget_cny))
             if isinstance(llm.value, IntentPrediction):
                 candidate = llm.value
                 proposed = candidate.entities.model_dump(exclude_none=True)
@@ -593,7 +596,7 @@ def build_workflow(db: Session, *, force_mock: bool = False):
         ):
             llm = deepseek_compose(
                 deadline=state["deadline"],
-                budget_remaining=(settings.deepseek_message_budget_cny - sum(
+                budget_remaining=(state.get("live_budget_remaining", settings.deepseek_message_budget_cny) - sum(
                     (Decimal(str(c["budget_reserved_cny"])) for c in calls
                      if c.get("budget_reserved_cny") is not None), Decimal(0))
                     if settings.deepseek_message_budget_cny is not None else None),
@@ -681,6 +684,16 @@ def run_message(db: Session, batch: DemoBatch, message: Message, conversation: C
     message = locked_message
     run_id = f"AR-{uuid4().hex[:16]}"
     trace_id = f"TR-{uuid4().hex[:16]}"
+    settings = get_settings()
+    live_budget = settings.deepseek_message_budget_cny
+    budget_block_reason = None
+    budget_reserved = Decimal(0)
+    if settings.ai_mode == "live":
+        from app.services.model_budget import reserve
+        budget_reserved, budget_block_reason = reserve(
+            run_id, settings.deepseek_message_budget_cny, settings.deepseek_rolling_budget_cny,
+        )
+        live_budget = budget_reserved
     started = time.perf_counter()
     state: WorkflowState = {
         "batch": batch,
@@ -697,6 +710,8 @@ def run_message(db: Session, batch: DemoBatch, message: Message, conversation: C
         "evidence": [],
         "trace_events": [],
         "llm_calls": [],
+        "live_budget_remaining": live_budget,
+        "live_budget_block_reason": budget_block_reason,
     }
     initial_policy = _batch_policy(batch)
     result = build_workflow(db).invoke(state)
@@ -750,7 +765,10 @@ def run_message(db: Session, batch: DemoBatch, message: Message, conversation: C
         estimated_cost_cny=(None if usage_summary["metadata"]["cost_status"] == "incomplete"
                             and not any(call.get("estimated_cost_cny") is not None for call in result.get("llm_calls", []) if call.get("attempted"))
                             else usage_summary["estimated_cost"]),
-        model_metadata={**usage_summary["metadata"], "policy_version": policy.get("version"), "copilot_mode": conversation.owner_mode == "human_copilot"},
+        model_metadata={**usage_summary["metadata"], "policy_version": policy.get("version"),
+                        "copilot_mode": conversation.owner_mode == "human_copilot",
+                        "rolling_budget_reserved_cny": str(budget_reserved),
+                        "rolling_budget_block_reason": budget_block_reason},
         duration_ms=0,  # Finalized after the optional simulated outbound write.
     )
     db.add(run)
@@ -830,6 +848,9 @@ def run_message(db: Session, batch: DemoBatch, message: Message, conversation: C
     run.duration_ms = max(0, round((time.perf_counter() - started) * 1000))
     db.commit()
     db.refresh(run)
+    if settings.ai_mode == "live" and budget_reserved > 0:
+        from app.services.model_budget import finalize
+        finalize(run.id, usage_summary["metadata"]["calls"])
     return run
 
 

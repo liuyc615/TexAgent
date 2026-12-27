@@ -37,7 +37,10 @@ def ai_config() -> dict:
         "understanding_enabled": settings.deepseek_enable_understanding,
         "timeout_seconds": settings.deepseek_timeout_seconds,
         "message_budget_cny": (str(settings.deepseek_message_budget_cny) if settings.deepseek_message_budget_cny is not None else None),
+        "rolling_budget_cny": (str(settings.deepseek_rolling_budget_cny) if settings.deepseek_rolling_budget_cny is not None else None),
+        "rolling_budget_days": 30,
         "budget_configured": settings.deepseek_message_budget_cny is not None
+                             and settings.deepseek_rolling_budget_cny is not None
                              and settings.deepseek_input_cny_per_million is not None
                              and settings.deepseek_output_cny_per_million is not None,
         "generated_replies_require_review": True,

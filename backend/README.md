@@ -48,13 +48,14 @@ DEEPSEEK_INPUT_CNY_PER_MILLION=2
 DEEPSEEK_CACHED_INPUT_CNY_PER_MILLION=0.04
 DEEPSEEK_OUTPUT_CNY_PER_MILLION=8
 DEEPSEEK_MESSAGE_BUDGET_CNY=0.02
+DEEPSEEK_ROLLING_BUDGET_CNY=5
 ```
 
 数据库需在 `backend` 目录执行 `uv run alembic upgrade head` 升级至当前迁移头。配置查询接口为 `GET /api/v1/ai/config`，只返回脱敏状态，不验证真实网络连通性，也不产生模型费用。
 
 默认只在回复生成节点调用模型，生成草稿及其失败回退都要求客服确认。问候、库存与澄清继续按规则处理，人工或待接管会话跳过模型。客服接管后默认进入 `human_copilot`，AI 只生成内部辅助建议，不自动发送、不查询库存、不创建工单。客服可通过 copilot 接口关闭辅助，切换到 `human`，此时客户消息只记录并等待客服处理。业务批次仍使用 `mode=mock` 和合成数据。模型切换后须提交新消息，旧消息继续复用已有 Run。
 
-DeepSeek Live 必须配置 `DEEPSEEK_MESSAGE_BUDGET_CNY`、人民币输入、缓存输入和输出单价。按 UTF-8 请求体字节数及最大输出 token 数保守预留费用，每条客户消息内的理解调用、生成调用和一次重试共用预算。预留不足、单价不完整或预算缺失时不会发出请求，草稿回退到规则并进入人工审核。当前限制是每条客户消息的预算，不是跨批次或自然日的全局支出上限。Mock 不需要这项配置。
+DeepSeek Live 必须配置 `DEEPSEEK_MESSAGE_BUDGET_CNY`、`DEEPSEEK_ROLLING_BUDGET_CNY`、人民币输入、缓存输入和输出单价。按 UTF-8 请求体字节数及最大输出 token 数保守预留费用，每条客户消息内的理解调用、生成调用和一次重试共用预算。应用会跨全部批次和用户维护滚动 30 天总额，并在 PostgreSQL 事务锁下原子预留，防止并发请求一起超过上限。每轮先预留单条消息上限，完成后按已知费用回填，未调用模型时退回全部预留；费用未知时保留预留金额。累计预算不足、单价不完整或预算缺失时不会发出请求，草稿回退到规则并进入人工审核。Mock 不需要这项配置。成本接口会额外返回滚动预算状态、已用和剩余额度。
 
 每轮理解、生成共用 `DEEPSEEK_TIMEOUT_SECONDS` 的剩余请求时间。网络临时错误、部分 5xx、空白或结构无效时，在时限内最多追加一次请求，可能产生额外费用。凭据、余额和限流错误直接转审核。每次尝试独立生成 call_id 并保存阶段、用量、单价和结果，重复用量按 call_id 去重。Trace 保留各次耗时与错误类别。
 

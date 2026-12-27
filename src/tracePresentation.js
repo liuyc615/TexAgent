@@ -46,7 +46,7 @@ export const reasons = {
   MODEL_REVIEW: '模型草稿须人工审核',
   IMPORTED_KNOWLEDGE_REVIEW: '导入的知识需要客服复核', DEGRADED: '检索降级，需人工复核',
   NO_EVIDENCE: '未找到适用的知识依据',
-  BUDGET_NOT_CONFIGURED: '单条消息费用预算未配置，未调用云端模型',
+  BUDGET_NOT_CONFIGURED: '单条消息或滚动 30 天费用预算未配置，未调用云端模型',
   BUDGET_PRICE_UNCONFIGURED: '人民币模型单价未配置，未调用云端模型',
   BUDGET_EXCEEDED: '费用预算不足，未发起或未继续模型调用',
   POLICY_CHANGED: '生成期间策略或模拟时间已变化，需重新核实',

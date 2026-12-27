@@ -7,17 +7,18 @@ its outer transaction, even when application endpoints call commit().
 import json
 import os
 import unittest
+from decimal import Decimal
 from unittest.mock import patch
 from uuid import uuid4
 
 import httpx
 from fastapi.testclient import TestClient
-from sqlalchemy import create_engine, func, select
+from sqlalchemy import create_engine, delete, func, select
 from sqlalchemy.orm import Session
 
 from app.core.config import Settings, get_settings
-from app.db.models import AiRun, AuditLog, Contact, ContactIdentity, Conversation, DemoBatch, Message, Ticket, TicketDraft, TicketDraftVersion, TicketEvent, TraceEvent, User
-from app.db.session import get_db
+from app.db.models import AiRun, AuditLog, Contact, ContactIdentity, Conversation, DemoBatch, Message, ModelBudgetReservation, Ticket, TicketDraft, TicketDraftVersion, TicketEvent, TraceEvent, User
+from app.db.session import SessionLocal, get_db
 from app.main import app
 from app.services.deepseek import DeepSeekClient
 from app.db.models import Membership, Account
@@ -47,6 +48,7 @@ class DeepSeekDatabaseTests(unittest.TestCase):
             _env_file=None, ai_mode="live", deepseek_api_key="offline-integration-secret",
             deepseek_input_cny_per_million="2", deepseek_cached_input_cny_per_million="0.2",
             deepseek_message_budget_cny="0.1",
+            deepseek_rolling_budget_cny="10",
             deepseek_output_cny_per_million="3",
         )
 
@@ -364,6 +366,28 @@ class DeepSeekDatabaseTests(unittest.TestCase):
         self.assertNotIn("offline-integration-secret", json.dumps(trace))
         self.assertEqual(self.db.scalar(select(func.count()).select_from(Ticket).where(Ticket.batch_id == batch["batch_id"])), 0)
         self.assertEqual(self.db.scalar(select(func.count()).select_from(Message).where(Message.batch_id == batch["batch_id"], Message.direction == "outbound")), 0)
+
+    def test_rolling_model_budget_is_atomic_cross_batch_and_refunds_unused_reserve(self):
+        from app.services.model_budget import finalize, reserve
+
+        first_id, second_id, third_id = ("budget-" + uuid4().hex for _ in range(3))
+        with SessionLocal.begin() as db:
+            db.execute(select(func.pg_advisory_xact_lock(202612270027)))
+            baseline = db.scalar(select(func.coalesce(func.sum(ModelBudgetReservation.amount_cny), 0))) or Decimal(0)
+        rolling_limit = baseline + Decimal("0.01")
+        try:
+            self.assertEqual(reserve(first_id, Decimal("0.01"), rolling_limit), (Decimal("0.01"), None))
+            self.assertEqual(reserve(second_id, Decimal("0.01"), rolling_limit),
+                             (Decimal(0), "BUDGET_EXCEEDED"))
+            finalize(first_id, [{"attempted": True, "estimated_cost_cny": "0.004"}])
+            self.assertEqual(reserve(third_id, Decimal("0.006"), rolling_limit),
+                             (Decimal("0.006"), None))
+            self.assertEqual(reserve("budget-" + uuid4().hex, Decimal("0.0001"), None),
+                             (Decimal(0), "BUDGET_NOT_CONFIGURED"))
+        finally:
+            with SessionLocal.begin() as db:
+                db.execute(delete(ModelBudgetReservation).where(
+                    ModelBudgetReservation.run_id.in_([first_id, second_id, third_id])))
 
     def test_ticket_draft_versions_confirmation_events_and_idempotency(self):
         batch = self.batch()

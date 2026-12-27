@@ -344,6 +344,9 @@ class AuthTests(unittest.TestCase):
         self.assertEqual(payload["estimated_cny"], 0)
         self.assertEqual(payload["billed_cny"], None)
         self.assertEqual(payload["pending_reconciliation_cny"], 0)
+        self.assertIn(payload["rolling_budget_status"], {"configured", "unconfigured", "unavailable"})
+        self.assertIn("rolling_budget_used_cny", payload)
+        self.assertIn("rolling_budget_remaining_cny", payload)
 
     def test_candidate_requires_redaction_and_review(self):
         from app.db.models import Ticket

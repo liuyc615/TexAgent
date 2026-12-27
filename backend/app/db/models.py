@@ -579,6 +579,21 @@ class IdempotencyRecord(Base):
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, server_default=func.now())
 
 
+class ModelBudgetReservation(Base):
+    __tablename__ = "model_budget_reservations"
+    __table_args__ = (
+        UniqueConstraint("run_id", name="uq_model_budget_reservation_run"),
+        Index("ix_model_budget_reservations_created_at", "created_at"),
+        CheckConstraint("amount_cny >= 0", name="ck_model_budget_reservation_amount"),
+    )
+
+    id: Mapped[UUID] = mapped_column(PGUUID(as_uuid=True), primary_key=True, default=uuid4)
+    run_id: Mapped[str] = mapped_column(String, nullable=False)
+    amount_cny: Mapped[Decimal] = mapped_column(Numeric(18, 12), nullable=False)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, server_default=func.now())
+    finalized_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+
+
 class AiRun(Base):
     __tablename__ = "ai_runs"
     __table_args__ = (

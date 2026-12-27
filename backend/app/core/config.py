@@ -23,6 +23,8 @@ class Settings(BaseSettings):
     deepseek_timeout_seconds: float = Field(default=20.0, gt=0, le=120, allow_inf_nan=False)
     # Per inbound message ceiling. Live model calls stay disabled until explicitly budgeted.
     deepseek_message_budget_cny: Decimal | None = Field(default=None, gt=0)
+    # Rolling application-wide ceiling across all batches and users.
+    deepseek_rolling_budget_cny: Decimal | None = Field(default=None, gt=0)
     deepseek_temperature: float = Field(default=0.1, ge=0, le=2, allow_inf_nan=False)
     deepseek_max_tokens: int = Field(default=800, ge=64, le=4096)
     deepseek_input_cny_per_million: Decimal | None = Field(default=None, ge=0)
