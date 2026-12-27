@@ -199,7 +199,7 @@ def conversations(
     if owner_mode:
         stmt = stmt.where(Conversation.owner_mode == owner_mode)
     total = db.scalar(select(func.count()).select_from(stmt.subquery())) or 0
-    rows = db.scalars(stmt.order_by(Conversation.last_message_at.desc()).offset(offset).limit(limit)).all()
+    rows = db.scalars(stmt.order_by(Conversation.last_message_at.desc(), Conversation.id).offset(offset).limit(limit)).all()
     return {"items": [{"conversation_id": r.id, "customer_id": r.customer_id, "status": r.status,
         "owner_mode": r.owner_mode, "assignee_id": r.assignee_id, "current_message_version": r.current_message_version, "pending_context": r.pending_context,
         "channel": r.channel, "channel_account": r.channel_account, "last_message_at": r.last_message_at} for r in rows],
@@ -409,8 +409,11 @@ def tickets(batch_id: UUID, page: int = 1, page_size: int = 20, actor: Actor = D
     offset, limit = page_bounds(page, page_size)
     stmt = select(Ticket).where(Ticket.batch_id == batch_id, ticket_filter(actor))
     total = db.scalar(select(func.count()).select_from(stmt.subquery())) or 0
-    rows = db.scalars(stmt.order_by(Ticket.created_at.desc()).offset(offset).limit(limit)).all()
-    return {"items": [{"ticket_id": r.id, "title": r.title or r.customer_text, "description": r.description, "customer_text": r.customer_text, "order_id": r.order_id, "status": r.status, "priority": r.priority, "assignee_id": r.assigned_to, "row_version": r.row_version, "sla_due_at": r.sla_due_at, "conversation_id": r.conversation_id, "customer_id": r.customer_id, "source_type": r.source_type, "created_at": r.created_at} for r in rows], "page": page, "page_size": page_size, "total": total}
+    rows = db.scalars(stmt.order_by(Ticket.created_at.desc(), Ticket.id).offset(offset).limit(limit)).all()
+    intents = dict(db.execute(select(AiRun.message_id, AiRun.intent).where(
+        AiRun.batch_id == batch_id, AiRun.message_id.in_([t.message_id for t in rows])
+    )).all())
+    return {"items": [{"ticket_id": r.id, "intent": intents.get(r.message_id), "title": r.title or r.customer_text, "description": r.description, "customer_text": r.customer_text, "order_id": r.order_id, "status": r.status, "priority": r.priority, "assignee_id": r.assigned_to, "row_version": r.row_version, "sla_due_at": r.sla_due_at, "conversation_id": r.conversation_id, "customer_id": r.customer_id, "source_type": r.source_type, "created_at": r.created_at} for r in rows], "page": page, "page_size": page_size, "total": total}
 
 
 @router.get("/batches/{batch_id}/tickets/{ticket_id}", summary="查询工单详情和事件")

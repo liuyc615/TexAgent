@@ -3,6 +3,7 @@ import { computed, reactive, ref, onUnmounted, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { can, pages, roles, request, setSession, submit, viewer } from './session.js'
 import ServiceCharts from './ServiceCharts.vue'
+import { queueRows, ticketMatches, states, priorities } from './queue.js'
 import { intents } from './tracePresentation.js'
 import EvaluationReview from './EvaluationReview.vue'
 import UserAdmin from './UserAdmin.vue'
@@ -241,12 +242,22 @@ const relatedOrder = computed(() => {
   return current.value.orders.find((entry) => entry.id === orderId) || current.value.orders[0] || null
 })
 const relatedProduct = computed(() => relatedOrder.value && { name: relatedOrder.value.product_name, id: relatedOrder.value.product_id })
-const filteredConversations = computed(() => conversations.filter((item) => `${item.company} ${item.preview} ${item.scenarioId}`.toLowerCase().includes(searchText.value.toLowerCase())))
+const queueFilter = reactive({ owner: '', status: '', priority: '', channel: '' })
+const extraTickets = reactive({ owner: '', priority: '', intent: '', from: '', to: '' })
+const ownerOptions = computed(() => [...new Set(conversations.map(c => c.assigneeId).filter(Boolean))])
+const ticketOwners = computed(() => [...new Set(allTickets.value.map(t => t.assigned_to || t.assignee_id).filter(Boolean))])
+const filteredConversations = computed(() => queueRows(conversations, allTickets.value, queueFilter, searchText.value))
+function focusTicket(id) {
+  for (const key in extraTickets) extraTickets[key] = ''
+  ticketSearch.value = id
+  ticketStatusFilter.value = 'all'
+  activeView.value = 'tickets'
+}
 const allTickets = computed(() => [...newTickets, ...historyTickets])
 const visibleTickets = computed(() => allTickets.value.filter((ticket) => {
   const customer = template.customers.find((item) => item.id === ticket.customer_id)?.name || ticket.customer_id || ''
   const haystack = `${ticket.id} ${ticket.title || ''} ${ticket.description || ''} ${customer} ${ticketAssignee(ticket.assigned_to || ticket.assignee_id)}`.toLowerCase()
-  return haystack.includes(ticketSearch.value.trim().toLowerCase()) &&
+  return ticketMatches(ticket, extraTickets) && haystack.includes(ticketSearch.value.trim().toLowerCase()) &&
     (ticketStatusFilter.value === 'all' || ticket.status === ticketStatusFilter.value)
 }))
 const visibleCustomers = computed(() => template.customers.filter((customer) => `${customer.name} ${customer.id} ${customer.tier}`.toLowerCase().includes(customerSearch.value.trim().toLowerCase())))
@@ -271,9 +282,7 @@ async function openQueueItem(item) {
   activeView.value = 'inbox'
 }
 async function openSlaTicket(ticket) {
-  activeView.value = 'tickets'
-  ticketStatusFilter.value = 'all'
-  ticketSearch.value = ticket.ticket_id || ticket.id
+  focusTicket(ticket.ticket_id || ticket.id)
   await showTicketDetails(ticket)
 }
 const currentLabel = computed(() => navItems.find((item) => item.id === activeView.value)?.label || '智能会话')
@@ -314,6 +323,7 @@ async function loadConversation(remote) {
     orders: context.orders.map((order) => ({ ...order, id: order.order_id, customer_id: remote.customer_id })),
     channel: remote.channel, time: remote.last_message_at, preview: inbound?.content || '',
     ownerMode: remote.owner_mode, status: remote.status, assigneeId: remote.assignee_id, currentMessageVersion: remote.current_message_version,
+    intent: run?.message_id === inbound?.message_id ? run.intent : null,
     messageId: inbound?.message_id, runId: run?.message_id === inbound?.message_id ? run.run_id : null,
     modelMetadata: run?.message_id === inbound?.message_id ? run.model_metadata : null,
     route: run?.message_id === inbound?.message_id ? run.route : (remote.owner_mode === 'pending_takeover' ? 'review' : 'auto'),
@@ -353,7 +363,10 @@ async function refreshBackendState() {
       can('analytics:read') ? backendApi.getAIEffectiveness() : null,
       can('analytics:read') ? backendApi.getKnowledgeEffectiveness() : null,
     ])
-    const items = await Promise.all((queue?.items || []).map(loadConversation))
+    const items = []
+    for (let i = 0; i < (queue?.items.length || 0); i += 6) {
+      items.push(...await Promise.all(queue.items.slice(i, i + 6).map(loadConversation)))
+    }
     Object.assign(template, batch)
     Object.assign(policy, batch.workspace)
     notices.value = (await request('/batches/' + me.batch_id + '/notifications')).items
@@ -457,6 +470,7 @@ async function resolveDelivery(item, message, status) {
   finally { message.busy = false }
 }
 function applyRun(item, result) {
+  item.intent = result.intent
   item.runId = result.run_id
   item.modelMetadata = result.model_metadata
   item.route = result.route
@@ -504,19 +518,24 @@ async function sendCustomerMessage() {
 }
 async function takeOver() {
   if (!isAgent.value) return toast('当前角色没有客服接管权限')
-  const actionId = `TAKEOVER-${crypto.randomUUID()}`
+  const item = current.value
   try {
-    await backendApi.takeover(current.value.id, actionId, current.value.currentMessageVersion, 'agent_requested')
+    const result = await backendApi.takeover(item.id, crypto.randomUUID(), item.currentMessageVersion, 'agent_requested')
+    item.ownerMode = result.owner_mode
+    item.status = result.status
+    item.assigneeId = me.user_id
+    item.replyDraft = ''
+    if (item === current.value) replyInput.value = ''
+    addTrace(item, 'human_takeover', 'succeeded', me.display_name + ' 接管会话')
+    addSystem(item, '客服已接管。AI 辅助已开启，只生成内部建议，不自动发送。')
+    toast('会话已接管，AI 辅助已开启')
   } catch (error) {
-    toast(`后端接管未完成：${error.message}`)
-    return
+    if ([404,409].includes(error.status)) {
+      if (item === current.value) selectConversation(item.id)
+      await refreshBackendState()
+    }
+    toast('后端接管未完成 · ' + error.message)
   }
-  current.value.ownerMode = 'human_copilot'; current.value.assigneeId = me.user_id
-  current.value.replyDraft = ''
-  replyInput.value = ''
-  addTrace(current.value, 'human_takeover', 'succeeded', `${me.display_name} 接管会话`)
-  addSystem(current.value, '客服已接管。AI 辅助已开启，只生成内部建议，不自动发送。')
-  toast('会话已接管，AI 辅助已开启')
 }
 async function toggleCopilot() {
   if (!isAgent.value) return toast('当前角色没有修改 AI 辅助权限')
@@ -659,7 +678,7 @@ async function confirmTicket() {
     toast(`后端建单未完成：${error.message}`)
     return
   }
-  const ticket = { id: backendTicket.ticket_id, customer_id: item.customerId, contact_id: item.contactId, order_id: item.ticketDraft.orderId || null, conversation_id: item.id, title: item.ticketDraft.title, priority: backendTicket.priority, note: item.ticketDraft.note, description: item.ticketDraft.note, status: backendTicket.status, row_version: backendTicket.row_version || 1, assignee_id: backendTicket.assignee_id, created_at: stampNow(), sla_due_at: backendTicket.sla_due_at, source_type: 'created', synthetic: true }
+  const ticket = { intent: item.intent, id: backendTicket.ticket_id, customer_id: item.customerId, contact_id: item.contactId, order_id: item.ticketDraft.orderId || null, conversation_id: item.id, title: item.ticketDraft.title, priority: backendTicket.priority, note: item.ticketDraft.note, description: item.ticketDraft.note, status: backendTicket.status, row_version: backendTicket.row_version || 1, assignee_id: backendTicket.assignee_id, created_at: stampNow(), sla_due_at: backendTicket.sla_due_at, source_type: 'created', synthetic: true }
   try { Object.assign(ticket, await backendApi.getTicket(ticket.id)) } catch { /* The creation response is sufficient for the list. */ }
   item.ownerMode = 'human'
   item.assigneeId = me.user_id
@@ -853,14 +872,23 @@ refreshBackendState()
         </section>
 
         <section class="workspace-grid">
-          <aside class="queue-panel panel"><div class="panel-header queue-header"><div><h2>会话队列</h2><span class="subtle-text">当前授权范围</span></div><span class="status-chip info">Mock</span></div><div class="queue-tabs"><span class="queue-tab active">全部 <b>{{ filteredConversations.length }}</b></span></div><div class="queue-list">
-            <button v-for="item in filteredConversations" :key="item.id" class="queue-item" :class="{ selected: item.id === current.id }" @click="selectConversation(item.id)"><div class="avatar avatar-demo">{{ item.scenarioId.slice(-1) }}</div><div class="queue-main"><div class="queue-line"><span class="queue-name">{{ item.company }}</span><span class="queue-time">{{ timeLabel(item.time) }}</span></div><div class="queue-preview">{{ item.preview }}</div><div class="queue-meta"><span class="source-chip">{{ item.channel === 'web' ? '官网' : '模拟企业微信' }}</span><span class="priority-chip" :class="item.route === 'review' && conversationQueueStatus(item) === '需人工审核' ? 'high' : 'normal'">{{ conversationQueueStatus(item) }}</span></div></div></button>
+          <aside class="queue-panel panel"><div class="panel-header queue-header"><div><h2>会话队列</h2><span class="subtle-text">当前授权范围</span></div><span class="status-chip info">{{ filteredConversations.length }} / {{ conversations.length }}</span></div>
+            <div class="queue-filters">
+              <select v-model="queueFilter.status" aria-label="会话状态"><option value="">全部状态</option><option v-for="(name,key) in states" :key="key" :value="key">{{ name }}</option></select>
+              <select v-model="queueFilter.owner" aria-label="会话负责人"><option value="">全部负责人</option><option value="unassigned">未分派</option><option v-for="id in ownerOptions" :key="id" :value="id">{{ ticketAssignee(id) }}</option></select>
+              <select v-model="queueFilter.channel" aria-label="会话渠道"><option value="">全部渠道</option><option value="web">官网</option><option value="wecom">企业微信</option></select>
+              <select v-model="queueFilter.priority" aria-label="会话优先级"><option value="">全部优先级</option><option v-for="(name,key) in priorities" :key="key" :value="key">{{ name }}</option></select>
+            </div>
+            <div class="queue-list">
+            <button v-for="item in filteredConversations" :key="item.id" class="queue-item" :class="{ selected: item.id === current.id }" @click="selectConversation(item.id)"><div class="avatar avatar-demo">{{ item.scenarioId.slice(-1) }}</div><div class="queue-main"><div class="queue-line"><span class="queue-name">{{ item.company }}</span><span class="queue-time">{{ timeLabel(item.time) }}</span></div><div class="queue-preview">{{ item.preview }}</div><div class="queue-meta"><span class="source-chip">{{ item.channel === 'web' ? '官网' : '模拟企业微信' }}</span><span class="priority-chip" :class="item.route === 'review' && conversationQueueStatus(item) === '需人工审核' ? 'high' : 'normal'">{{ item.status === 'closed' ? '已结束' : conversationQueueStatus(item) }}</span></div>
+              <small>{{ priorities[item.priority] }} · {{ intents[item.intent] || '未分类' }} · {{ ticketAssignee(item.assigneeId) }}</small></div></button>
+            <p v-if="!filteredConversations.length" class="empty-note">没有匹配的会话</p>
           </div><div class="queue-note">业务模板为 AI 生成数据，客服确认动作写入本地 FastAPI。</div></aside>
 
           <section class="conversation-panel panel">
             <header class="conversation-header">
               <div class="conv-customer"><div class="avatar avatar-demo">{{ current.scenarioId.slice(-1) }}</div><div><div class="conv-name">{{ current.company }}</div><div class="conv-meta"><span>{{ current.channel === 'web' ? '模拟官网' : '模拟企业微信' }}</span><span>·</span><span class="status-chip" :class="current.ownerMode === 'human' || current.ownerMode === 'human_copilot' ? 'info' : current.ownerMode === 'pending_takeover' ? 'warning' : 'success'">{{ current.ownerMode === 'human_copilot' ? '客服接管 · AI 辅助' : current.ownerMode === 'human' ? '客服已接管' : current.ownerMode === 'pending_takeover' ? '待客服处理' : 'AI 可处理' }}</span></div></div></div>
-              <div class="conv-actions"><button v-if="isAgent && current.status !== 'closed' && (current.ownerMode === 'ai' || current.ownerMode === 'pending_takeover')" class="icon-action" :disabled="!isAgent" @click="takeOver">客服接管</button><button v-else-if="isAgent && current.status !== 'closed' && current.ownerMode === 'human_copilot'" class="icon-action" :disabled="!isAgent" @click="toggleCopilot">关闭 AI 辅助</button><button v-else-if="isAgent && current.status !== 'closed' && current.ownerMode === 'human'" class="icon-action" :disabled="!isAgent" @click="resumeAI">交回 AI</button><button v-if="isAgent && current.status !== 'closed'" class="icon-action warning" @click="endConversation">结束会话</button><span v-else class="status-chip info">本轮已结束</span><button class="icon-action" @click="activeView = 'tickets'">工单列表</button><button v-if="can('trace:read')" class="icon-action trace-action" @click="openTrace">处理轨迹 Trace</button></div>
+              <div class="conv-actions"><button v-if="isAgent && current.status !== 'closed' && (current.ownerMode === 'ai' || current.ownerMode === 'pending_takeover')" class="icon-action" :disabled="!isAgent" @click="takeOver">客服接管</button><button v-else-if="isAgent && current.status !== 'closed' && current.ownerMode === 'human_copilot'" class="icon-action" :disabled="!isAgent" @click="toggleCopilot">关闭 AI 辅助</button><button v-else-if="isAgent && current.status !== 'closed' && current.ownerMode === 'human'" class="icon-action" :disabled="!isAgent" @click="resumeAI">交回 AI</button><button v-if="isAgent && current.status !== 'closed'" class="icon-action warning" @click="endConversation">结束会话</button><span v-else-if="current.status === 'closed'" class="status-chip info">本轮已结束</span><button class="icon-action" @click="activeView = 'tickets'">工单列表</button><button v-if="can('trace:read')" class="icon-action trace-action" @click="openTrace">处理轨迹 Trace</button></div>
             </header>
             <div class="conversation-body"><div class="date-divider">模拟会话 {{ current.scenarioId }}</div>
               <template v-for="(message, index) in current.messages" :key="message.id || current.id + '-' + index">
@@ -953,11 +981,18 @@ refreshBackendState()
         <template v-else-if="activeView === 'tickets'">
           <details v-if="notices.length" class="panel module-card">
             <summary>工单提醒 · {{ notices.length }} 条</summary>
-            <button v-for="notice in notices" :key="notice.id" class="module-row" @click="ticketSearch = notice.ticket_id; ticketStatusFilter = 'all'">
+            <button v-for="notice in notices" :key="notice.id" class="module-row" @click="focusTicket(notice.ticket_id)">
               <span>{{ formatDate(notice.at) }}</span><strong>{{ notice.title || notice.ticket_id }}</strong>
               <span>{{ { sla_due: '已到期', sla_warning: '距到期 30 分钟', ticket_note: '新增处理记录' }[notice.kind] }}</span>
             </button>
-          </details><section class="panel module-card"><div class="panel-header"><div><h2>工单列表</h2><span class="subtle-text">{{ isAgent || isManager ? '正式工单只在客服确认后创建' : '只显示分派给本人的工单' }} · {{ visibleTickets.length }} 条</span></div><button class="button button-primary" v-if="isAgent && current" @click="activeView = 'inbox'; openTicketDraft()">从当前会话创建草稿</button></div><div class="list-filters"><input v-model="ticketSearch" class="module-search" type="search" aria-label="搜索工单" placeholder="搜索工单号、标题、客户或负责人" /><select v-model="ticketStatusFilter" aria-label="按工单状态筛选"><option value="all">全部状态</option><option value="pending">待处理</option><option value="assigned">已分派</option><option value="in_progress">处理中</option><option value="awaiting_customer">等待客户</option><option value="resolved">已解决</option><option value="closed">已关闭</option></select></div><div class="ticket-table ticket-table-wide"><div class="ticket-row ticket-head"><span>工单</span><span>客户</span><span>负责人</span><span>状态</span><span>来源</span><span>操作</span></div><div v-for="ticket in visibleTickets" :key="ticket.id" class="ticket-row"><span><b>{{ ticket.id }}</b><button class="text-button primary" @click="showTicketDetails(ticket)">{{ focusedTicket?.id === ticket.id ? '收起详情' : '查看详情' }}</button><button v-if="['resolved','closed'].includes(ticket.status)" class="text-button primary" @click="openCandidate(ticket)">提交知识候选</button><small>{{ ticket.title }}</small><small>{{ ticket.priority }} · {{ formatDate(ticket.sla_due_at) }} 截止</small><small v-if="ticket.description">{{ ticket.description }}</small></span><span>{{ template.customers.find((item) => item.id === ticket.customer_id)?.name || ticket.customer_id }}</span><span>{{ ticketAssignee(ticket.assigned_to || ticket.assignee_id) }}</span><span><span class="status-chip" :class="ticket.status === 'closed' || ticket.status === 'resolved' ? 'success' : 'warning'">{{ ticketStatus(ticket.status) }}</span></span><span>AI 生成 / Mock</span><span><button v-if="!isAgent && !isManager && ticket.status === 'assigned'" class="text-button primary" @click="processTicket(ticket, 'accept')">接受工单</button><button v-else-if="isAgent && ticket.status === 'in_progress'" class="text-button primary" @click="processTicket(ticket, 'request_confirmation')">请客户确认</button><button v-else-if="isAgent && ticket.status === 'awaiting_customer'" class="text-button primary" @click="processTicket(ticket, 'customer_confirm')">客户确认</button><button v-if="isAgent && ticket.status === 'awaiting_customer'" class="text-button warning" @click="processTicket(ticket, 'customer_object')">客户异议</button><button v-else-if="!isManager && ticket.status === 'in_progress'" class="text-button primary" @click="processTicket(ticket, 'resolve')">标记解决</button><button v-else-if="isAgent && ticket.status === 'resolved'" class="text-button primary" @click="processTicket(ticket, 'close')">关闭工单</button><button v-else-if="ticket.status === 'pending' && isAgent" class="text-button primary" @click="openAssign(ticket)">分派</button><span v-else class="subtle-text">—</span></span></div><div v-if="visibleTickets.length === 0" class="empty-note">没有匹配的工单，请更换搜索词或状态筛选。</div></div><section v-if="focusedTicket" class="ticket-detail"><div class="panel-header"><div><h2>{{ focusedTicket.title || focusedTicket.ticket_id }}</h2><span class="subtle-text">{{ focusedTicket.ticket_id || focusedTicket.id }} · {{ ticketStatus(focusedTicket.status) }} · {{ focusedTicket.priority }} 优先级</span></div><button class="icon-action" @click="focusedTicket = null">关闭详情</button></div><p>{{ focusedTicket.description || '没有补充描述。' }}</p><div class="ticket-detail-meta"><span>客户原话 {{ focusedTicket.customer_text || '未记录' }}</span><span>关联订单 {{ focusedTicket.order_id || '无' }}</span><span>SLA 截止 {{ formatDate(focusedTicket.sla_due_at) }}</span></div><form v-if="isAgent" class="ticket-priority-form" @submit.prevent="saveTicketPriority"><label>人工调整优先级<select v-model="ticketPriorityEdit"><option value="low">低</option><option value="normal">普通</option><option value="high">高</option><option value="urgent">紧急</option></select></label><button class="button button-secondary" :disabled="focusedTicket.priority === ticketPriorityEdit">保存优先级</button><small>已有 SLA 截止时间保持不变，变更写入工单事件。</small></form><h3>处理记录</h3><ol class="ticket-timeline"><li v-for="event in focusedTicket.events || []" :key="event.event_id"><strong>{{ event.event_type }}</strong><span>{{ formatDate(event.created_at) }} · {{ event.actor_role }}</span><p v-if="event.note">{{ event.note }}</p></li></ol><p v-if="!focusedTicket.events?.length" class="empty-note">暂无工单事件。</p><h3>内部附件</h3><ul class="ticket-attachments"><li v-for="attachment in focusedTicket.attachments || []" :key="attachment.attachment_id"><a :href="attachment.download_url">{{ attachment.filename }}</a><small>{{ Math.max(1, Math.ceil(attachment.size_bytes / 1024)) }} KB · {{ formatDate(attachment.created_at) }}</small></li></ul><p v-if="!focusedTicket.attachments?.length" class="empty-note">暂无附件。</p><label v-if="can('ticket:process') && focusedTicket.status !== 'closed'" class="ticket-attachment-upload">上传内部附件（单个不超过 10 MB）<input type="file" accept=".pdf,.png,.jpg,.jpeg,.webp,.docx,.xlsx,.csv,.txt" :disabled="ticketAttachmentBusy" @change="uploadTicketAttachment" /></label><form v-if="can('ticket:process') && focusedTicket.status !== 'closed'" class="ticket-note-form" @submit.prevent="saveTicketNote"><textarea v-model="ticketNote" rows="3" maxlength="5000" placeholder="补充内部处理记录"></textarea><button class="button button-primary" :disabled="ticketNoteBusy || !ticketNote.trim()">{{ ticketNoteBusy ? '保存中…' : '保存处理记录' }}</button></form></section></section></template>
+          </details><section class="panel module-card"><div class="panel-header"><div><h2>工单列表</h2><span class="subtle-text">{{ isAgent || isManager ? '正式工单只在客服确认后创建' : '只显示分派给本人的工单' }} · {{ visibleTickets.length }} 条</span></div><button class="button button-primary" v-if="isAgent && current" @click="activeView = 'inbox'; openTicketDraft()">从当前会话创建草稿</button></div><div class="list-filters"><input v-model="ticketSearch" class="module-search" type="search" aria-label="搜索工单" placeholder="搜索工单号、标题、客户或负责人" /><select v-model="ticketStatusFilter" aria-label="按工单状态筛选"><option value="all">全部状态</option><option value="pending">待处理</option><option value="assigned">已分派</option><option value="in_progress">处理中</option><option value="awaiting_customer">等待客户</option><option value="resolved">已解决</option><option value="closed">已关闭</option></select>
+            <select v-model="extraTickets.priority" aria-label="工单优先级"><option value="">全部优先级</option><option v-for="(name,key) in priorities" :key="key" :value="key">{{ name }}</option></select>
+            <select v-model="extraTickets.intent" aria-label="工单问题类型"><option value="">全部问题</option><option value="unclassified">未分类</option><option v-for="(name,key) in intents" :key="key" :value="key">{{ name }}</option></select>
+            <select v-model="extraTickets.owner" aria-label="工单负责人"><option value="">全部负责人</option><option value="unassigned">未分派</option><option v-for="id in ticketOwners" :key="id" :value="id">{{ ticketAssignee(id) }}</option></select>
+            <label>截止日期从 <input type="date" v-model="extraTickets.from" /></label>
+            <label>至 <input type="date" v-model="extraTickets.to" /></label>
+            <button class="button button-secondary" @click="focusTicket('')">清空筛选</button>
+          </div><div class="ticket-table ticket-table-wide"><div class="ticket-row ticket-head"><span>工单</span><span>客户</span><span>负责人</span><span>状态</span><span>来源</span><span>操作</span></div><div v-for="ticket in visibleTickets" :key="ticket.id" class="ticket-row"><span><b>{{ ticket.id }}</b><button class="text-button primary" @click="showTicketDetails(ticket)">{{ focusedTicket?.id === ticket.id ? '收起详情' : '查看详情' }}</button><button v-if="['resolved','closed'].includes(ticket.status)" class="text-button primary" @click="openCandidate(ticket)">提交知识候选</button><small>{{ ticket.title }}</small><small>{{ intents[ticket.intent] || '未分类' }} · {{ ticket.priority }} · {{ formatDate(ticket.sla_due_at) }} 截止</small><small v-if="ticket.description">{{ ticket.description }}</small></span><span>{{ template.customers.find((item) => item.id === ticket.customer_id)?.name || ticket.customer_id }}</span><span>{{ ticketAssignee(ticket.assigned_to || ticket.assignee_id) }}</span><span><span class="status-chip" :class="ticket.status === 'closed' || ticket.status === 'resolved' ? 'success' : 'warning'">{{ ticketStatus(ticket.status) }}</span></span><span>AI 生成 / Mock</span><span><button v-if="!isAgent && !isManager && ticket.status === 'assigned'" class="text-button primary" @click="processTicket(ticket, 'accept')">接受工单</button><button v-else-if="isAgent && ticket.status === 'in_progress'" class="text-button primary" @click="processTicket(ticket, 'request_confirmation')">请客户确认</button><button v-else-if="isAgent && ticket.status === 'awaiting_customer'" class="text-button primary" @click="processTicket(ticket, 'customer_confirm')">客户确认</button><button v-if="isAgent && ticket.status === 'awaiting_customer'" class="text-button warning" @click="processTicket(ticket, 'customer_object')">客户异议</button><button v-else-if="!isManager && ticket.status === 'in_progress'" class="text-button primary" @click="processTicket(ticket, 'resolve')">标记解决</button><button v-else-if="isAgent && ticket.status === 'resolved'" class="text-button primary" @click="processTicket(ticket, 'close')">关闭工单</button><button v-else-if="ticket.status === 'pending' && isAgent" class="text-button primary" @click="openAssign(ticket)">分派</button><span v-else class="subtle-text">—</span></span></div><div v-if="visibleTickets.length === 0" class="empty-note">没有匹配的工单，请更换搜索词或状态筛选。</div></div><section v-if="focusedTicket" class="ticket-detail"><div class="panel-header"><div><h2>{{ focusedTicket.title || focusedTicket.ticket_id }}</h2><span class="subtle-text">{{ focusedTicket.ticket_id || focusedTicket.id }} · {{ ticketStatus(focusedTicket.status) }} · {{ focusedTicket.priority }} 优先级</span></div><button class="icon-action" @click="focusedTicket = null">关闭详情</button></div><p>{{ focusedTicket.description || '没有补充描述。' }}</p><div class="ticket-detail-meta"><span>客户原话 {{ focusedTicket.customer_text || '未记录' }}</span><span>关联订单 {{ focusedTicket.order_id || '无' }}</span><span>SLA 截止 {{ formatDate(focusedTicket.sla_due_at) }}</span></div><form v-if="isAgent" class="ticket-priority-form" @submit.prevent="saveTicketPriority"><label>人工调整优先级<select v-model="ticketPriorityEdit"><option value="low">低</option><option value="normal">普通</option><option value="high">高</option><option value="urgent">紧急</option></select></label><button class="button button-secondary" :disabled="focusedTicket.priority === ticketPriorityEdit">保存优先级</button><small>已有 SLA 截止时间保持不变，变更写入工单事件。</small></form><h3>处理记录</h3><ol class="ticket-timeline"><li v-for="event in focusedTicket.events || []" :key="event.event_id"><strong>{{ event.event_type }}</strong><span>{{ formatDate(event.created_at) }} · {{ event.actor_role }}</span><p v-if="event.note">{{ event.note }}</p></li></ol><p v-if="!focusedTicket.events?.length" class="empty-note">暂无工单事件。</p><h3>内部附件</h3><ul class="ticket-attachments"><li v-for="attachment in focusedTicket.attachments || []" :key="attachment.attachment_id"><a :href="attachment.download_url">{{ attachment.filename }}</a><small>{{ Math.max(1, Math.ceil(attachment.size_bytes / 1024)) }} KB · {{ formatDate(attachment.created_at) }}</small></li></ul><p v-if="!focusedTicket.attachments?.length" class="empty-note">暂无附件。</p><label v-if="can('ticket:process') && focusedTicket.status !== 'closed'" class="ticket-attachment-upload">上传内部附件（单个不超过 10 MB）<input type="file" accept=".pdf,.png,.jpg,.jpeg,.webp,.docx,.xlsx,.csv,.txt" :disabled="ticketAttachmentBusy" @change="uploadTicketAttachment" /></label><form v-if="can('ticket:process') && focusedTicket.status !== 'closed'" class="ticket-note-form" @submit.prevent="saveTicketNote"><textarea v-model="ticketNote" rows="3" maxlength="5000" placeholder="补充内部处理记录"></textarea><button class="button button-primary" :disabled="ticketNoteBusy || !ticketNote.trim()">{{ ticketNoteBusy ? '保存中…' : '保存处理记录' }}</button></form></section></section></template>
         <template v-else-if="activeView === 'knowledge'">
           <div v-if="can('knowledge:publish')" class="panel module-card">
             <button class="button button-primary" @click="knowledgeEditor = { mode: 'create' }">新建知识草稿</button>
@@ -1033,8 +1068,8 @@ refreshBackendState()
           </template>
           <button type="button" class="button button-secondary" @click="resetDrilldown">清空条件</button>
           <button class="button button-primary">查询明细</button></form><div v-if="analyticsDrilldown" class="analytics-drilldown-list"><p>共 {{ analyticsDrilldown.total }} 条 · 第 {{ analyticsDrilldown.page }} 页</p><button v-for="item in analyticsDrilldown.items" :key="item.id" class="customer-link"
-            @click="analyticsDrilldown.kind === 'tickets' ? (ticketSearch = item.id, ticketStatusFilter = 'all', activeView = 'tickets') : openReferencedConversation(item.id)">
-            <span>{{ item.id }} · {{ item.customer_name || '访客' }} · {{ item.channel === 'web' ? '网页' : '企业微信' }} · {{ ticketStatus(item.status) }} · {{ ticketAssignee(item.assignee_id) }}</span>
+            @click="analyticsDrilldown.kind === 'tickets' ? focusTicket(item.id) : openReferencedConversation(item.id)">
+            <span>{{ item.id }} · {{ item.customer_name || '访客' }} · {{ item.channel === 'web' ? '网页' : '企业微信' }} · {{ states[item.status] || ticketStatus(item.status) }} · {{ ticketAssignee(item.assignee_id) }}</span>
             <small v-if="analyticsDrilldown.kind === 'tickets'">{{ item.title }} · {{ intents[item.intent] || '未分类' }} · 来源 {{ item.conversation_id }} · 截止 {{ formatDate(item.sla_due_at) }}</small>
             <small v-else>{{ formatDate(item.first_message_at) }} · 首次意图 {{ intents[item.intent] || '未分类' }} · 首响 {{ item.first_response_seconds == null ? '未响应' : formatDuration(item.first_response_seconds * 1000) }}
               · 解决 {{ item.resolution_seconds == null ? '—' : formatDuration(item.resolution_seconds * 1000) }} · {{ item.has_ticket ? '已转工单' : '无关联工单' }} · 满意度 {{ item.satisfaction ?? '—' }}</small>

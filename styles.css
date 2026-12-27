@@ -73,3 +73,8 @@ button { cursor: pointer; }
 button.trend-day { background: transparent; border: none; }
 button.trend-day:not(:disabled):hover { background: var(--teal-soft); }
 .analytics-drilldown-list .customer-link { display: grid; gap: 5px; text-align: left; padding: 10px; border: 1px solid var(--line); background: white; }
+
+.queue-filters { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:6px; padding:10px; }
+.queue-filters select,.list-filters input[type=date] { min-width:0; padding:6px; border:1px solid var(--line); background:white; border-radius:5px; font-size:11px; }
+.queue-main small,.list-filters label { font-size:11px; color:#586974; }
+.list-filters { flex-wrap:wrap; }

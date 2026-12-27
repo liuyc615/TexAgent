@@ -1,5 +1,15 @@
 import { request, viewer } from './session.js'
 
+async function allPages(path) {
+  const first = await request(path + '?page=1&page_size=100')
+  for (let page = 2; first.items.length < first.total; page++) {
+    const more = await request(path + '?page=' + page + '&page_size=100')
+    if (!more.items.length) break
+    first.items.push(...more.items)
+  }
+  return first
+}
+
 export const backendApi = {
   ensureBatch() {
     if (!viewer.value) throw new Error('请重新登录')
@@ -189,7 +199,7 @@ export const backendApi = {
   },
   async getConversations() {
     const batchId = this.ensureBatch()
-    return request(`/batches/${batchId}/conversations?page=1&page_size=100`)
+    return allPages(`/batches/${batchId}/conversations`)
   },
   async getMessages(conversationId) {
     const batchId = this.ensureBatch()
@@ -204,7 +214,7 @@ export const backendApi = {
   },
   async getTickets() {
     const batchId = this.ensureBatch()
-    return request(`/batches/${batchId}/tickets?page=1&page_size=100`)
+    return allPages(`/batches/${batchId}/tickets`)
   },
   async getOverview() {
     const batchId = this.ensureBatch()
