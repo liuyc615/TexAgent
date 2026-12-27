@@ -58,6 +58,7 @@ DEEPSEEK_BASE_URL=https://api.deepseek.com
 DEEPSEEK_MODEL=deepseek-flash
 DEEPSEEK_ENABLE_UNDERSTANDING=false
 DEEPSEEK_TIMEOUT_SECONDS=20
+DEEPSEEK_MESSAGE_BUDGET_CNY=0.02
 DEEPSEEK_TEMPERATURE=0.1
 DEEPSEEK_MAX_TOKENS=800
 ```
@@ -72,7 +73,7 @@ uv run alembic upgrade head
 uv run uvicorn app.main:app --host 127.0.0.1 --port 8010
 ```
 
-当前迁移版本为 `20261225_0008`。其中 `0005` 增加审计和工单来源，`0006` 增加 `ai_runs.model_metadata`，`0007` 增加 `ai_runs.estimated_cost_cny`，`0008` 增加 `human_copilot` 会话控制权。原 `estimated_cost` 列保留为历史美元值，不换算、不纳入人民币累计。修改环境配置后须重启后端，前端热更新不会刷新后端已缓存的配置。
+当前数据库迁移头为 20261227_0026。模型预算从后端环境配置读取，不新增数据迁移。模型调用摘要保存在 ai_runs.model_metadata.calls。旧 estimated_cost 列保留为历史美元值，不换算、不纳入人民币累计。修改环境配置后须重启后端，前端热更新不会刷新后端已缓存的配置。
 
 前端根目录运行 `npm run dev -- --host 127.0.0.1 --port 4173`。Vite 默认将 `/api` 转发到本机 8010 端口。
 
@@ -80,7 +81,7 @@ uv run uvicorn app.main:app --host 127.0.0.1 --port 8010
 
 启用后，选择仍为 AI 处理状态的会话，提交一条新的规格问题，例如“JX-220 的成分和克重是多少？”。查看新 AI Run 和 Trace 中的模型状态、证据引用、用量及错误码。已有人工会话不会再次调用模型。相同消息会复用已有 Run，切换模式后也不会重新执行旧消息。
 
-真实云端首次试用应仅输入合成数据，并自行控制账户余额。当前没有应用级预算硬上限。
+真实云端首次试用应仅输入合成数据。当前有单条消息级预留上限，但没有跨请求、跨批次或跨日的支出上限。预算预留基于请求体字节数和最大输出量的保守估算，实际费用仍以供应商用量和账单为准。
 
 ## 4. 配置说明
 
@@ -91,7 +92,8 @@ uv run uvicorn app.main:app --host 127.0.0.1 --port 8010
 | `DEEPSEEK_BASE_URL` | HTTPS 地址，可包含 `/v1`，禁止 URL 凭据、query 和 fragment |
 | `DEEPSEEK_MODEL` | `deepseek-flash`，服务端配置 |
 | `DEEPSEEK_ENABLE_UNDERSTANDING` | `false`，开启后单条消息最多增加一次意图调用 |
-| `DEEPSEEK_TIMEOUT_SECONDS` | `20`，HTTP 各阶段超时，范围大于 0 且不超过 120 秒 |
+| `DEEPSEEK_TIMEOUT_SECONDS` | `20`，单轮模型请求共享截止秒数，范围大于 0 且不超过 120 秒 |
+| `DEEPSEEK_MESSAGE_BUDGET_CNY` | 无默认值。必须显式设定大于 0 的单条客户消息人民币预算，否则不调用云端 |
 | `DEEPSEEK_TEMPERATURE` | `0.1`，范围 0～2 |
 | `DEEPSEEK_MAX_TOKENS` | `800`，输出 token 上限，范围 64～4096 |
 | `DEEPSEEK_INPUT_CNY_PER_MILLION` | 可选，缓存未命中输入单价，人民币/百万 token |
@@ -100,7 +102,9 @@ uv run uvicorn app.main:app --host 127.0.0.1 --port 8010
 
 当前示例使用 DeepSeek 官方中文价格页的高峰价 2 / 0.04 / 8 元每百万 token。演示版固定该档，不自动按时段切换。官方价格见[模型与价格](https://api-docs.deepseek.com/zh-cn/quick_start/pricing/)。旧配置键 `DEEPSEEK_*_COST_PER_MILLION` 不再读取，避免误用美元值。
 
-默认至多一次回复生成。启用辅助识别后至多两次模型请求。同步接口没有统一请求总时限，实际总耗时还包含查询、锁等待和两次模型请求。当前没有自动重试和自动重定向。
+每条客户消息共用 DEEPSEEK_MESSAGE_BUDGET_CNY 预算。服务端用请求体 UTF-8 字节数、最大输出 token 和较高输入单价预留费用。理解、生成及其一次重试都从同一额度扣减预留。缺少预算或人民币输入、输出单价时，在网络请求前阻止调用。当前不是跨批次或跨日总额上限。缓存单价可选，缺少时预算按普通输入单价预留。
+
+模型阶段共享 DEEPSEEK_TIMEOUT_SECONDS 截止时间。网络和临时服务错误、无效结构或空响应可追加一次调用，只有预算仍足够才重试。凭据、余额和限流错误不重试。自动重试不包含重定向。
 
 ## 5. 输出、降级和人工确认
 
@@ -113,8 +117,10 @@ uv run uvicorn app.main:app --host 127.0.0.1 --port 8010
 | 情况 | 处理 |
 | --- | --- |
 | 缺少密钥 | 不访问网络，记录 `MISSING_API_KEY` |
-| 超时或网络异常 | 回退，记录 `TIMEOUT` 或 `NETWORK_ERROR` |
-| 401、402、429、5xx 或重定向 | 回退，记录 `HTTP_状态码`，不自动重试 |
+| 超时或临时网络异常 | 预算允许时重试一次，记录各次调用。仍失败则回退，记录错误类别 |
+| 401、402、429 或重定向 | 立即回退，不重试，记录错误类别 |
+| 临时 5xx | 预算允许时最多重试一次 |
+| 预算未配置、单价缺失或预留超限 | 零网络调用，记录 BUDGET_NOT_CONFIGURED、BUDGET_PRICE_UNCONFIGURED 或 BUDGET_EXCEEDED |
 | finish_reason 非 stop | 回退，记录 `INCOMPLETE_COMPLETION` |
 | 输出 schema 错误 | 回退，记录 `INVALID_MODEL_OUTPUT` |
 | 证据、数字或动作校验失败 | 保留规则草稿并记录对应拒绝原因 |
@@ -157,7 +163,8 @@ Trace 和 Run 为新调用返回 `estimated_cost_cny` 与 `currency=CNY`。历�
 | 费用汇总 | `analytics/overview` 增加 token、费用完整性与未计价次数 |
 | HTTP 客户端 | `backend/app/services/deepseek.py` |
 | 编排与业务约束 | `backend/app/services/agent_workflow.py` |
-| 配置与迁移 | `backend/app/core/config.py`、`backend/migrations/versions/20261225_0008_human_copilot.py` |
+| 配置 | `backend/app/core/config.py`、`backend/.env.example` |
+| 预算预留与重试 | `backend/app/services/deepseek.py`、`backend/app/services/agent_workflow.py` |
 
 `设计/openapi.json` 保留为目标设计契约。`设计/openapi-implemented.json` 是从当前 FastAPI 路由导出的实现快照，包含已实现路径和请求结构。部分响应仍使用通用字典类型，因此该快照尚不足以生成完整的前端响应类型。
 
@@ -165,7 +172,7 @@ Trace 和 Run 为新调用返回 `estimated_cost_cny` 与 `currency=CNY`。历�
 
 ## 8. 验收方法与结果
 
-本轮前端 `npm run build`、后端 `compileall` 通过。本机数据库已升级到 `0006`，Alembic schema 检查通过。
+历史接入测试记录保留供对照。当前数据库迁移头已到 20261227_0026，预算配置没有新增数据库结构。
 
 - 31 条离线单元测试覆盖请求格式、schema、HTTP 错误、超时、实体约束、规则优先、人工会话跳过、库存确定性、证据校验、用量和价格快照。
 - 12 条 PostgreSQL API 集成测试覆盖草稿持久化、消息幂等、Trace、人工接管后的 AI 辅助、关闭辅助、指定会话与客户范围、库存两字段、费用缺失、429 回退、自动回复持久化与重复请求复用，以及人工发送权限、幂等和审计。

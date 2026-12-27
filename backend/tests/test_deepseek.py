@@ -20,7 +20,14 @@ from app.services.deepseek import DeepSeekClient, IntentPrediction, ReplyPredict
 
 
 def settings(**overrides):
-    return Settings(_env_file=None, ai_mode="live", deepseek_api_key="offline-test-secret", **overrides)
+    values = {
+        "deepseek_message_budget_cny": "0.1",
+        "deepseek_input_cny_per_million": "2",
+        "deepseek_cached_input_cny_per_million": "0.04",
+        "deepseek_output_cny_per_million": "8",
+    }
+    values.update(overrides)
+    return Settings(_env_file=None, ai_mode="live", deepseek_api_key="offline-test-secret", **values)
 
 
 def completion(value, *, finish="stop", usage=True):
@@ -47,12 +54,25 @@ class ClientTests(unittest.TestCase):
 
         return DeepSeekClient(configuration or settings(), httpx.MockTransport(handle))
 
+    def test_budget_is_required_and_reserves_cover_retry_and_output_cap(self):
+        import time
+        client = self.make_client(configuration=settings(deepseek_message_budget_cny=None))
+        missing = client.request_stage("compose", "", {}, ReplyPrediction,
+            deadline=time.perf_counter() + 10, budget_remaining=None)
+        self.assertEqual(missing.error_code, "BUDGET_NOT_CONFIGURED")
+        self.assertEqual(self.requests, [])
+        client = self.make_client(configuration=settings(deepseek_message_budget_cny="0.000001"))
+        exceeded = client.request_stage("compose", "long" * 100, {}, ReplyPrediction,
+            deadline=time.perf_counter() + 10, budget_remaining=Decimal("0.000001"))
+        self.assertEqual(exceeded.error_code, "BUDGET_EXCEEDED")
+        self.assertEqual(self.requests, [])
+
     def test_retry_usage_and_duplicate_reporting(self):
         import time
         config = settings(deepseek_input_cny_per_million=2, deepseek_cached_input_cny_per_million=1,
                           deepseek_output_cny_per_million=8)
         client = self.make_client(completion({"body": 123}), configuration=config)
-        call = client.request_stage("compose", "", {}, ReplyPrediction, deadline=time.perf_counter() + 10)
+        call = client.request_stage("compose", "", {}, ReplyPrediction, deadline=time.perf_counter() + 10, budget_remaining=config.deepseek_message_budget_cny)
         self.assertEqual(len(self.requests), 2)
         first, second = call.attempts()
         self.assertNotEqual(first["call_id"], second["call_id"])
@@ -61,7 +81,7 @@ class ClientTests(unittest.TestCase):
         self.assertEqual(summary["input_tokens"], 200)
         self.assertEqual(summary["estimated_cost"], Decimal("0.00076"))
         self.assertEqual(len(summary["metadata"]["calls"]), 2)
-        self.assertEqual(client.request_stage("compose", "", {}, ReplyPrediction, deadline=0).error_code, "ROUND_TIMEOUT")
+        self.assertEqual(client.request_stage("compose", "", {}, ReplyPrediction, deadline=0, budget_remaining=Decimal("1")).error_code, "ROUND_TIMEOUT")
         self.assertEqual(len(self.requests), 2)
 
     def test_timeout_retry_then_success(self):
@@ -73,10 +93,10 @@ class ClientTests(unittest.TestCase):
             return httpx.Response(200, json=completion({"body": "核实", "evidence_refs": []}))
         seen = []
         client = DeepSeekClient(settings(), httpx.MockTransport(respond))
-        call = client.request_stage("compose", "", {}, ReplyPrediction, deadline=time.perf_counter() + 10)
+        call = client.request_stage("compose", "", {}, ReplyPrediction, deadline=time.perf_counter() + 10, budget_remaining=client.settings.deepseek_message_budget_cny)
         self.assertEqual(call.status, "succeeded")
         self.assertEqual(call.previous[0]["error_code"], "TIMEOUT")
-        self.assertEqual(summarize_calls(call.attempts())["metadata"]["unpriced_call_count"], 2)
+        self.assertEqual(summarize_calls(call.attempts())["metadata"]["unpriced_call_count"], 1)
 
     def test_mock_has_zero_network_requests(self):
         config = Settings(_env_file=None, ai_mode="mock", deepseek_api_key="test")
@@ -171,7 +191,10 @@ class ClientTests(unittest.TestCase):
         self.assertEqual(call.metadata()["price_snapshot"]["input_cny_per_million"], "2")
 
     def test_missing_prices_and_usage_are_not_reported_as_free(self):
-        call = self.make_client().request("compose", "system", {}, ReplyPrediction)
+        config = settings(deepseek_input_cny_per_million=None,
+                          deepseek_cached_input_cny_per_million=None,
+                          deepseek_output_cny_per_million=None)
+        call = self.make_client(configuration=config).request("compose", "system", {}, ReplyPrediction)
         self.assertIsNone(call.estimated_cost)
         self.assertEqual(call.cost_status, "pricing_unconfigured")
         call2 = self.make_client(completion({"body": "核实", "evidence_refs": []}, usage=False)).request("compose", "system", {}, ReplyPrediction)
@@ -190,7 +213,10 @@ class ClientTests(unittest.TestCase):
         self.assertEqual(call.metadata()["currency"], "CNY")
 
     def test_legacy_price_keys_are_not_reinterpreted_as_cny(self):
-        config = settings(deepseek_input_cost_per_million="0.30", deepseek_output_cost_per_million="1.20")
+        config = settings(deepseek_input_cost_per_million="0.30", deepseek_output_cost_per_million="1.20",
+                          deepseek_input_cny_per_million=None,
+                          deepseek_cached_input_cny_per_million=None,
+                          deepseek_output_cny_per_million=None)
         self.assertIsNone(config.deepseek_input_cny_per_million)
         self.assertIsNone(config.deepseek_output_cny_per_million)
 
@@ -200,7 +226,7 @@ class ClientTests(unittest.TestCase):
         self.assertNotIn("offline-test-secret", json.dumps(call.metadata()))
 
     def test_configuration_validation(self):
-        for kw in ({"deepseek_timeout_seconds": 0}, {"deepseek_max_tokens": -1}, {"deepseek_temperature": 3}, {"deepseek_base_url": "http://insecure.example"}, {"deepseek_base_url": "https://user:secret@example.com"}):
+        for kw in ({"deepseek_timeout_seconds": 0}, {"deepseek_message_budget_cny": 0}, {"deepseek_max_tokens": -1}, {"deepseek_temperature": 3}, {"deepseek_base_url": "http://insecure.example"}, {"deepseek_base_url": "https://user:secret@example.com"}):
             with self.subTest(kw=kw), self.assertRaises(ValidationError):
                 settings(**kw)
         self.assertIsNone(settings(deepseek_input_cny_per_million="").deepseek_input_cny_per_million)
@@ -367,6 +393,12 @@ class WorkflowTests(unittest.TestCase):
             self.assertEqual(len(self.requests), count)
             self.assertEqual(len(result["trace_events"][0]["output_summary"]["attempts"]), count)
 
+    def test_live_model_calls_are_blocked_without_a_message_budget(self):
+        result = self.execute(configuration=settings(deepseek_message_budget_cny=None))
+        self.assertEqual(self.requests, [])
+        self.assertEqual(result["llm_calls"][0]["error_code"], "BUDGET_NOT_CONFIGURED")
+        self.assertEqual(result["route"], "review")
+
     def test_cloud_failure_keeps_rule_draft(self):
         result = self.execute(transport_status=429)
         self.assertIn("100%", result["reply_draft"])
@@ -402,7 +434,7 @@ class WorkflowTests(unittest.TestCase):
             run = run_message(db, self.initial_state["batch"], self.initial_state["message"], self.initial_state["conversation"])
         self.assertIsInstance(run, AiRun)
         self.assertEqual(run.input_tokens, 100)
-        self.assertEqual(run.model_metadata["cost_status"], "incomplete")
+        self.assertEqual(run.model_metadata["cost_status"], "estimated")
         self.assertTrue(any(isinstance(args.args[0], TraceEvent) for args in db.add.call_args_list))
         self.assertNotIn("offline-test-secret", json.dumps(run.model_metadata))
 
@@ -420,6 +452,8 @@ class WorkflowTests(unittest.TestCase):
         self.assertTrue(result["configured"])
         self.assertFalse(result["connectivity_verified"])
         self.assertTrue(result["generated_replies_require_review"])
+        self.assertTrue(result["budget_configured"])
+        self.assertEqual(result["message_budget_cny"], "0.1")
         self.assertNotIn("offline-test-secret", json.dumps(result))
 
 

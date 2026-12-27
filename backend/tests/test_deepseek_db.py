@@ -46,6 +46,7 @@ class DeepSeekDatabaseTests(unittest.TestCase):
         self.config = Settings(
             _env_file=None, ai_mode="live", deepseek_api_key="offline-integration-secret",
             deepseek_input_cny_per_million="2", deepseek_cached_input_cny_per_million="0.2",
+            deepseek_message_budget_cny="0.1",
             deepseek_output_cny_per_million="3",
         )
 

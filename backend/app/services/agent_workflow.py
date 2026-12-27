@@ -1,6 +1,7 @@
 import re
 import time
 from datetime import datetime, timedelta
+from decimal import Decimal
 from typing import NotRequired, TypedDict
 from uuid import uuid4
 from zoneinfo import ZoneInfo
@@ -217,7 +218,7 @@ def build_workflow(db: Session):
         settings = get_settings()
         deadline = started + settings.deepseek_timeout_seconds
         if settings.ai_mode == "live" and settings.deepseek_enable_understanding:
-            llm = deepseek_understand(text, entities, deadline=deadline)
+            llm = deepseek_understand(text, entities, deadline=deadline, budget_remaining=settings.deepseek_message_budget_cny)
             if isinstance(llm.value, IntentPrediction):
                 candidate = llm.value
                 proposed = candidate.entities.model_dump(exclude_none=True)
@@ -584,7 +585,12 @@ def build_workflow(db: Session):
             and route_name not in {"clarify", "handoff", "human_only"}
         ):
             llm = deepseek_compose(
-                deadline=state["deadline"], retry=not any(c["attempt"] > 1 for c in calls),
+                deadline=state["deadline"],
+                budget_remaining=(settings.deepseek_message_budget_cny - sum(
+                    (Decimal(str(c["budget_reserved_cny"])) for c in calls
+                     if c.get("budget_reserved_cny") is not None), Decimal(0))
+                    if settings.deepseek_message_budget_cny is not None else None),
+                retry=not any(c["attempt"] > 1 for c in calls),
                 text=state["message"].content, intent=state["intent"], route=route_name,
                 evidence=[item for item in state["evidence"] if item.get("visibility") != "internal"],
                 evidence_refs=state["evidence_refs"],
