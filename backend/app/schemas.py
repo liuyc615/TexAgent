@@ -232,6 +232,15 @@ class CustomerProfileChangeRequest(StrictRequest):
     followup: str | None = Field(default=None, min_length=1, max_length=2000)
 
 
+class StartCustomerConversationRequest(StrictRequest):
+    action_id: str = Field(min_length=1, max_length=100)
+    confirm: Literal[True]
+    contact_id: str = Field(min_length=1, max_length=100)
+    channel: Literal["web", "wecom"]
+    channel_account: str = Field(min_length=1, max_length=100)
+    body: str = Field(min_length=1, max_length=10000, pattern=r"\S")
+
+
 class CustomerFeedbackRequest(StrictRequest):
     action_id: str = Field(min_length=1, max_length=100)
     expected_version: int = Field(ge=0)

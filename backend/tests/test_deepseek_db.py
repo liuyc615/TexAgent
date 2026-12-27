@@ -1236,6 +1236,70 @@ class DeepSeekDatabaseTests(unittest.TestCase):
         conflict = self.client.patch(prefix, json={**body, "action_id": "customer-profile-stale", "expected_version": 1})
         self.assertEqual(conflict.status_code, 409, conflict.text)
 
+    def test_start_customer_conversation_is_confirmed_scoped_and_idempotent(self):
+        batch = self.batch(purpose="demo")
+        batch_id = batch["batch_id"]
+        contact_id = self.db.scalar(select(Contact.id).where(
+            Contact.batch_id == batch_id, Contact.customer_id == "C01",
+        ))
+        self.db.add(Conversation(
+            batch_id=batch_id, id="CV-start-customer", customer_id="C01", contact_id=contact_id,
+            channel="web", channel_account="WEB-DEMO", status="waiting_customer",
+            owner_mode="ai", assignee_id=None, current_message_version=1,
+            last_message_at=self.db.get(DemoBatch, batch_id).clock_now,
+        ))
+        self.db.commit()
+        endpoint = f"/api/v1/batches/{batch_id}/customers/C01/conversations"
+        identity = self.db.scalar(select(ContactIdentity).where(
+            ContactIdentity.batch_id == batch_id, ContactIdentity.contact_id == contact_id,
+        ))
+        profile = self.client.get(f"/api/v1/batches/{batch_id}/customers/C01")
+        self.assertEqual(profile.status_code, 200, profile.text)
+        self.assertEqual(profile.json()["contacts"][0]["identities"], [
+            {"channel": "web", "channel_account": "WEB-DEMO"},
+            {"channel": "wecom", "channel_account": "WC-DEMO"},
+        ])
+        payload = {
+            "action_id": "customer-outreach-1", "confirm": True, "contact_id": contact_id,
+            "channel": identity.channel, "channel_account": identity.account,
+            "body": "您好，我们想跟进近期的面料需求。",
+        }
+        started = self.client.post(endpoint, json=payload)
+        self.assertEqual(started.status_code, 201, started.text)
+        self.assertEqual(started.json()["outbound_status"], "sent")
+        conversation_id = started.json()["conversation_id"]
+        conversation = self.db.get(Conversation, (batch_id, conversation_id))
+        message = self.db.get(Message, (batch_id, started.json()["message_id"]))
+        self.assertEqual(conversation.owner_mode, "human")
+        self.assertEqual(conversation.status, "waiting_customer")
+        self.assertEqual(conversation.assignee_id, "CS-01")
+        self.assertEqual(conversation.current_message_version, 1)
+        self.assertEqual(message.direction, "outbound")
+        self.assertEqual(message.content, payload["body"])
+        self.assertEqual(self.db.scalar(select(func.count()).select_from(AiRun).where(
+            AiRun.batch_id == batch_id, AiRun.conversation_id == conversation_id,
+        )), 0)
+        replay = self.client.post(endpoint, json=payload)
+        self.assertEqual(replay.status_code, 201, replay.text)
+        self.assertTrue(replay.json()["duplicate"])
+        self.assertEqual(replay.json()["conversation_id"], conversation_id)
+        self.assertEqual(self.db.scalar(select(func.count()).select_from(Message).where(
+            Message.batch_id == batch_id, Message.source_message_id == payload["action_id"],
+        )), 1)
+        audit = self.db.scalar(select(AuditLog).where(
+            AuditLog.batch_id == batch_id, AuditLog.action_type == "start_customer_conversation",
+        ))
+        self.assertTrue(audit.details["simulated"])
+        wrong_contact = self.db.scalar(select(Contact.id).where(
+            Contact.batch_id == batch_id, Contact.customer_id == "C02",
+        ))
+        rejected = self.client.post(endpoint, json={**payload, "action_id": "customer-outreach-wrong",
+                                                    "contact_id": wrong_contact})
+        self.assertEqual(rejected.status_code, 422, rejected.text)
+        self.assertIn("CONTACT_CHANNEL_IDENTITY_MISMATCH", rejected.text)
+        wrong_batch = self.client.post(f"/api/v1/batches/{uuid4()}/customers/C01/conversations", json=payload)
+        self.assertEqual(wrong_batch.status_code, 403, wrong_batch.text)
+
     def test_customer_feedback_requires_closed_conversation_and_is_versioned(self):
         batch = self.batch()
         batch_id = batch["batch_id"]

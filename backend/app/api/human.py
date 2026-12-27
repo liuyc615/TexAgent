@@ -9,21 +9,104 @@ from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
 from app.db.models import (
-    AiRun, AuditLog, Customer, CustomerFeedback, CustomerFollowup, CustomerOrder, User, Membership, IdempotencyRecord, Message, Ticket,
+    AiRun, AuditLog, Contact, ContactIdentity, Conversation, Customer, CustomerFeedback, CustomerFollowup, CustomerOrder, User, Membership, IdempotencyRecord, Message, Ticket,
     TicketDraft, TicketDraftVersion, TicketEvent,
     KnowledgeDocument, KnowledgeVersion,
 )
 from app.db.session import get_db
 from app.dependencies.auth import Actor, current_actor, require
 from app.services import citations
-from app.services.authorization import conversation_for, ticket_for_update, ticket_filter
+from app.services.authorization import conversation_filter, conversation_for, ticket_for_update, ticket_filter
 from app.schemas import (
-    WorkspaceChange, NotificationAckRequest, RetryDeliveryRequest, DeliveryReceiptRequest, EndConversationRequest, ActionConfirmRequest, CopilotToggleRequest, TakeoverRequest, TicketAssignRequest,
+    WorkspaceChange, NotificationAckRequest, RetryDeliveryRequest, DeliveryReceiptRequest, EndConversationRequest, ActionConfirmRequest, CopilotToggleRequest, TakeoverRequest, TicketAssignRequest, StartCustomerConversationRequest,
     TicketConfirmRequest, TicketDraftConfirmRequest, TicketDraftCreateRequest,
     TicketDraftVersionRequest, TicketKnowledgeCandidateRequest, TicketTransitionRequest, ReplyDraftSaveRequest, ReplyDraftRejectRequest, CustomerProfileChangeRequest, CustomerFeedbackRequest,
 )
 
 router = APIRouter(tags=["Human workflow"])
+
+
+@router.post("/batches/{batch_id}/customers/{customer_id}/conversations", status_code=201,
+             summary="从客户档案发起模拟外发会话")
+def start_customer_conversation(batch_id: UUID, customer_id: str, body: StartCustomerConversationRequest,
+                                actor: Actor = Depends(require("message:send")),
+                                db: Session = Depends(get_db)) -> dict:
+    if actor.user.role != "agent":
+        raise HTTPException(403, {"code": "CUSTOMER_CONVERSATION_START_FORBIDDEN", "message": "当前角色不能从客户档案发起会话"})
+    batch = actor.batch
+    if batch_id != batch.id:
+        raise HTTPException(404, {"code": "BATCH_NOT_FOUND", "message": "批次不可用"})
+    db.refresh(batch, with_for_update={"read": True})
+    if batch.purpose != "demo" or not batch.is_synthetic or batch.mode != "mock" or batch.status != "active":
+        raise HTTPException(409, {"code": "SIMULATED_CHANNEL_UNAVAILABLE", "message": "仅活动中的合成模拟批次可发起模拟会话"})
+    customer = db.scalar(select(Customer).where(
+        Customer.batch_id == batch_id, Customer.id == customer_id,
+    ).with_for_update())
+    if customer is None:
+        raise HTTPException(404, {"code": "CUSTOMER_NOT_FOUND", "message": "客户档案不可用"})
+    permitted = db.scalar(select(Conversation.id).where(
+        Conversation.batch_id == batch_id, Conversation.customer_id == customer_id,
+        conversation_filter(actor),
+    ).limit(1)) or db.scalar(select(Ticket.id).where(
+        Ticket.batch_id == batch_id, Ticket.customer_id == customer_id, ticket_filter(actor),
+    ).limit(1))
+    if not permitted:
+        raise HTTPException(404, {"code": "CUSTOMER_NOT_FOUND", "message": "客户档案不可用"})
+    contact = db.scalar(select(Contact).where(
+        Contact.batch_id == batch_id, Contact.id == body.contact_id,
+        Contact.customer_id == customer_id,
+    ))
+    identity = db.scalar(select(ContactIdentity).where(
+        ContactIdentity.batch_id == batch_id, ContactIdentity.contact_id == body.contact_id,
+        ContactIdentity.channel == body.channel, ContactIdentity.account == body.channel_account,
+    ))
+    if contact is None or identity is None:
+        raise HTTPException(422, {"code": "CONTACT_CHANNEL_IDENTITY_MISMATCH", "message": "联系人没有匹配的模拟渠道身份"})
+    payload = {"customer_id": customer_id, **body.model_dump()}
+    existing = _action(actor, db, "start_customer_conversation", body.action_id, payload)
+    if existing and existing.resource_id != "pending":
+        conversation = db.get(Conversation, (batch_id, existing.resource_id))
+        message = db.scalar(select(Message).where(
+            Message.batch_id == batch_id, Message.conversation_id == existing.resource_id,
+            Message.direction == "outbound", Message.source_message_id == body.action_id,
+        ))
+        if conversation is None or message is None:
+            raise HTTPException(409, {"code": "CONVERSATION_CHANGED", "message": "会话状态已变化，请刷新客户档案"})
+        return {"conversation_id": conversation.id, "message_id": message.id,
+                "outbound_status": message.status, "duplicate": True}
+    conversation_id = f"CV-{uuid4().hex[:12]}"
+    message_id = f"MSG-{uuid4().hex[:12]}"
+    message_status = simulated_status(batch)
+    conversation = Conversation(
+        batch_id=batch_id, id=conversation_id, customer_id=customer_id, contact_id=body.contact_id,
+        channel=body.channel, channel_account=body.channel_account,
+        status="waiting_customer" if message_status == "sent" else "pending_agent",
+        owner_mode="human", assignee_id=actor.user.id, current_message_version=1,
+        last_message_at=batch.clock_now,
+    )
+    db.add(conversation)
+    db.add(Message(
+        batch_id=batch_id, id=message_id, conversation_id=conversation_id,
+        channel=body.channel, channel_account=body.channel_account, source_message_id=body.action_id,
+        direction="outbound", status=message_status, content=body.body.strip(),
+        attachment_refs=[], evidence_refs=[], created_at=batch.clock_now,
+    ))
+    action = db.scalar(select(IdempotencyRecord).where(
+        IdempotencyRecord.operation == _operation(actor, "start_customer_conversation"),
+        IdempotencyRecord.key == body.action_id,
+    ))
+    if action:
+        action.resource_id = conversation_id
+    _audit(db, batch_id=batch_id, action_id=body.action_id, actor=actor,
+           action_type="start_customer_conversation", resource_type="conversation",
+           resource_id=conversation_id, result="succeeded",
+           details={"customer_id": customer_id, "contact_id": body.contact_id,
+                    "channel": body.channel, "channel_account": body.channel_account,
+                    "message_id": message_id, "delivery_status": message_status,
+                    "simulated": True})
+    db.commit()
+    return {"conversation_id": conversation_id, "message_id": message_id,
+            "outbound_status": message_status, "duplicate": False}
 
 
 @router.patch("/batches/{batch_id}/customers/{customer_id}", summary="更新客户服务标签或记录跟进")

@@ -162,6 +162,12 @@ export const backendApi = {
   async getCustomerProfile(customerId) {
     return request(`/batches/${this.ensureBatch()}/customers/${encodeURIComponent(customerId)}`)
   },
+  async startCustomerConversation(customerId, actionId, contactId, channel, channelAccount, body) {
+    return request(`/batches/${this.ensureBatch()}/customers/${encodeURIComponent(customerId)}/conversations`, {
+      method: 'POST',
+      body: JSON.stringify({ action_id: actionId, confirm: true, contact_id: contactId, channel, channel_account: channelAccount, body }),
+    })
+  },
   async updateCustomerProfile(customerId, actionId, expectedVersion, serviceTags, followup) {
     return request(`/batches/${this.ensureBatch()}/customers/${encodeURIComponent(customerId)}`, {
       method: 'PATCH', body: JSON.stringify({ action_id: actionId, expected_version: expectedVersion, service_tags: serviceTags, followup }),

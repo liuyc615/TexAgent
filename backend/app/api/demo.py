@@ -192,7 +192,13 @@ def customer_profile(batch_id: UUID, customer_id: str, actor: Actor = Depends(re
     return {
         "customer_id": customer.id, "name": customer.name, "tier": customer.tier,
         "service_tags": customer.service_tags, "row_version": customer.row_version,
-        "contacts": [{"contact_id": item.id, "display_name": item.display_name} for item in contacts],
+        "contacts": [{"contact_id": item.id, "display_name": item.display_name,
+                      "identities": [{"channel": identity.channel, "channel_account": identity.account}
+                                     for identity in db.scalars(select(ContactIdentity).where(
+                                         ContactIdentity.batch_id == batch_id,
+                                         ContactIdentity.contact_id == item.id,
+                                     ).order_by(ContactIdentity.channel, ContactIdentity.account)).all()]}
+                     for item in contacts],
         "followups": [{"followup_id": item.id, "actor_id": item.actor_id, "actor_role": item.actor_role,
                        "content": item.content, "created_at": item.created_at} for item in followups],
         "conversations": [{"conversation_id": item.id, "status": item.status, "last_message_at": item.last_message_at} for item in conversations],

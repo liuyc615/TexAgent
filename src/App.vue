@@ -15,6 +15,7 @@ import ReplyCitations from './ReplyCitations.vue'
 import KnowledgeImport from './KnowledgeImport.vue'
 import KnowledgeSearch from './KnowledgeSearch.vue'
 import { backendApi } from './backendApi.js'
+import CustomerConversationStart from './CustomerConversationStart.vue'
 import { conversationQueueStatus } from './conversationStatus.js'
 import TracePanel from './TracePanel.vue'
 import { formatDuration, presentTrace, traceNodeLabel, traceOutcome } from './tracePresentation.js'
@@ -352,7 +353,7 @@ async function loadConversation(remote) {
     id, scenarioId: id, customer, contact, customerId: remote.customer_id, contactId: contact?.id,
     company: customer?.name || '未绑定客户', name: contact?.display_name || '访客',
     orders: context.orders.map((order) => ({ ...order, id: order.order_id, customer_id: remote.customer_id })),
-    channel: remote.channel, time: remote.last_message_at, preview: inbound?.content || '',
+    channel: remote.channel, time: remote.last_message_at, preview: inbound?.content || timeline.items.at(-1)?.content || '',
     ownerMode: remote.owner_mode, status: remote.status, assigneeId: remote.assignee_id, currentMessageVersion: remote.current_message_version,
     intent: run && run.message_id === inbound?.message_id ? run.intent : null,
     entities: run && run.message_id === inbound?.message_id ? run.entities : {},
@@ -875,6 +876,7 @@ refreshBackendState()
 
 <template>
   <div class="app-shell">
+    <CustomerConversationStart v-if="activeView === 'customers' && customerProfile" :profile="customerProfile" :can-start="isAgent" @error="toast" @created="async (result) => { await refreshBackendState(); await openCustomerProfile(customerProfile.customer_id); await openReferencedConversation(result.conversation_id); toast(result.outbound_status === 'sent' ? '模拟会话已创建，消息已记入模拟渠道' : '模拟会话已创建，发送状态需要核对') }" />
     <aside class="sidebar" aria-label="主导航">
       <div class="brand-lockup"><div class="brand-mark"><span></span><span></span><span></span></div><div><div class="brand-name">TexAgent</div><div class="brand-subtitle">AI SERVICE WORKBENCH</div></div></div>
       <div class="workspace-switcher"><div class="workspace-icon">T</div><div class="workspace-copy"><strong>TexAgent Demo</strong><span>独立 Mock 批次</span></div><span class="tiny-icon">⌄</span></div>
