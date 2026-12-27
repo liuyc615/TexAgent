@@ -6,7 +6,7 @@ from fastapi import APIRouter, Depends, Query
 from sqlalchemy import case, func, select
 from sqlalchemy.orm import Session
 
-from app.db.models import AiRun, AuditLog, Conversation, Customer, CustomerFeedback, Message, Ticket, TicketEvent
+from app.db.models import AiRun, AuditLog, Conversation, Customer, CustomerFeedback, CustomerOrder, Message, Ticket, TicketEvent
 from app.db.session import get_db
 from app.dependencies.auth import Actor, require
 from app.services.authorization import conversation_filter, ticket_filter
@@ -394,6 +394,110 @@ def compare_periods(
         "previous_window": {"from": previous_start.date(), "to": previous_end.date()},
         "changes": changes,
         "calculated_at": actor.batch.clock_now,
+    }
+
+
+@router.get("/batches/{batch_id}/analytics/customers", summary="查询授权客户的服务分析")
+def customer_analytics(
+    batch_id: UUID,
+    from_date: date | None = Query(default=None, alias="from"),
+    to_date: date | None = Query(default=None, alias="to"),
+    channel: str | None = None,
+    customer_tier: str | None = None,
+    page: int = 1,
+    page_size: int = 20,
+    actor: Actor = Depends(require("analytics:read")),
+    db: Session = Depends(get_db),
+) -> dict:
+    from fastapi import HTTPException
+
+    if page < 1 or page_size < 1 or page_size > 100:
+        raise HTTPException(422, {"code": "INVALID_PAGINATION", "message": "分页参数无效"})
+    if from_date and to_date and (to_date < from_date or (to_date - from_date).days > 90):
+        raise HTTPException(422, {"code": "INVALID_DATE_RANGE", "message": "客户分析日期范围须为 1 至 91 天"})
+    if customer_tier and customer_tier not in {"key", "standard", "new"}:
+        raise HTTPException(422, {"code": "INVALID_CUSTOMER_TIER", "message": "客户等级无效"})
+    beijing = ZoneInfo("Asia/Shanghai")
+    start_at = datetime.combine(from_date, time.min, tzinfo=beijing) if from_date else None
+    end_at = datetime.combine(to_date + timedelta(days=1), time.min, tzinfo=beijing) if to_date else None
+
+    scoped_conversations = select(Conversation.id).where(
+        Conversation.batch_id == batch_id, Conversation.customer_id == Customer.id,
+        conversation_filter(actor),
+    ).correlate(Customer)
+    conversation_count_query = select(func.count(Conversation.id)).where(
+        Conversation.batch_id == batch_id, Conversation.customer_id == Customer.id,
+        conversation_filter(actor),
+    ).correlate(Customer)
+    if channel:
+        scoped_conversations = scoped_conversations.where(Conversation.channel == channel)
+        conversation_count_query = conversation_count_query.where(Conversation.channel == channel)
+    if start_at:
+        scoped_conversations = scoped_conversations.where(Conversation.last_message_at >= start_at)
+        conversation_count_query = conversation_count_query.where(Conversation.last_message_at >= start_at)
+    if end_at:
+        scoped_conversations = scoped_conversations.where(Conversation.last_message_at < end_at)
+        conversation_count_query = conversation_count_query.where(Conversation.last_message_at < end_at)
+
+    conversation_count = conversation_count_query.scalar_subquery()
+    last_service_at = select(func.max(Conversation.last_message_at)).where(
+        Conversation.batch_id == batch_id, Conversation.customer_id == Customer.id,
+        Conversation.id.in_(scoped_conversations),
+    ).scalar_subquery()
+    open_ticket_query = select(func.count(Ticket.id)).where(
+        Ticket.batch_id == batch_id, Ticket.customer_id == Customer.id, ticket_filter(actor),
+        Ticket.source_type == "created", Ticket.status.notin_(["resolved", "closed"]),
+    ).correlate(Customer)
+    overdue_ticket_query = select(func.count(Ticket.id)).where(
+        Ticket.batch_id == batch_id, Ticket.customer_id == Customer.id, ticket_filter(actor),
+        Ticket.source_type == "created",
+        Ticket.status.in_(["pending", "assigned", "in_progress", "awaiting_customer"]),
+        Ticket.sla_due_at < actor.batch.clock_now,
+    ).correlate(Customer)
+    if start_at:
+        open_ticket_query = open_ticket_query.where(Ticket.created_at >= start_at)
+        overdue_ticket_query = overdue_ticket_query.where(Ticket.created_at >= start_at)
+    if end_at:
+        open_ticket_query = open_ticket_query.where(Ticket.created_at < end_at)
+        overdue_ticket_query = overdue_ticket_query.where(Ticket.created_at < end_at)
+    open_ticket_count = open_ticket_query.scalar_subquery()
+    overdue_ticket_count = overdue_ticket_query.scalar_subquery()
+    order_count = select(func.count()).where(
+        CustomerOrder.batch_id == batch_id, CustomerOrder.customer_id == Customer.id,
+    ).scalar_subquery()
+    order_quantity = select(func.coalesce(func.sum(CustomerOrder.quantity_m), 0)).where(
+        CustomerOrder.batch_id == batch_id, CustomerOrder.customer_id == Customer.id,
+    ).scalar_subquery()
+    feedback_count = select(func.count(CustomerFeedback.conversation_id)).where(
+        CustomerFeedback.batch_id == batch_id, CustomerFeedback.customer_id == Customer.id,
+        CustomerFeedback.conversation_id.in_(scoped_conversations),
+    ).scalar_subquery()
+    satisfaction = select(func.avg(CustomerFeedback.rating)).where(
+        CustomerFeedback.batch_id == batch_id, CustomerFeedback.customer_id == Customer.id,
+        CustomerFeedback.conversation_id.in_(scoped_conversations),
+    ).scalar_subquery()
+    stmt = select(Customer.id, Customer.name, Customer.tier, conversation_count.label("conversation_count"),
+                  last_service_at.label("last_service_at"), open_ticket_count.label("open_ticket_count"),
+                  overdue_ticket_count.label("overdue_ticket_count"), order_count.label("order_count"),
+                  order_quantity.label("order_quantity_m"), feedback_count.label("feedback_count"),
+                  satisfaction.label("satisfaction_average")).where(Customer.batch_id == batch_id)
+    if customer_tier:
+        stmt = stmt.where(Customer.tier == customer_tier)
+    stmt = stmt.where((conversation_count > 0) | (open_ticket_count > 0))
+    total = db.scalar(select(func.count()).select_from(stmt.subquery())) or 0
+    rows = db.execute(stmt.order_by(last_service_at.desc().nullslast(), Customer.name)
+                      .offset((page - 1) * page_size).limit(page_size)).all()
+    return {
+        "items": [{
+            "customer_id": row.id, "name": row.name, "tier": row.tier,
+            "conversation_count": row.conversation_count, "last_service_at": row.last_service_at,
+            "open_ticket_count": row.open_ticket_count, "overdue_ticket_count": row.overdue_ticket_count,
+            "order_count": row.order_count, "order_quantity_m": float(row.order_quantity_m),
+            "satisfaction_count": row.feedback_count,
+            "satisfaction_average": round(float(row.satisfaction_average), 2) if row.satisfaction_average is not None else None,
+        } for row in rows],
+        "page": page, "page_size": page_size, "total": total,
+        "filters": {"from": from_date, "to": to_date, "channel": channel, "customer_tier": customer_tier},
     }
 
 

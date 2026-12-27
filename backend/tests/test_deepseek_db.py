@@ -884,6 +884,10 @@ class DeepSeekDatabaseTests(unittest.TestCase):
         analytics = self.client.get(f"/api/v1/batches/{batch_id}/analytics/conversations").json()
         self.assertEqual(analytics["satisfaction_count"], 1)
         self.assertEqual(analytics["satisfaction_average"], 4)
+        customer_analytics = self.client.get(f"/api/v1/batches/{batch_id}/analytics/customers").json()
+        customer = next(item for item in customer_analytics["items"] if item["customer_id"] == "C01")
+        self.assertEqual(customer["conversation_count"], 1)
+        self.assertEqual(customer["satisfaction_average"], 4)
 
     def test_analytics_trends_returns_daily_zero_filled_window_and_rejects_unknown_metric(self):
         from datetime import datetime, time, timedelta

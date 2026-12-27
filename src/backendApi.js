@@ -220,6 +220,10 @@ export const backendApi = {
   async getConversationAnalytics() {
     return request(`/batches/${this.ensureBatch()}/analytics/conversations`)
   },
+  async getCustomerAnalytics(customerTier = '') {
+    const query = customerTier ? `?customer_tier=${encodeURIComponent(customerTier)}` : ''
+    return request(`/batches/${this.ensureBatch()}/analytics/customers${query}`)
+  },
   async getAnalyticsDrilldown(filters = {}) {
     const query = new URLSearchParams()
     for (const [key, value] of Object.entries(filters)) if (value !== '' && value != null) query.set(key, value)
