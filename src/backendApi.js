@@ -187,6 +187,10 @@ export const backendApi = {
     const batchId = this.ensureBatch()
     return request(`/batches/${batchId}/analytics/overview`)
   },
+  async getAnalyticsTrends(metric = 'conversations') {
+    const batchId = this.ensureBatch()
+    return request(`/batches/${batchId}/analytics/trends?metric=${encodeURIComponent(metric)}`)
+  },
   async getAIConfig() {
     return request('/ai/config')
   },

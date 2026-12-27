@@ -803,6 +803,22 @@ class DeepSeekDatabaseTests(unittest.TestCase):
         conflict = self.client.patch(prefix, json={**body, "action_id": "customer-profile-stale", "expected_version": 1})
         self.assertEqual(conflict.status_code, 409, conflict.text)
 
+    def test_analytics_trends_returns_daily_zero_filled_window_and_rejects_unknown_metric(self):
+        from datetime import timedelta
+
+        batch = self.batch()
+        initial_day = self.db.get(DemoBatch, batch["batch_id"]).initial_time.date()
+        prefix = f"/api/v1/batches/{batch['batch_id']}/analytics/trends"
+        response = self.client.get(prefix, params={
+            "metric": "conversations", "from": (initial_day - timedelta(days=1)).isoformat(),
+            "to": (initial_day + timedelta(days=1)).isoformat(),
+        })
+        self.assertEqual(response.status_code, 200, response.text)
+        self.assertEqual(len(response.json()["items"]), 3)
+        self.assertEqual([item["value"] for item in response.json()["items"]], [0, 0, 0])
+        rejected = self.client.get(prefix, params={"metric": "cost"})
+        self.assertEqual(rejected.status_code, 422)
+
 
 if __name__ == "__main__":
     unittest.main()

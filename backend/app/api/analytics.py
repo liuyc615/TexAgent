@@ -1,4 +1,4 @@
-from datetime import datetime
+from datetime import date, datetime, time, timedelta, timezone
 from uuid import UUID
 
 from fastapi import APIRouter, Depends, Query
@@ -108,14 +108,45 @@ def overview(
 
 
 @router.get("/batches/{batch_id}/analytics/trends", summary="查询演示批次日趋势")
-def trends(batch_id: UUID, metric: str = "conversations", actor: Actor = Depends(require("analytics:read")), db: Session = Depends(get_db)) -> dict:
+def trends(
+    batch_id: UUID, metric: str = "conversations",
+    from_date: date | None = Query(default=None, alias="from"),
+    to_date: date | None = Query(default=None, alias="to"),
+    actor: Actor = Depends(require("analytics:read")), db: Session = Depends(get_db),
+) -> dict:
     batch = actor.batch
     allowed = select(Conversation.id).where(Conversation.batch_id == batch_id, conversation_filter(actor))
-    conversation_count = db.scalar(select(func.count()).select_from(allowed.subquery())) or 0
-    run_count = db.scalar(select(func.count()).where(AiRun.batch_id == batch_id, AiRun.conversation_id.in_(allowed))) or 0
-    ticket_count = db.scalar(select(func.count()).where(Ticket.batch_id == batch_id, Ticket.source_type == "created", ticket_filter(actor))) or 0
-    values = {"conversations": conversation_count, "runs": run_count, "tickets": ticket_count}
-    return {"batch_id": batch_id, "metric": metric, "granularity": "day", "items": [{"date": batch.initial_time.date(), "value": values.get(metric, 0)}]}
+    end_day = to_date or batch.clock_now.date()
+    start_day = from_date or max(batch.initial_time.date(), end_day - timedelta(days=6))
+    if end_day < start_day or (end_day - start_day).days > 90:
+        from fastapi import HTTPException
+        raise HTTPException(422, {"code": "INVALID_TREND_RANGE", "message": "趋势日期范围须为 1 至 91 天"})
+    start_at = datetime.combine(start_day, time.min, tzinfo=timezone.utc)
+    end_at = datetime.combine(end_day + timedelta(days=1), time.min, tzinfo=timezone.utc)
+    if metric == "conversations":
+        stmt = select(func.date(Message.created_at).label("day"), func.count(func.distinct(Message.conversation_id))).where(
+            Message.batch_id == batch_id, Message.conversation_id.in_(allowed), Message.direction == "inbound",
+            Message.created_at >= start_at, Message.created_at < end_at,
+        ).group_by(func.date(Message.created_at))
+    elif metric == "runs":
+        stmt = select(func.date(AiRun.created_at).label("day"), func.count()).where(
+            AiRun.batch_id == batch_id, AiRun.conversation_id.in_(allowed),
+            AiRun.created_at >= start_at, AiRun.created_at < end_at,
+        ).group_by(func.date(AiRun.created_at))
+    elif metric == "tickets":
+        stmt = select(func.date(Ticket.created_at).label("day"), func.count()).where(
+            Ticket.batch_id == batch_id, Ticket.source_type == "created", ticket_filter(actor),
+            Ticket.created_at >= start_at, Ticket.created_at < end_at,
+        ).group_by(func.date(Ticket.created_at))
+    else:
+        from fastapi import HTTPException
+        raise HTTPException(422, {"code": "INVALID_TREND_METRIC", "message": "不支持的趋势指标"})
+    values = {day.isoformat(): value for day, value in db.execute(stmt)}
+    items = [{"date": (start_day + timedelta(days=offset)).isoformat(),
+              "value": values.get((start_day + timedelta(days=offset)).isoformat(), 0)}
+             for offset in range((end_day - start_day).days + 1)]
+    return {"batch_id": batch_id, "metric": metric, "granularity": "day",
+            "window": {"from": start_day.isoformat(), "to": end_day.isoformat()}, "items": items}
 
 
 @router.get("/batches/{batch_id}/audit-logs", summary="查询人工操作审计记录")
