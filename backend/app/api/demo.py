@@ -78,6 +78,23 @@ def customer_profile(batch_id: UUID, customer_id: str, actor: Actor = Depends(re
     tickets = db.scalars(select(Ticket).where(
         Ticket.batch_id == batch_id, Ticket.customer_id == customer_id, ticket_filter(actor),
     ).order_by(Ticket.created_at.desc()).limit(100)).all()
+    if actor.user.role != "manager" and not conversations and not tickets:
+        raise HTTPException(404, {"code": "CUSTOMER_NOT_FOUND", "message": "客户档案不可用"})
+    conversation_ids = [item.id for item in conversations]
+    message_counts = db.execute(select(
+        Message.conversation_id, func.count(Message.id),
+    ).where(Message.batch_id == batch_id, Message.conversation_id.in_(conversation_ids),
+            Message.direction == "inbound").group_by(Message.conversation_id)).all() if conversation_ids else []
+    issue_counts = db.execute(select(AiRun.intent, func.count()).where(
+        AiRun.batch_id == batch_id, AiRun.conversation_id.in_(conversation_ids),
+    ).group_by(AiRun.intent).order_by(func.count().desc()).limit(10)).all() if conversation_ids else []
+    order_totals = db.execute(select(
+        func.count(CustomerOrder.id), func.coalesce(func.sum(CustomerOrder.quantity_m), 0),
+    ).where(
+        CustomerOrder.batch_id == batch_id, CustomerOrder.customer_id == customer_id,
+    )).one()
+    open_tickets = [item for item in tickets if item.status not in {"resolved", "closed"}]
+    overdue_tickets = [item for item in open_tickets if item.sla_due_at < actor.batch.clock_now]
     return {
         "customer_id": customer.id, "name": customer.name, "tier": customer.tier,
         "service_tags": customer.service_tags, "row_version": customer.row_version,
@@ -89,6 +106,15 @@ def customer_profile(batch_id: UUID, customer_id: str, actor: Actor = Depends(re
                     "quantity_m": item.quantity_m, "stage": item.stage} for item in orders],
         "tickets": [{"ticket_id": item.id, "title": item.title, "status": item.status,
                      "priority": item.priority, "sla_due_at": item.sla_due_at} for item in tickets],
+        "service_summary": {
+            "conversation_count": len(conversations),
+            "repeat_consultation_count": sum(1 for _, count in message_counts if count > 1),
+            "order_count": order_totals[0], "order_quantity_m": float(order_totals[1]),
+            "open_ticket_count": len(open_tickets), "overdue_ticket_count": len(overdue_tickets),
+            "issue_counts": [{"intent": intent, "count": count} for intent, count in issue_counts],
+            "transaction_amount_cny": None,
+            "transaction_amount_unavailable_reason": "演示订单未包含成交金额字段",
+        },
     }
 
 

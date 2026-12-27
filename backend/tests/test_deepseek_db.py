@@ -832,10 +832,19 @@ class DeepSeekDatabaseTests(unittest.TestCase):
 
     def test_customer_profile_tags_and_followups_are_versioned_and_audited(self):
         batch = self.batch()
+        batch_id = batch["batch_id"]
+        contact_id = self.db.scalar(select(Contact.id).where(Contact.batch_id == batch_id, Contact.customer_id == "C01"))
+        self.db.add(Conversation(batch_id=batch_id, id="CV-customer-profile", customer_id="C01", contact_id=contact_id,
+                                 channel="web", channel_account="WEB-DEMO", status="waiting_customer",
+                                 owner_mode="ai", assignee_id=None, current_message_version=0,
+                                 last_message_at=self.db.get(DemoBatch, batch_id).clock_now))
+        self.db.commit()
         prefix = f"/api/v1/batches/{batch['batch_id']}/customers/C01"
         initial = self.client.get(prefix)
         self.assertEqual(initial.status_code, 200, initial.text)
         self.assertEqual(initial.json()["service_tags"], [])
+        self.assertEqual(initial.json()["service_summary"]["conversation_count"], 1)
+        self.assertIsNone(initial.json()["service_summary"]["transaction_amount_cny"])
         body = {"action_id": "customer-profile-1", "expected_version": initial.json()["row_version"],
                 "service_tags": ["重点客户", "关注交期"], "followup": "已记录本周的面料需求跟进。"}
         updated = self.client.patch(prefix, json=body)

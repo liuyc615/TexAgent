@@ -234,6 +234,7 @@ P7 使用服务端 Session、HttpOnly Cookie 和 CSRF 校验。所有业务接�
 - `GET /batches/{batch_id}/tickets/{ticket_id}/attachments/{attachment_id}` 下载附件。附件始终作为工单内部资料，读取者必须拥有工单读取权限及对应资源范围。
 - `GET /batches/{batch_id}/analytics/drilldown` 按日期、渠道、客户等级、状态和问题类型查询授权范围内的会话或正式工单明细，支持分页。日期按北京时间自然日计算，最多 91 天。
 - `GET /batches/{batch_id}/analytics/compare` 将指定 1～91 天日期窗口与紧邻的等长上一周期对比，返回会话、AI 处理、回复、接管、工单和可见成本的变化值。上一周期为零时变化率返回空值。
+- `GET /batches/{batch_id}/customers/{customer_id}` 返回当前授权范围内的联系人、会话、订单、工单及服务概况，包括重复咨询、订单数量、未解决和逾期工单、问题类型分布。没有成交金额来源时返回空值及原因，不推算金额。
 
 确认建单请求示例如下。
 
