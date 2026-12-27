@@ -412,6 +412,7 @@ class Message(Base):
     direction: Mapped[str] = mapped_column(String, nullable=False)
     status: Mapped[str] = mapped_column(String, nullable=False, server_default="received")
     content: Mapped[str] = mapped_column(Text, nullable=False)
+    delivery_attempt: Mapped[int] = mapped_column(Integer, server_default="1")
     attachment_refs: Mapped[list[str]] = mapped_column(JSONB, nullable=False, server_default="[]")
     evidence_refs: Mapped[list[str]] = mapped_column(JSONB, nullable=False, server_default="[]")
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)

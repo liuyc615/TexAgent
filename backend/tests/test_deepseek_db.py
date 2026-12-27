@@ -493,6 +493,30 @@ class DeepSeekDatabaseTests(unittest.TestCase):
         final = self.client.get(prefix + f"/conversations/{result['conversation_id']}/messages").json()
         self.assertEqual(len([item for item in final["items"] if item["direction"] == "outbound"]), 1)
 
+    def test_unknown_blocks_resend_and_failed_retries_same_message_once(self):
+        batch = self.batch()
+        prefix = f"/api/v1/batches/{batch['batch_id']}"
+        def mode(name, revision):
+            result = self.manager.post(prefix + "/workspace", json={
+                "action_id": str(uuid4()), "expected_version": revision, "receipt_mode": name})
+            self.assertEqual(result.status_code, 200, result.text)
+        mode("unknown", 1)
+        data = self.ingest(batch, text="您好")
+        run = data["ai_run"]["run_id"]
+        path = prefix + "/messages/" + run + "-AI"
+        body = {"action_id": str(uuid4()), "conversation_version": 1, "confirm": True}
+        self.assertEqual(self.client.post(prefix + "/runs/" + run + ":send", json=body).status_code, 409)
+        self.assertEqual(self.client.post(path + ":retry", json=dict(body, expected_attempt=1)).status_code, 409)
+        receipt = {"action_id": str(uuid4()), "status": "failed"}
+        self.assertEqual(self.client.post(path + ":receipt", json=receipt).status_code, 200)
+        mode("success", 2)
+        retry = dict(body, action_id=str(uuid4()), expected_attempt=1)
+        self.assertEqual(self.client.post(path + ":retry", json=retry).json()["status"], "sent")
+        self.assertTrue(self.client.post(path + ":retry", json=retry).json()["duplicate"])
+        self.assertEqual(self.client.post(path + ":receipt", json=receipt).status_code, 409)
+        rows = self.client.get(prefix + "/conversations/" + data["conversation_id"] + "/messages").json()["items"]
+        self.assertEqual([r["delivery_attempt"] for r in rows if r["direction"] == "outbound"], [2])
+
     def test_selected_frontend_conversation_is_respected(self):
         batch = self.batch(purpose="demo")
         response = self.ingest(batch, text="JX-220 色号 19-4024 还有多少库存？", conversation_id="V02", channel="wecom")

@@ -18,7 +18,7 @@ from app.dependencies.auth import Actor, current_actor, require
 from app.services import citations
 from app.services.authorization import conversation_for, ticket_for_update, ticket_filter
 from app.schemas import (
-    WorkspaceChange, DeliveryReceiptRequest, EndConversationRequest, ActionConfirmRequest, CopilotToggleRequest, TakeoverRequest, TicketAssignRequest,
+    WorkspaceChange, RetryDeliveryRequest, DeliveryReceiptRequest, EndConversationRequest, ActionConfirmRequest, CopilotToggleRequest, TakeoverRequest, TicketAssignRequest,
     TicketConfirmRequest, TicketDraftConfirmRequest, TicketDraftCreateRequest,
     TicketDraftVersionRequest, TicketKnowledgeCandidateRequest, TicketTransitionRequest, ReplyDraftSaveRequest, ReplyDraftRejectRequest, CustomerProfileChangeRequest, CustomerFeedbackRequest,
 )
@@ -310,6 +310,8 @@ def send_reply(batch_id: UUID, run_id: str, body: ActionConfirmRequest, actor: A
         raise HTTPException(409, detail={"code": "STALE_CONVERSATION", "message": "会话已更新，请刷新草稿"})
     if body.expected_draft_version is not None and run.reply_draft_version != body.expected_draft_version:
         raise HTTPException(409, detail={"code": "STALE_DRAFT", "message": "回复草稿已更新，请重新核对并确认"})
+    if run.route in {"auto", "clarify"} and db.get(Message, (batch_id, run.id + "-AI")):
+        raise HTTPException(409, {"code": "DELIVERY_EXISTS", "message": "已提交模拟发送，请在原消息核对回执"})
     if run.state != "waiting_review" or not run.reply_draft:
         raise HTTPException(409, detail={"code": "DRAFT_INVALIDATED", "message": "当前回复草稿已失效，请基于最新消息重新处理"})
     content = body.body or run.reply_draft
@@ -422,6 +424,11 @@ def send_human_message(batch_id: UUID, conversation_id: str, body: ActionConfirm
     latest_message = db.scalar(select(Message).where(Message.batch_id == batch_id, Message.conversation_id == conversation.id).order_by(Message.created_at.desc()).limit(1))
     message_created_at = latest_message.created_at + timedelta(microseconds=1) if latest_message else batch.clock_now
     message_id = f"MSG-{uuid4().hex[:12]}"
+    if db.scalar(select(Message.id).where(
+        Message.batch_id == batch_id, Message.conversation_id == conversation_id,
+        Message.direction == "outbound", Message.status == "unknown", Message.content == body.body,
+    ).limit(1)):
+        raise HTTPException(409, {"code": "RECEIPT_PENDING", "message": "相同消息回执待核对，请勿重复发送"})
     selected = citations.for_send(db, batch, conversation, body)
     outbound = Message(batch_id=batch_id, id=message_id, conversation_id=conversation.id, channel=conversation.channel, channel_account=conversation.channel_account, source_message_id=body.action_id, direction="outbound", status="sent", content=body.body, attachment_refs=[], evidence_refs=[c.reference for c in selected], created_at=message_created_at)
     db.add(outbound)
@@ -846,16 +853,71 @@ def update_workspace(batch_id: UUID, body: WorkspaceChange, actor: Actor = Depen
     return {"workspace": policy, "clock_now": now, "duplicate": False}
 
 
+def delivery_target(db, actor, message_id):
+    message = db.get(Message, (actor.batch.id, message_id))
+    if not message or message.direction != "outbound":
+        raise HTTPException(404, {"code": "OUTBOUND_MESSAGE_NOT_FOUND", "message": "出站消息不存在"})
+    conversation = conversation_for(db, actor, message.conversation_id, lock=True)
+    db.refresh(message, with_for_update=True)
+    run = db.get(AiRun, (actor.batch.id, message.id.removesuffix("-AI"))) if message.id.endswith("-AI") else None
+    latest = db.scalar(select(Message.id).where(
+        Message.batch_id == actor.batch.id, Message.conversation_id == conversation.id,
+    ).order_by(Message.created_at.desc(), Message.id.desc()).limit(1))
+    current = latest == message.id and conversation.status != "closed"
+    return conversation, message, run, current
+
+
+@router.post("/batches/{batch_id}/messages/{message_id}:retry", summary="核实发送失败后重试原消息")
+def retry_delivery(batch_id: UUID, message_id: str, body: RetryDeliveryRequest,
+                   actor: Actor = Depends(require("message:send")), db: Session = Depends(get_db)):
+    from app.db.models import KnowledgeCitation, MessageKnowledgeRef
+    conversation, message, run, current = delivery_target(db, actor, message_id)
+    prior = _action(actor, db, "retry_delivery", body.action_id, {"message_id": message_id, **body.model_dump()})
+    if prior and prior.resource_id == message.id:
+        return {"message_id": message.id, "status": message.status, "duplicate": True}
+    if (not current or conversation.current_message_version != body.conversation_version
+            or body.expected_attempt != message.delivery_attempt or message.status != "failed"
+            or not run or run.state != "failed" or conversation.owner_mode != "ai"):
+        raise HTTPException(409, {"code": "RETRY_UNAVAILABLE", "message": "仅允许重试当前轮已确认失败且未接管的消息"})
+    if actor.batch.policy["auto_paused"] or actor.batch.policy["suggest_only"]:
+        raise HTTPException(409, {"code": "AUTO_PAUSED", "message": "当前策略禁止重发自动回复"})
+    refs = list(db.scalars(select(KnowledgeCitation).join(MessageKnowledgeRef).where(
+        KnowledgeCitation.batch_id == batch_id, MessageKnowledgeRef.outbound_message_id == message.id)))
+    if (not citations.eligible(db, actor.batch, refs, run.entities)
+            or (run.intent == "spec" and not refs)):
+        raise HTTPException(409, {"code": "EVIDENCE_STALE", "message": "知识依据已失效，请重新核实"})
+    if run.intent == "stock" and run.route == "auto":
+        from app.db.models import InventorySnapshot
+        snapshot = db.scalar(select(InventorySnapshot).where(
+            InventorySnapshot.batch_id == batch_id, InventorySnapshot.product_id == run.entities.get("product_id"),
+            InventorySnapshot.color_code == run.entities.get("color_code"),
+        ).order_by(InventorySnapshot.updated_at.desc()).limit(1))
+        if (not snapshot or snapshot.updated_at < actor.batch.clock_now - timedelta(
+                minutes=actor.batch.policy.get("stock_max_age_minutes", 30))
+                or not any(ref.endswith(snapshot.updated_at.isoformat()) for ref in run.evidence_refs)):
+            raise HTTPException(409, {"code": "STOCK_STALE", "message": "库存已变化或过期，请重新核实"})
+    mode = actor.batch.policy["receipt_mode"]
+    message.status = "sent" if mode == "success" else mode
+    message.delivery_attempt += 1
+    run.state = {"sent": "succeeded", "unknown": "waiting_review", "failed": "failed"}[message.status]
+    conversation.status = "waiting_customer" if message.status == "sent" else "pending_agent"
+    key = db.scalar(select(IdempotencyRecord).where(
+        IdempotencyRecord.operation == _operation(actor, "retry_delivery"), IdempotencyRecord.key == body.action_id))
+    key.resource_id = message.id
+    _audit(db, batch_id=batch_id, action_id=body.action_id, actor=actor, action_type="retry_delivery",
+           resource_type="message", resource_id=message.id, result="succeeded",
+           details={"attempt": message.delivery_attempt, "status": message.status})
+    db.commit()
+    return {"message_id": message.id, "status": message.status, "duplicate": False,
+            "attempt": message.delivery_attempt}
+
+
 @router.post("/batches/{batch_id}/messages/{message_id}:receipt", summary="核对模拟渠道发送回执")
 def delivery_receipt(batch_id: UUID, message_id: str, body: DeliveryReceiptRequest,
                      actor: Actor = Depends(require("message:send")), db: Session = Depends(get_db)) -> dict:
-    message = db.scalar(select(Message).where(
-        Message.batch_id == batch_id, Message.id == message_id,
-        Message.direction == "outbound",
-    ).with_for_update())
-    if not message:
-        raise HTTPException(404, detail={"code": "OUTBOUND_MESSAGE_NOT_FOUND", "message": "出站消息不存在"})
-    conversation = conversation_for(db, actor, message.conversation_id, lock=True)
+    conversation, message, run, current = delivery_target(db, actor, message_id)
+    if message.delivery_attempt != body.expected_attempt:
+        raise HTTPException(409, {"code": "STALE_ATTEMPT", "message": "回执与发送次数不匹配"})
     if message.status == "sent":
         return {"message_id": message.id, "status": message.status, "duplicate": True}
     if message.status not in {"unknown", "processing"}:
@@ -865,16 +927,10 @@ def delivery_receipt(batch_id: UUID, message_id: str, body: DeliveryReceiptReque
     if existing and existing.resource_id != "pending":
         return {"message_id": message.id, "status": message.status, "duplicate": True}
     message.status = body.status
-    run = db.scalar(select(AiRun).where(
-        AiRun.batch_id == batch_id, AiRun.conversation_id == conversation.id,
-        AiRun.id == message.id.removesuffix("-AI"),
-    ))
-    if run:
-        run.state = "succeeded" if body.status == "sent" else "failed" if body.status == "failed" else "waiting_review"
-    if body.status == "sent":
-        conversation.status = "waiting_customer"
-    elif body.status == "failed":
-        conversation.status = "pending_agent"
+    if run and run.state != "invalidated":
+        run.state = {"sent": "succeeded", "failed": "failed", "unknown": "waiting_review"}[body.status]
+    if current and conversation.owner_mode == "ai":
+        conversation.status = "waiting_customer" if body.status == "sent" else "pending_agent"
     record = db.scalar(select(IdempotencyRecord).where(
         IdempotencyRecord.operation == _operation(actor, "delivery_receipt"),
         IdempotencyRecord.key == body.action_id,
@@ -883,7 +939,7 @@ def delivery_receipt(batch_id: UUID, message_id: str, body: DeliveryReceiptReque
         record.resource_id = message.id
     _audit(db, batch_id=batch_id, action_id=body.action_id, actor=actor,
            action_type="delivery_receipt", resource_type="message", resource_id=message.id,
-           result="succeeded", details={"status": body.status, "external_message_id": body.external_message_id})
+           result="succeeded", details={"attempt": message.delivery_attempt, "status": body.status, "external_message_id": body.external_message_id})
     db.commit()
     return {"message_id": message.id, "status": message.status, "duplicate": False}
 

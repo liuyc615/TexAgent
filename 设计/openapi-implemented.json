@@ -4062,6 +4062,71 @@
         }
       }
     },
+    "/api/v1/batches/{batch_id}/messages/{message_id}:retry": {
+      "post": {
+        "tags": [
+          "Human workflow"
+        ],
+        "summary": "核实发送失败后重试原消息",
+        "operationId": "retry_delivery_api_v1_batches__batch_id__messages__message_id__retry_post",
+        "security": [
+          {
+            "Session": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "batch_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "title": "Batch Id"
+            }
+          },
+          {
+            "name": "message_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Message Id"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/RetryDeliveryRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/batches/{batch_id}/messages/{message_id}:receipt": {
       "post": {
         "tags": [
@@ -5730,6 +5795,12 @@
       },
       "DeliveryReceiptRequest": {
         "properties": {
+          "expected_attempt": {
+            "type": "integer",
+            "minimum": 1.0,
+            "title": "Expected Attempt",
+            "default": 1
+          },
           "action_id": {
             "type": "string",
             "maxLength": 100,
@@ -7279,6 +7350,40 @@
           "body"
         ],
         "title": "ReplyDraftSaveRequest"
+      },
+      "RetryDeliveryRequest": {
+        "properties": {
+          "action_id": {
+            "type": "string",
+            "maxLength": 100,
+            "minLength": 1,
+            "title": "Action Id"
+          },
+          "confirm": {
+            "type": "boolean",
+            "const": true,
+            "title": "Confirm"
+          },
+          "conversation_version": {
+            "type": "integer",
+            "minimum": 1.0,
+            "title": "Conversation Version"
+          },
+          "expected_attempt": {
+            "type": "integer",
+            "minimum": 1.0,
+            "title": "Expected Attempt"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "action_id",
+          "confirm",
+          "conversation_version",
+          "expected_attempt"
+        ],
+        "title": "RetryDeliveryRequest"
       },
       "SavedDraft": {
         "properties": {

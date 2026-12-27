@@ -266,7 +266,7 @@ async function loadConversation(remote) {
       status: context.ticket_draft.status, actionId: null,
     } : null,
     messages: timeline.items.map((message) => ({
-      id: message.message_id, citations: message.citations, status: message.status, trace: can('trace:read') ? message.trace : null,
+      id: message.message_id, citations: message.citations, status: message.status, attempt: message.delivery_attempt, trace: can('trace:read') ? message.trace : null,
       direction: message.direction, text: message.content, time: message.created_at, auto: message.automated,
       sender: message.direction === 'inbound' ? contact?.display_name || '访客' : message.automated ? 'Agent（Mock）' : '客服',
     })),
@@ -367,13 +367,32 @@ async function syncOutbound(item) {
   try {
     const data = await backendApi.getMessages(item.id)
     for (const m of data.items.filter(row => row.direction === 'outbound')) {
-      const value = { id: m.message_id, direction: 'outbound', status: m.status, citations: m.citations,
+      const value = { id: m.message_id, direction: 'outbound', status: m.status, attempt: m.delivery_attempt, citations: m.citations,
         sender: m.automated ? 'Agent（Mock）' : '客服', text: m.content, time: m.created_at, auto: m.automated }
       const prior = item.messages.find(row => row.id === m.message_id)
       if (prior) Object.assign(prior, value)
       else item.messages.push(value)
     }
   } catch { toast('消息状态读取失败，请刷新核对回执') }
+}
+async function resolveDelivery(item, message, status) {
+  if (message.busy || !isAgent.value) return
+  const retry = status === 'retry'
+  const label = retry ? '重试原模拟消息' : status === 'sent' ? '登记已送达' : '登记未送达'
+  if (!window.confirm(label + '？请先核对第 ' + message.attempt + ' 次模拟发送结果。')) return
+  message.busy = true
+  try {
+    const data = { action_id: crypto.randomUUID(), expected_attempt: message.attempt }
+    const path = '/batches/' + me.batch_id + '/messages/' + encodeURIComponent(message.id)
+    const response = await request(path + (retry ? ':retry' : ':receipt'), {
+      method: 'POST', body: JSON.stringify(retry
+        ? { ...data, confirm: true, conversation_version: item.currentMessageVersion }
+        : { ...data, status }),
+    })
+    await refreshBackendState()
+    toast(({ sent: '模拟消息已送达', unknown: '发送结果待核对，请勿重发', failed: '发送失败，请核对渠道状态' })[response.status])
+  } catch (e) { toast(e.message) }
+  finally { message.busy = false }
 }
 function applyRun(item, result) {
   item.runId = result.run_id
@@ -411,6 +430,7 @@ async function sendCustomerMessage() {
     item.ownerMode = result.owner_mode
     item.currentMessageVersion = result.current_message_version
     if (result.ai_run) {
+      item.status = result.ai_run.state === 'succeeded' ? 'waiting_customer' : 'pending_agent'
       applyRun(item, result.ai_run)
       if (['auto', 'clarify'].includes(result.ai_run.route)) await syncOutbound(item)
     }
@@ -430,6 +450,8 @@ async function takeOver() {
     return
   }
   current.value.ownerMode = 'human_copilot'; current.value.assigneeId = me.user_id
+  current.value.replyDraft = ''
+  replyInput.value = ''
   addTrace(current.value, 'human_takeover', 'succeeded', `${me.display_name} 接管会话`)
   addSystem(current.value, '客服已接管。AI 辅助已开启，只生成内部建议，不自动发送。')
   toast('会话已接管，AI 辅助已开启')
@@ -784,6 +806,15 @@ refreshBackendState()
                     <div class="message-meta">{{ message.sender || '系统' }} · {{ timeLabel(message.time) }} <span v-if="message.auto" class="auto-label">Mock 自动回复</span></div>
                     <div class="message-bubble">{{ message.text }}</div>
                     <small v-if="message.direction === 'outbound' && message.status !== 'sent'">{{ message.status === 'unknown' ? '回执待核对' : '发送失败' }}</small>
+                    <small v-if="message.attempt > 1">第 {{ message.attempt }} 次模拟发送 · {{ message.status === 'sent' ? '已送达' : '请检查回执' }}</small>
+                    <div v-if="isAgent && message.direction === 'outbound' && !message.busy">
+                      <template v-if="message.status === 'unknown'">
+                        <button class="text-button primary" @click="resolveDelivery(current, message, 'sent')">核实已送达</button>
+                        <button class="text-button warning" @click="resolveDelivery(current, message, 'failed')">核实未送达</button>
+                      </template>
+                      <button v-if="message.status === 'failed' && message.auto && current.ownerMode === 'ai' && current.status !== 'closed' && current.messages.at(-1) === message"
+                        class="text-button primary" @click="resolveDelivery(current, message, 'retry')">核对并重试原消息</button>
+                    </div>
                     <details v-for="c in message.citations" :key="c.citation_id" class="message-citation">
                       <summary>{{ c.quote.title }} · {{ c.reference }} {{ c.reusable ? '' : '（历史引用，当前不可复用）' }}</summary>
                       <p>{{ c.quote.body }}</p><small>{{ c.quote.section_path }} · {{ c.confirmed_by === 'system' ? '系统自动采用' : c.confirmed_by + ' 确认' }}</small>

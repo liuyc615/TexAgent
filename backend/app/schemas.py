@@ -334,7 +334,15 @@ class WorkspaceChange(StrictRequest):
     receipt_mode: Literal["success", "unknown", "failed"] | None = None
 
 
+class RetryDeliveryRequest(StrictRequest):
+    action_id: str = Field(min_length=1, max_length=100)
+    confirm: Literal[True]
+    conversation_version: int = Field(ge=1)
+    expected_attempt: int = Field(ge=1)
+
+
 class DeliveryReceiptRequest(StrictRequest):
+    expected_attempt: int = Field(default=1, ge=1)
     action_id: str = Field(min_length=1, max_length=100)
     status: Literal["sent", "failed", "unknown"]
     external_message_id: str | None = Field(default=None, max_length=200)

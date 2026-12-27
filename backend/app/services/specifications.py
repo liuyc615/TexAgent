@@ -96,4 +96,3 @@ def supported_claims(text, facts):
             if not any(item.get(field, {}).get("value") == float(number) for item in facts):
                 return False
     return True
-

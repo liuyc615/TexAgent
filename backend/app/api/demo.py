@@ -191,7 +191,7 @@ def conversation_messages(batch_id: UUID, conversation_id: str, page: int = 1, p
             "message_id": r.id, "direction": r.direction, "status": r.status, "content": r.content,
             "created_at": r.created_at, "automated": r.direction == "outbound" and r.id.endswith("-AI"),
             "trace": traces.get(r.id), "citations": refs[r.id],
-            "evidence_refs": r.evidence_refs,
+            "evidence_refs": r.evidence_refs, "delivery_attempt": r.delivery_attempt,
         } for r in rows],
         "page": page, "page_size": page_size, "total": total,
     }
