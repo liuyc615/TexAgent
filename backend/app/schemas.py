@@ -230,6 +230,13 @@ class ReplyDraftSaveRequest(StrictRequest):
     body: str = Field(min_length=1, max_length=10000)
 
 
+class ReplyDraftRejectRequest(StrictRequest):
+    action_id: str = Field(min_length=1, max_length=100)
+    expected_draft_version: int = Field(ge=1)
+    conversation_version: int = Field(ge=0)
+    reason: str = Field(min_length=1, max_length=500)
+
+
 class TicketTransitionRequest(StrictRequest):
     action_id: str = Field(min_length=1, max_length=100)
     expected_version: int = Field(ge=1)

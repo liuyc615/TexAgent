@@ -19,7 +19,7 @@ from app.services.authorization import conversation_for, ticket_for_update, tick
 from app.schemas import (
     WorkspaceChange, DeliveryReceiptRequest, EndConversationRequest, ActionConfirmRequest, CopilotToggleRequest, TakeoverRequest, TicketAssignRequest,
     TicketConfirmRequest, TicketDraftConfirmRequest, TicketDraftCreateRequest,
-    TicketDraftVersionRequest, TicketKnowledgeCandidateRequest, TicketTransitionRequest, ReplyDraftSaveRequest, CustomerProfileChangeRequest,
+    TicketDraftVersionRequest, TicketKnowledgeCandidateRequest, TicketTransitionRequest, ReplyDraftSaveRequest, ReplyDraftRejectRequest, CustomerProfileChangeRequest,
 )
 
 router = APIRouter(tags=["Human workflow"])
@@ -314,6 +314,38 @@ def save_reply_draft(batch_id: UUID, run_id: str, body: ReplyDraftSaveRequest,
                     "conversation_version": body.conversation_version})
     db.commit()
     return {"run_id": run.id, "draft_version": run.reply_draft_version, "body": run.reply_draft, "duplicate": False}
+
+
+@router.post("/batches/{batch_id}/runs/{run_id}/draft:reject", summary="拒绝并作废回复草稿")
+def reject_reply_draft(batch_id: UUID, run_id: str, body: ReplyDraftRejectRequest,
+                       actor: Actor = Depends(require("message:send")), db: Session = Depends(get_db)) -> dict:
+    run = db.scalar(select(AiRun).where(AiRun.batch_id == batch_id, AiRun.id == run_id).with_for_update())
+    if run is None:
+        raise HTTPException(404, {"code": "AI_RUN_NOT_FOUND", "message": "AI 运行记录不存在"})
+    conversation = conversation_for(db, actor, run.conversation_id, lock=True)
+    if conversation.current_message_version != body.conversation_version:
+        raise HTTPException(409, {"code": "STALE_CONVERSATION", "message": "会话已更新，请刷新后重试"})
+    payload = {"run_id": run_id, **body.model_dump()}
+    existing = _action(actor, db, "reject_reply_draft", body.action_id, payload)
+    if existing and existing.resource_id != "pending":
+        return {"run_id": run_id, "state": run.state, "duplicate": True}
+    if run.state != "waiting_review" or not run.reply_draft:
+        raise HTTPException(409, {"code": "DRAFT_NOT_REJECTABLE", "message": "当前回复草稿已处理或失效"})
+    if run.reply_draft_version != body.expected_draft_version:
+        raise HTTPException(409, {"code": "STALE_DRAFT", "message": "回复草稿版本已变化，请刷新后重试"})
+    run.reply_draft = None
+    run.state = "invalidated"
+    record = db.scalar(select(IdempotencyRecord).where(
+        IdempotencyRecord.operation == _operation(actor, "reject_reply_draft"), IdempotencyRecord.key == body.action_id,
+    ))
+    if record:
+        record.resource_id = run.id
+    _audit(db, batch_id=batch_id, action_id=body.action_id, actor=actor,
+           action_type="reject_reply_draft", resource_type="ai_run", resource_id=run.id,
+           result="succeeded", details={"reason": body.reason, "draft_version": body.expected_draft_version,
+                                        "conversation_version": body.conversation_version})
+    db.commit()
+    return {"run_id": run.id, "state": run.state, "duplicate": False}
 
 
 @router.post("/batches/{batch_id}/conversations/{conversation_id}/messages:send", status_code=202, summary="客服发送人工回复")

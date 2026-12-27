@@ -448,6 +448,17 @@ async function saveReplyDraft() {
     toast(`回复草稿已保存为版本 ${saved.draft_version}`)
   } catch (error) { toast(`保存草稿失败：${error.message}`) }
 }
+async function rejectReplyDraft() {
+  const item = current.value
+  if (!item?.runId || !isAgent.value) return
+  try {
+    await backendApi.rejectReplyDraft(item.runId, `REJECT-${crypto.randomUUID()}`, item.currentMessageVersion, item.draftVersion, '客服判断该建议不适合本轮回复')
+    item.replyDraft = ''
+    replyInput.value = ''
+    toast('回复建议已拒绝并记录')
+    await refreshBackendState()
+  } catch (error) { toast(`拒绝草稿失败：${error.message}`) }
+}
 function requestSend() {
   if (current.value.ownerMode === 'pending_takeover' && !current.value.runId) return toast('请先接管此会话再发送人工回复')
   if (!replyInput.value.trim()) return toast('请先输入或采用一条回复草稿')
@@ -726,7 +737,7 @@ refreshBackendState()
                   <TracePanel v-if="message.trace.loading || message.trace.events || message.trace.error" :trace="message.trace" @reload="loadRunTrace(message.trace, true)" />
                 </details>
               </template>
-              <div v-if="current.replyDraft" class="draft-card"><div class="draft-heading"><strong>{{ current.modelMetadata?.copilot_mode ? 'AI 辅助建议' : '待审核回复草稿' }}</strong><span>版本 {{ current.draftVersion }} · 尚未发送</span></div><small v-if="current.messages.find(message => message.id === current.draftMessageId)" class="draft-source">对应客户消息：{{ current.messages.find(message => message.id === current.draftMessageId).text }}</small><p>{{ current.replyDraft }}</p><button v-if="isAgent" class="text-button primary" @click="prepareReply()">采用到回复框</button></div>
+              <div v-if="current.replyDraft" class="draft-card"><div class="draft-heading"><strong>{{ current.modelMetadata?.copilot_mode ? 'AI 辅助建议' : '待审核回复草稿' }}</strong><span>版本 {{ current.draftVersion }} · 尚未发送</span></div><small v-if="current.messages.find(message => message.id === current.draftMessageId)" class="draft-source">对应客户消息：{{ current.messages.find(message => message.id === current.draftMessageId).text }}</small><p>{{ current.replyDraft }}</p><button v-if="isAgent" class="text-button primary" @click="prepareReply()">采用到回复框</button><button v-if="isAgent && current.runId" class="text-button warning" @click="rejectReplyDraft">拒绝建议</button></div>
               <div v-if="current.ticketDraft" class="ticket-draft-card"><div><strong>工单草稿 {{ current.ticketDraft.id }}</strong><span class="status-chip" :class="current.ticketDraft.status === 'confirmed' ? 'success' : 'warning'">{{ current.ticketDraft.status === 'confirmed' ? '已确认创建' : `草稿 v${current.ticketDraft.draftVersion}` }}</span></div><p>{{ current.ticketDraft.title }}</p><small>{{ current.ticketDraft.status === 'confirmed' ? `正式工单 ${current.ticket?.id || ''} · ${current.ticket?.events?.map(event => event.event_type).join(' → ') || '事件记录读取中'}` : '保存草稿不创建工单，也不启动 SLA。' }}</small><div v-if="current.ticketDraft.status === 'draft'" class="card-actions"><button class="button button-secondary" :disabled="!isAgent" @click="openTicketDraft">编辑草稿</button><button class="button button-primary" :disabled="!isAgent" @click="confirmTicket">客服确认创建</button></div><div v-else class="card-actions"><button class="button button-secondary" :disabled="!isAgent || !!current.ticket?.assignee_id" @click="openAssign()">{{ current.ticket?.assignee_id ? `已分派给 ${ticketAssignee(current.ticket.assignee_id)}` : '单独分派' }}</button></div></div>
             </div>
             <div v-if="isAgent && current.status !== 'closed'" class="composer-wrap"><div class="customer-simulator"><label>模拟客户发消息</label><div><input v-model="customerInput" placeholder="例如：JX-220 的 19-4024 还有多少米库存？" @keydown.enter.prevent="sendCustomerMessage" /><button class="button button-secondary" :disabled="sendingCustomerMessage" @click="sendCustomerMessage">{{ sendingCustomerMessage ? '处理中…' : current.ownerMode === 'human_copilot' ? '记录并生成辅助建议' : current.ownerMode !== 'ai' ? '模拟发送' : '运行 Agent' }}</button></div><small>{{ current.ownerMode === 'human_copilot' ? '人工接管后的 AI 辅助模式，只生成内部建议，不查库存、不建单、不自动发送。' : current.ownerMode === 'human' ? '当前会话已关闭 AI 辅助，消息只记录，由客服处理。' : current.ownerMode === 'pending_takeover' && current.replyDraft ? 'AI 已生成回复草稿，等待客服审核，尚未自动发送。' : current.ownerMode === 'pending_takeover' ? '当前会话等待客服接管，消息会记录但不会触发 AI。' : 'Agent 只在明确库存诉求时读取库存。' }}</small></div><div v-if="!current.replyDraft && !replyInput" class="composer-hint-line">客服回复区。发送前会显示确认步骤。</div><div class="composer"><textarea v-model="replyInput" rows="2" placeholder="输入或采用一条客服回复草稿"></textarea><div class="composer-toolbar"><span class="composer-hint">保存草稿不会发送消息</span><button v-if="current.runId" class="button button-secondary" :disabled="!replyInput.trim() || !isAgent" @click="saveReplyDraft">保存修改</button><button class="send-button" :disabled="!replyInput.trim() || !isAgent" @click="requestSend">请求确认发送</button></div></div><div v-if="!current.ticketDraft && current.customerId" class="composer-footer-actions"><button class="button button-secondary" :disabled="!isAgent" @click="openTicketDraft">创建工单草稿</button></div></div>

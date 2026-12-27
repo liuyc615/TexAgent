@@ -2482,6 +2482,75 @@
         }
       }
     },
+    "/api/v1/batches/{batch_id}/runs/{run_id}/draft:reject": {
+      "post": {
+        "tags": [
+          "Human workflow"
+        ],
+        "summary": "拒绝并作废回复草稿",
+        "operationId": "reject_reply_draft_api_v1_batches__batch_id__runs__run_id__draft_reject_post",
+        "security": [
+          {
+            "Session": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "batch_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "title": "Batch Id"
+            }
+          },
+          {
+            "name": "run_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Run Id"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ReplyDraftRejectRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "additionalProperties": true,
+                  "title": "Response Reject Reply Draft Api V1 Batches  Batch Id  Runs  Run Id  Draft Reject Post"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/batches/{batch_id}/conversations/{conversation_id}/messages:send": {
       "post": {
         "tags": [
@@ -4726,6 +4795,41 @@
           "options"
         ],
         "title": "PreviewRequest"
+      },
+      "ReplyDraftRejectRequest": {
+        "properties": {
+          "action_id": {
+            "type": "string",
+            "maxLength": 100,
+            "minLength": 1,
+            "title": "Action Id"
+          },
+          "expected_draft_version": {
+            "type": "integer",
+            "minimum": 1.0,
+            "title": "Expected Draft Version"
+          },
+          "conversation_version": {
+            "type": "integer",
+            "minimum": 0.0,
+            "title": "Conversation Version"
+          },
+          "reason": {
+            "type": "string",
+            "maxLength": 500,
+            "minLength": 1,
+            "title": "Reason"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "action_id",
+          "expected_draft_version",
+          "conversation_version",
+          "reason"
+        ],
+        "title": "ReplyDraftRejectRequest"
       },
       "ReplyDraftSaveRequest": {
         "properties": {

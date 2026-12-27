@@ -85,6 +85,12 @@ export const backendApi = {
       method: 'PUT', body: JSON.stringify({ action_id: actionId, conversation_version: conversationVersion, expected_draft_version: draftVersion, body }),
     })
   },
+  async rejectReplyDraft(runId, actionId, conversationVersion, draftVersion, reason) {
+    const batchId = this.ensureBatch()
+    return request(`/batches/${batchId}/runs/${runId}/draft:reject`, {
+      method: 'POST', body: JSON.stringify({ action_id: actionId, conversation_version: conversationVersion, expected_draft_version: draftVersion, reason }),
+    })
+  },
   async sendHumanReply(conversationId, actionId, conversationVersion, body) {
     const batchId = this.ensureBatch()
     return request(`/batches/${batchId}/conversations/${conversationId}/messages:send`, {

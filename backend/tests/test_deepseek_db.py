@@ -833,6 +833,39 @@ class DeepSeekDatabaseTests(unittest.TestCase):
         rejected = self.client.get(prefix, params={"metric": "cost"})
         self.assertEqual(rejected.status_code, 422)
 
+    def test_rejected_reply_draft_is_invalidated_and_audited(self):
+        batch = self.batch()
+        batch_id = batch["batch_id"]
+        now = self.db.get(DemoBatch, batch_id).clock_now
+        contact_id = self.db.scalar(select(Contact.id).where(Contact.batch_id == batch_id, Contact.customer_id == "C01"))
+        conversation_id, message_id, run_id = "CV-reject", "MSG-reject", "RUN-reject"
+        self.db.add(Conversation(batch_id=batch_id, id=conversation_id, customer_id="C01", contact_id=contact_id,
+                                 channel="web", channel_account="WEB-DEMO", status="pending_agent",
+                                 owner_mode="pending_takeover", current_message_version=1, last_message_at=now))
+        self.db.flush()
+        self.db.add(Message(batch_id=batch_id, id=message_id, conversation_id=conversation_id, channel="web",
+                            channel_account="WEB-DEMO", source_message_id="reject-source", direction="inbound",
+                            status="received", content="需要人工判断", attachment_refs=[], created_at=now))
+        self.db.flush()
+        run = AiRun(batch_id=batch_id, id=run_id, trace_id="TR-reject", conversation_id=conversation_id,
+                    message_id=message_id, intent="quality", additional_intents=[], entities={}, route="review",
+                    risk_level="high", required_queries=[], evidence_refs=[], staff_evidence_refs=[],
+                    state="waiting_review", reply_draft="不适用的回复建议", reply_draft_version=3,
+                    model_mode="mock", model_metadata={})
+        self.db.add(run)
+        self.db.commit()
+        path = f"/api/v1/batches/{batch_id}/runs/{run_id}/draft:reject"
+        body = {"action_id": "reject-draft-1", "expected_draft_version": 3,
+                "conversation_version": 1, "reason": "需先核实客户提供的质量信息"}
+        rejected = self.client.post(path, json=body)
+        self.assertEqual(rejected.status_code, 200, rejected.text)
+        self.assertEqual(run.state, "invalidated")
+        self.assertIsNone(run.reply_draft)
+        replay = self.client.post(path, json=body)
+        self.assertTrue(replay.json()["duplicate"])
+        audit = self.db.scalar(select(AuditLog).where(AuditLog.action_id == "reject-draft-1"))
+        self.assertEqual(audit.details["reason"], body["reason"])
+
 
 if __name__ == "__main__":
     unittest.main()
