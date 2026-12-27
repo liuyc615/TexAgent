@@ -602,6 +602,24 @@ class DeepSeekDatabaseTests(unittest.TestCase):
         self.assertFalse(ref["reusable"])
         self.assertIn("220", ref["quote"]["body"])
         self.assertEqual(ref["confirmed_by"], "CS-01")
+        path_refs = base + "/knowledge/documents/K01/references"
+        usage = self.manager.get(path_refs + "?version=2&page_size=1").json()
+        self.assertEqual(usage["total"], 1)
+        self.assertEqual(usage["items"][0]["message_id"], row["message_id"])
+        self.assertEqual(self.manager.get(path_refs + "?version=1").json()["total"], 0)
+        self.assertEqual(self.manager.get(path_refs + "?from=2099-01-01").json()["total"], 0)
+        feedback = base + "/knowledge/citations/" + ref["citation_id"] + ":feedback"
+        payload = {"action_id": "feedback-1", "rating": "outdated"}
+        headers = {"Idempotency-Key": "feedback-1"}
+        created = self.client.post(feedback, headers=headers, json=payload).json()
+        self.assertEqual(created["audit_id"], self.client.post(feedback, headers=headers, json=payload).json()["audit_id"])
+        conv = self.db.get(Conversation, (batch["batch_id"], data["conversation_id"]))
+        conv.assignee_id = "OTHER"
+        self.db.commit()
+        self.assertEqual(self.client.get(path_refs).json()["total"], 0)
+        self.assertEqual(self.client.post(feedback, headers=headers, json=payload).status_code, 404)
+        conv.assignee_id = None
+        self.db.commit()
         stats = self.client.get(base + "/analytics/knowledge-effectiveness").json()
         self.assertEqual(stats["draft_citation_adoption_rate"], 1)
         self.assertIn({"version_id": "K01@2", "message_count": 1}, stats["version_usage"])

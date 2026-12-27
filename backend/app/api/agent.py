@@ -1,18 +1,20 @@
+from datetime import date, datetime, time, timedelta
+from zoneinfo import ZoneInfo
 from uuid import UUID, uuid4
 
-from fastapi import APIRouter, Depends, HTTPException
-from sqlalchemy import select
+from fastapi import APIRouter, Depends, HTTPException, Query, Header
+from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
 from app.core.config import get_settings
-from app.db.models import AiRun, Message, TraceEvent, KnowledgeCitation, KnowledgeVersion, MessageKnowledgeRef
+from app.db.models import AuditLog, Conversation, AiRun, Message, TraceEvent, KnowledgeCitation, KnowledgeVersion, MessageKnowledgeRef
 from app.db.session import get_db
 from app.services.agent_workflow import run_message
 from app.dependencies.auth import Actor, require
-from app.services.authorization import conversation_for, visible_run, trace_summary
+from app.services.authorization import conversation_filter, conversation_for, visible_run, trace_summary
 from app.services.citations import describe, source_entities
 from app.services.knowledge_search import search
-from app.schemas import AttachCitation
+from app.schemas import AttachCitation, CitationFeedback
 
 router = APIRouter(tags=["AI workflow and traces"])
 
@@ -152,3 +154,64 @@ def attach_citation(batch_id: UUID, message_id: str, body: AttachCitation,
     data = describe(c, hit.version, actor.batch.clock_now)
     db.commit()
     return data
+
+
+@router.get("/batches/{batch_id}/knowledge/documents/{document_id}/references", summary="按文档反查成功发送的引用")
+def references(batch_id: UUID, document_id: str, version: int | None = Query(None, ge=1),
+               start: date | None = Query(None, alias="from"), end: date | None = Query(None, alias="to"),
+               page: int = Query(1, ge=1), page_size: int = Query(20, ge=1, le=100),
+               actor: Actor = Depends(require("conversation:read")), db: Session = Depends(get_db)) -> dict:
+    if start and end and start > end:
+        raise HTTPException(422, {"code": "INVALID_DATE_RANGE", "message": "结束日期须不早于开始日期"})
+    tz = ZoneInfo("Asia/Shanghai")
+    stmt = (select(Message, KnowledgeCitation, MessageKnowledgeRef.confirmed_by)
+            .join_from(Message, Conversation).join_from(Message, MessageKnowledgeRef)
+            .join_from(MessageKnowledgeRef, KnowledgeCitation).join_from(KnowledgeCitation, KnowledgeVersion)
+            .where(Message.batch_id == batch_id, conversation_filter(actor), Message.status == "sent",
+                   Message.direction == "outbound", KnowledgeVersion.document_id == document_id,
+                   KnowledgeCitation.purpose == "customer"))
+    if version:
+        stmt = stmt.where(KnowledgeVersion.version == version)
+    if start:
+        stmt = stmt.where(Message.created_at >= datetime.combine(start, time.min, tz))
+    if end:
+        stmt = stmt.where(Message.created_at < datetime.combine(end + timedelta(days=1), time.min, tz))
+    total = db.scalar(select(func.count()).select_from(stmt.subquery()))
+    rows = db.execute(stmt.order_by(Message.created_at.desc(), Message.id, KnowledgeCitation.id)
+                      .offset((page - 1) * page_size).limit(page_size))
+    return {"page": page, "page_size": page_size, "total": total, "items": [
+        {"conversation_id": m.conversation_id, "message_id": m.id, "sent_at": m.created_at,
+         "content": m.content, "confirmed_by": user, "citation_id": c.id,
+         "reference": c.reference, "quote": c.quote_snapshot} for m, c, user in rows
+    ]}
+
+
+@router.post("/batches/{batch_id}/knowledge/citations/{citation_id}:feedback", status_code=201,
+             summary="记录引用反馈")
+def citation_feedback(batch_id: UUID, citation_id: str, body: CitationFeedback,
+                      key: str = Header(alias="Idempotency-Key"),
+                      actor: Actor = Depends(require("conversation:read")), db: Session = Depends(get_db)) -> dict:
+    from app.api.human import _action, _operation
+    from app.db.models import IdempotencyRecord
+    if body.action_id != key:
+        raise HTTPException(422, {"code": "INVALID_ACTION", "message": "确认操作编号不一致"})
+    citation = db.get(KnowledgeCitation, (batch_id, citation_id))
+    if not citation or (citation.purpose == "staff" and "knowledge:internal" not in actor.grants):
+        raise HTTPException(404, {"code": "NOT_FOUND", "message": "引用不可用"})
+    source = db.get(Message, (batch_id, citation.source_message_id))
+    conversation_for(db, actor, source.conversation_id, lock=True)
+    action = "knowledge_feedback"
+    prior = _action(actor, db, action, key, {"citation_id": citation_id, **body.model_dump()})
+    if prior:
+        return {"audit_id": prior.resource_id, "duplicate": True}
+    audit = AuditLog(batch_id=batch_id, action_id=key, actor_id=actor.user.id, actor_role=actor.user.role,
+                     action_type=action, resource_type="knowledge_citation", resource_id=citation_id,
+                     result="succeeded", details={"rating": body.rating, "note": body.note,
+                                                  "version_id": citation.version_id})
+    db.add(audit)
+    db.flush()
+    record = db.scalar(select(IdempotencyRecord).where(
+        IdempotencyRecord.operation == _operation(actor, action), IdempotencyRecord.key == key))
+    record.resource_id = str(audit.id)
+    db.commit()
+    return {"audit_id": str(audit.id), "duplicate": False}

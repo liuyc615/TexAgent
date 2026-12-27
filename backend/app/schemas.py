@@ -223,6 +223,12 @@ class CopilotToggleRequest(StrictRequest):
     enabled: bool = True
 
 
+class CitationFeedback(StrictRequest):
+    action_id: str = Field(min_length=1, max_length=100)
+    rating: Literal["helpful", "insufficient", "incorrect", "outdated"]
+    note: str | None = Field(None, max_length=1000)
+
+
 class AttachCitation(StrictRequest):
     query: str = Field(min_length=1, max_length=2000)
     reference: str = Field(min_length=1, max_length=200)

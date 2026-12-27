@@ -281,6 +281,14 @@ def knowledge_documents(batch_id: UUID, page: int = 1, page_size: int = 20, acto
                       for version, doc, color, chunk_id in rows], "page": page, "page_size": page_size, "total": total}
 
 
+@router.get("/batches/{batch_id}/knowledge/archive", summary="管理层查看全部知识文档目录")
+def knowledge_archive(batch_id: UUID, actor: Actor = Depends(require("knowledge:publish")),
+                      db: Session = Depends(get_db)) -> dict:
+    docs = db.scalars(select(KnowledgeDocument).where(KnowledgeDocument.batch_id == batch_id)
+                      .order_by(KnowledgeDocument.title, KnowledgeDocument.id))
+    return {"items": [{"id": d.id, "title": d.title} for d in docs]}
+
+
 @router.get("/batches/{batch_id}/knowledge/documents/{document_id}/versions", summary="查询知识文档版本")
 def knowledge_versions(batch_id: UUID, document_id: str, actor: Actor = Depends(require("knowledge:read")), db: Session = Depends(get_db)) -> dict:
     stmt = select(KnowledgeVersion).where(
