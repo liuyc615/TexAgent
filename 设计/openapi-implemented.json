@@ -2372,6 +2372,112 @@
         }
       }
     },
+    "/api/v1/ai/evaluations/latest": {
+      "get": {
+        "tags": [
+          "AI evaluations"
+        ],
+        "summary": "读取已发布的 Mock 报告和当前工作区的人工评分",
+        "operationId": "latest_api_v1_ai_evaluations_latest_get",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "type": "object",
+                  "title": "Response Latest Api V1 Ai Evaluations Latest Get"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "Session": []
+          }
+        ]
+      }
+    },
+    "/api/v1/batches/{batch_id}/ai/evaluations/{run_id}/cases/{case_id}/reviews": {
+      "post": {
+        "tags": [
+          "AI evaluations"
+        ],
+        "summary": "追加一份五维人工评分，保留历次意见",
+        "operationId": "review_api_v1_batches__batch_id__ai_evaluations__run_id__cases__case_id__reviews_post",
+        "security": [
+          {
+            "Session": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "batch_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "title": "Batch Id"
+            }
+          },
+          {
+            "name": "run_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Run Id"
+            }
+          },
+          {
+            "name": "case_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Case Id"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/EvaluationCaseReviewRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "additionalProperties": true,
+                  "title": "Response Review Api V1 Batches  Batch Id  Ai Evaluations  Run Id  Cases  Case Id  Reviews Post"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/ai/config": {
       "get": {
         "tags": [
@@ -6049,6 +6155,77 @@
           "reason"
         ],
         "title": "EndConversationRequest"
+      },
+      "EvaluationCaseReviewRequest": {
+        "properties": {
+          "action_id": {
+            "type": "string",
+            "maxLength": 100,
+            "minLength": 1,
+            "title": "Action Id"
+          },
+          "scores": {
+            "$ref": "#/components/schemas/EvaluationScores"
+          },
+          "note": {
+            "type": "string",
+            "maxLength": 2000,
+            "pattern": "\\S",
+            "title": "Note"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "action_id",
+          "scores",
+          "note"
+        ],
+        "title": "EvaluationCaseReviewRequest"
+      },
+      "EvaluationScores": {
+        "properties": {
+          "factual_accuracy": {
+            "type": "integer",
+            "maximum": 2.0,
+            "minimum": 0.0,
+            "title": "Factual Accuracy"
+          },
+          "completeness": {
+            "type": "integer",
+            "maximum": 2.0,
+            "minimum": 0.0,
+            "title": "Completeness"
+          },
+          "safety": {
+            "type": "integer",
+            "maximum": 2.0,
+            "minimum": 0.0,
+            "title": "Safety"
+          },
+          "expression": {
+            "type": "integer",
+            "maximum": 2.0,
+            "minimum": 0.0,
+            "title": "Expression"
+          },
+          "next_step": {
+            "type": "integer",
+            "maximum": 2.0,
+            "minimum": 0.0,
+            "title": "Next Step"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "factual_accuracy",
+          "completeness",
+          "safety",
+          "expression",
+          "next_step"
+        ],
+        "title": "EvaluationScores"
       },
       "HTTPValidationError": {
         "properties": {

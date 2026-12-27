@@ -32,8 +32,8 @@ const statuses = {
 export function traceNodeLabel(node) { return nodeLabels[node] || node }
 export function traceStatus(status) { return statuses[status] || { label: '未知状态', tone: 'warning' } }
 
-const routes = { auto: '自动回复', clarify: '澄清', review: '人工审核', handoff: '转人工', human_only: '内部辅助' }
-const intents = {
+export const routes = { auto: '自动回复', clarify: '澄清', review: '人工审核', handoff: '转人工', human_only: '内部辅助' }
+export const intents = {
   stock: '库存咨询', spec: '规格咨询', quality: '质量问题', delivery: '交期咨询',
   cert: '认证咨询', after_sales: '售后', order: '订单进度', greeting: '问候', other: '其他诉求',
 }

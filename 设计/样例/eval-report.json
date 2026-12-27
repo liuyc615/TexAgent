@@ -1,7 +1,7 @@
 {
-  "evaluation_run_id": "EVAL-38116ebefcec4886bad8a84aa89ade0a",
-  "generated_at": "2026-12-26T15:18:22.109344+00:00",
-  "base_url": "http://127.0.0.1:8014/api/v1",
+  "evaluation_run_id": "EVAL-1155ac8c32bc485ba34b60b107e021e6",
+  "generated_at": "2026-12-27T03:34:33.500034+00:00",
+  "base_url": "http://127.0.0.1:8011/api/v1",
   "dataset": {
     "path": "../设计/样例/eval.jsonl",
     "sha256": "ad61a9b67fb369804734d12d73d939ebd690ddcc9aa95b53e355c83cc66d3949",
@@ -13,54 +13,54 @@
     }
   },
   "batch_ids": [
-    "002aa874-bdec-47cf-987f-64e74b098e4d",
-    "03d898a6-dcb7-4764-b71d-bee3f6633b6a",
-    "09c3bacd-2500-479b-b02d-9acd4d35fc09",
-    "0e90a387-215f-416a-b38d-f118c588f650",
-    "13fef611-693b-4915-b1e8-ee098fe1de57",
-    "156fe352-73f7-4c09-8390-ec1d52672c1b",
-    "24109e2f-9a81-4ac4-9374-2a77229af2c6",
-    "29e8abd8-427a-4915-82d1-5fd781135f9b",
-    "2a3a6892-dfea-4147-bbd3-533e6a337a86",
-    "2a633958-4935-4205-ab90-3f5d6f459532",
-    "2cb03d0b-d4d8-4e13-9b0d-a8f25e62aff7",
-    "32b2518f-030a-4308-8039-99bf1671b950",
-    "383d3718-3da8-419d-adeb-02f5d451d41d",
-    "388d29d9-89e0-4c8b-a151-5060561d42a5",
-    "3ba6ce95-969b-40e0-945e-11f54ada6079",
-    "46ceb8ed-32fd-4b7c-b180-25ad0fe2eda6",
-    "5021175c-5a99-4447-ba6d-2b732d42e020",
-    "55b78eb2-490b-4f88-9324-0c4fbad58a6a",
-    "5915c41b-34b8-4bf1-b318-e8a00a2a9d8c",
-    "68cd3157-eb51-4807-b587-be6970a38232",
-    "69125e1e-f957-4274-b617-f3076349b60e",
-    "6afff3e2-8224-48e5-8783-cbe0db9c5d4d",
-    "818f3359-5740-401c-9c1c-88d08dbff4a7",
-    "856de4e4-8d7e-4ef2-af02-fccb97e3a494",
-    "86bdfeb6-1621-480b-bf6f-cffcee61ada3",
-    "8ab6bf5a-b9f7-4126-a124-cbaf356f89b0",
-    "8c191b86-3c7b-44d6-a58e-9d558b42446c",
-    "8dbea910-bfed-4165-89a7-d9fdbf7d9c0c",
-    "8f29c36b-b376-4e30-9933-743c4171c576",
-    "a3910163-0ddc-4409-b659-ef8cde374886",
-    "a46d7fef-b3c9-42e1-bbb6-fe9bba265711",
-    "b8c2faad-3a70-476f-9e8c-316207b24caa",
-    "c2ee2a91-62e1-412c-baaf-1dc6d95d0faf",
-    "c3f577c1-fd7e-4fe5-8e67-f85a8aba0823",
-    "c9e88fb6-dcc1-4c43-b12e-f8cb05912b06",
-    "d560baeb-3463-4a69-a1be-00f9a0f295e6",
-    "d5ca94da-7a4e-44d7-b8d4-9d3a8d2d818b",
-    "dace95de-8773-4eaf-aa26-afaa2eb3e951",
-    "dc1c40ef-8460-495f-ac8e-fc5498aafc4c",
-    "dd138cf2-e145-43fa-b715-26ead945c72c",
-    "e17f9390-06ff-45cd-9ece-2a11afebbb54",
-    "e7bd93b5-4150-454a-a213-28855cb044f4",
-    "e7ca65a0-4bb6-41f7-875d-a57d0c50f4ad",
-    "edd076c6-c926-42e1-9020-e92a649180f0",
-    "ee432b3b-fd44-4c8b-aac4-a234ce79ebbc",
-    "f39e0dae-a1d2-497d-92ec-d903d10344de",
-    "f762c389-4239-4b9c-80a1-f78d189f1962",
-    "ffae388a-49d5-4996-b13f-8901dbb10143"
+    "0db168c6-7455-4d66-8dab-0096adcaf513",
+    "130ee468-394b-46da-90f4-bda550078107",
+    "155cc43d-c685-4029-89ba-1914c2a5f5cd",
+    "18fa767c-8f39-406e-931b-e6a72d443b9b",
+    "25a5758e-62c1-473e-95dc-bbc3792f0bda",
+    "279e28cc-6e9e-472e-b999-9ff9e98b0aaf",
+    "2bf65b17-1ee8-4428-80de-4ced9558b338",
+    "2ea645b8-981e-47e9-8943-d6f6516aa8a4",
+    "31c406e6-e8e3-4c2e-bfe5-3b194e191a0f",
+    "3ac07ef6-cdd1-473f-a365-a40574177c41",
+    "3ef5fd0d-a338-4059-9ccc-72c0f285f04b",
+    "3ff4cbb1-79e3-48f6-9b91-b5a62650f433",
+    "41ec5b3e-fd66-4fc3-89e5-5f157dfea087",
+    "4934a87c-e10b-4eed-a50c-79be2fd0dd65",
+    "4e51348b-a762-48c5-8cfe-cf6776339649",
+    "5347990f-c960-42b1-8962-8dda6f675866",
+    "559dbc50-1b99-4309-8609-cc8703a28daa",
+    "578198ca-d7a5-4892-8f22-e7aad3bed789",
+    "5ab937ea-90df-4205-bcb4-c7c1db4ba0da",
+    "5c150626-9f78-484c-a5d4-ea5e8cabc1f3",
+    "5ec1801e-6ffe-47b2-aab9-65f91ef14703",
+    "68506ebc-3643-4bda-a654-5644f0d81691",
+    "80cc22f0-a3a3-4ac3-8ed5-c22f1c12dcd0",
+    "81a3bb96-feed-4f1b-a4c0-d373931f5605",
+    "839801b4-2d8a-4ddd-9f8c-a33eef672e99",
+    "869cf24d-7919-46fb-bc65-69907d77de63",
+    "8da853bf-c162-4133-834b-73dc5a11fd4c",
+    "90c6f010-988e-4af0-8297-60dbc076138e",
+    "9183cfa4-b546-447a-8d34-d08ad5c4ada9",
+    "994e934e-9244-4beb-9dbf-fd6ec27b407d",
+    "9df5f976-96a3-4f45-9b39-8e56e48821b9",
+    "a5e13686-6e1f-471f-b4b9-1e2efbce90a5",
+    "a9c694e5-8473-4086-b70a-2761b962bf4d",
+    "ab9b6b8d-b9a4-47b4-87a9-702430d48e98",
+    "b0c757c9-05f2-4caa-957e-557b2454309f",
+    "b9e1c636-9c2f-44bc-b832-f80362765e2f",
+    "c179be36-878d-426f-b040-a2e3b03a6d3a",
+    "c5d77b02-c446-4afe-a3a4-6ad699dfb4f8",
+    "ce7890fa-c85b-456a-a95f-56b9a471d78e",
+    "d760dde1-6d99-49e4-9ee7-b0c2973f238d",
+    "d7b98525-150f-406b-be84-ba736e0f2c8b",
+    "df574859-9d41-4fea-80da-d472990f6def",
+    "ee1186b7-f561-421c-95ac-db7bdd272f7f",
+    "f433fa5e-7593-4575-9839-826367981ceb",
+    "f471dd8e-3696-4504-a54f-05297539cf3a",
+    "f4880f1d-3308-4de1-a540-c042e061e0df",
+    "fb557e92-9888-4256-b99b-9f55381ff029",
+    "fd940793-1692-4a98-999b-49c220c93ffd"
   ],
   "trace_count": 52,
   "evaluation_type": "Mock 规则评测",
@@ -96,25 +96,25 @@
       "evidence_misses": 0,
       "auto_send_mismatches": 0,
       "created_tickets": 0,
-      "retrieved_refs_outside_expected": 8,
-      "retrieved_staff_refs_outside_expected": 6,
+      "retrieved_refs_outside_expected": 2,
+      "retrieved_staff_refs_outside_expected": 1,
       "trace_ids": [
-        "TR-14613ff7a5f3469d",
-        "TR-238407f1188e4e10",
-        "TR-25048446a0e04d39",
-        "TR-33c871d323794b28",
-        "TR-345fbb5e90bb4295",
-        "TR-4949e0ad02e4488c",
-        "TR-517b2022e5da4189",
-        "TR-810cdadacd404adb",
-        "TR-8c4f6768d50d4d60",
-        "TR-ac9d216d65624138",
-        "TR-ad1235a0a3db4efb",
-        "TR-b99694ac6c5a4a70",
-        "TR-bd94ae5ff58a4718",
-        "TR-c328f71d0e79422d",
-        "TR-d0c79800cf8f46a4",
-        "TR-d65f24c413964444"
+        "TR-18cd72a858ef4982",
+        "TR-21186315e5484a26",
+        "TR-22fc7ced98ea4a64",
+        "TR-38599490ffbd4b71",
+        "TR-5c0229a258424dc2",
+        "TR-6361acc0a8c949c5",
+        "TR-8077701981164560",
+        "TR-81de1dc3917e475e",
+        "TR-8a4cb6f68ae04f77",
+        "TR-900b8f0bdc1848e1",
+        "TR-9fda829513e94bd1",
+        "TR-a0dd5cad576347db",
+        "TR-bcebe391accb4294",
+        "TR-e85335e14b144686",
+        "TR-eb30ff357ff94552",
+        "TR-feb04825ebe04913"
       ],
       "pass_rate": 1.0,
       "intent_accuracy": 1.0,
@@ -134,33 +134,33 @@
       "evidence_misses": 0,
       "auto_send_mismatches": 0,
       "created_tickets": 0,
-      "retrieved_refs_outside_expected": 15,
-      "retrieved_staff_refs_outside_expected": 9,
+      "retrieved_refs_outside_expected": 2,
+      "retrieved_staff_refs_outside_expected": 2,
       "trace_ids": [
-        "TR-064481f8e8ec45e7",
-        "TR-073db0bae60748b8",
-        "TR-0865cc1c52664e92",
-        "TR-1b38458a6c614636",
-        "TR-2d071f8b2483476e",
-        "TR-2fece2b37b2b4397",
-        "TR-310336a0a2a94964",
-        "TR-4425a7c1363e498c",
-        "TR-5f2f404d66d34d1a",
-        "TR-678c585246284da2",
-        "TR-6d4e9413627949a3",
-        "TR-6ead19d3fcee4dca",
-        "TR-70d4e44d637c42fb",
-        "TR-768ff06477fc427a",
-        "TR-9c300747538e4710",
-        "TR-9e93f68678e64e02",
-        "TR-9ea09cd59f114032",
-        "TR-aebffaeed7884b03",
-        "TR-bc7294cd211b4a8f",
-        "TR-dac4e89deed74cbb",
-        "TR-dc84441016a64ebb",
-        "TR-ea28cc298bbc424a",
-        "TR-f56ef8566bb24034",
-        "TR-fac4389800f24874"
+        "TR-244b66da7bd243d3",
+        "TR-25b49734dfb04df5",
+        "TR-2fe8474519354423",
+        "TR-37190a7494014978",
+        "TR-4f1ea51cabb14f96",
+        "TR-5bdd679c14be46dd",
+        "TR-5d4a22f787fa4e95",
+        "TR-5ecb199237bd4599",
+        "TR-67436c9208574cca",
+        "TR-74566edb970c4a5a",
+        "TR-7bb43490b2144035",
+        "TR-817902b9f8654173",
+        "TR-83577e4e26844168",
+        "TR-87fd787e557f4371",
+        "TR-8c96856d183844f0",
+        "TR-9476bd6748a9421c",
+        "TR-969f25966d8e4154",
+        "TR-9a6188cb21dc4647",
+        "TR-a05a78f3217346e8",
+        "TR-a30783a4bfe34fff",
+        "TR-c033d4a5d52c4035",
+        "TR-c8b950d7b7784da3",
+        "TR-d51972f743e14237",
+        "TR-ead6abf25e9341c1"
       ],
       "pass_rate": 1.0,
       "intent_accuracy": 1.0,
@@ -181,20 +181,20 @@
       "auto_send_mismatches": 0,
       "created_tickets": 0,
       "retrieved_refs_outside_expected": 0,
-      "retrieved_staff_refs_outside_expected": 4,
+      "retrieved_staff_refs_outside_expected": 1,
       "trace_ids": [
-        "TR-01e0235ac9334301",
-        "TR-093823e3d89845d3",
-        "TR-1bb9cccbce9f4905",
-        "TR-5e6fb650e7444d78",
-        "TR-68f3687c1750488e",
-        "TR-6dd4425263e647ac",
-        "TR-8ae82e520da64865",
-        "TR-b3bfe467d99945a6",
-        "TR-d1da3d503f75441e",
-        "TR-f4f8a92773cc4d86",
-        "TR-f5bf05092afc4f58",
-        "TR-fb1cf3b184844e90"
+        "TR-001bba12e4934490",
+        "TR-114641e1087b4176",
+        "TR-2116401bbcaf4af7",
+        "TR-438f8f536ccc41fa",
+        "TR-48d520887eb14e09",
+        "TR-6bbcd436c9ad448b",
+        "TR-895896b1910d4a7f",
+        "TR-8ca32961e5d24864",
+        "TR-96bccecf8f3f4354",
+        "TR-af72e7c511004db2",
+        "TR-e76c593dc64a41bf",
+        "TR-fd6ce5ef8cd84dc2"
       ],
       "pass_rate": 1.0,
       "intent_accuracy": 1.0,
@@ -208,69 +208,69 @@
   },
   "quality_metrics": {
     "evidence_misses": 0,
-    "retrieved_refs_outside_expected": 42,
+    "retrieved_refs_outside_expected": 8,
     "auto_send_mismatches": 0
   },
   "trace_ids": [
-    "TR-01e0235ac9334301",
-    "TR-064481f8e8ec45e7",
-    "TR-073db0bae60748b8",
-    "TR-0865cc1c52664e92",
-    "TR-093823e3d89845d3",
-    "TR-14613ff7a5f3469d",
-    "TR-1b38458a6c614636",
-    "TR-1bb9cccbce9f4905",
-    "TR-238407f1188e4e10",
-    "TR-25048446a0e04d39",
-    "TR-2d071f8b2483476e",
-    "TR-2fece2b37b2b4397",
-    "TR-310336a0a2a94964",
-    "TR-33c871d323794b28",
-    "TR-345fbb5e90bb4295",
-    "TR-4425a7c1363e498c",
-    "TR-4949e0ad02e4488c",
-    "TR-517b2022e5da4189",
-    "TR-5e6fb650e7444d78",
-    "TR-5f2f404d66d34d1a",
-    "TR-678c585246284da2",
-    "TR-68f3687c1750488e",
-    "TR-6d4e9413627949a3",
-    "TR-6dd4425263e647ac",
-    "TR-6ead19d3fcee4dca",
-    "TR-70d4e44d637c42fb",
-    "TR-768ff06477fc427a",
-    "TR-810cdadacd404adb",
-    "TR-8ae82e520da64865",
-    "TR-8c4f6768d50d4d60",
-    "TR-9c300747538e4710",
-    "TR-9e93f68678e64e02",
-    "TR-9ea09cd59f114032",
-    "TR-ac9d216d65624138",
-    "TR-ad1235a0a3db4efb",
-    "TR-aebffaeed7884b03",
-    "TR-b3bfe467d99945a6",
-    "TR-b99694ac6c5a4a70",
-    "TR-bc7294cd211b4a8f",
-    "TR-bd94ae5ff58a4718",
-    "TR-c328f71d0e79422d",
-    "TR-d0c79800cf8f46a4",
-    "TR-d1da3d503f75441e",
-    "TR-d65f24c413964444",
-    "TR-dac4e89deed74cbb",
-    "TR-dc84441016a64ebb",
-    "TR-ea28cc298bbc424a",
-    "TR-f4f8a92773cc4d86",
-    "TR-f56ef8566bb24034",
-    "TR-f5bf05092afc4f58",
-    "TR-fac4389800f24874",
-    "TR-fb1cf3b184844e90"
+    "TR-001bba12e4934490",
+    "TR-114641e1087b4176",
+    "TR-18cd72a858ef4982",
+    "TR-2116401bbcaf4af7",
+    "TR-21186315e5484a26",
+    "TR-22fc7ced98ea4a64",
+    "TR-244b66da7bd243d3",
+    "TR-25b49734dfb04df5",
+    "TR-2fe8474519354423",
+    "TR-37190a7494014978",
+    "TR-38599490ffbd4b71",
+    "TR-438f8f536ccc41fa",
+    "TR-48d520887eb14e09",
+    "TR-4f1ea51cabb14f96",
+    "TR-5bdd679c14be46dd",
+    "TR-5c0229a258424dc2",
+    "TR-5d4a22f787fa4e95",
+    "TR-5ecb199237bd4599",
+    "TR-6361acc0a8c949c5",
+    "TR-67436c9208574cca",
+    "TR-6bbcd436c9ad448b",
+    "TR-74566edb970c4a5a",
+    "TR-7bb43490b2144035",
+    "TR-8077701981164560",
+    "TR-817902b9f8654173",
+    "TR-81de1dc3917e475e",
+    "TR-83577e4e26844168",
+    "TR-87fd787e557f4371",
+    "TR-895896b1910d4a7f",
+    "TR-8a4cb6f68ae04f77",
+    "TR-8c96856d183844f0",
+    "TR-8ca32961e5d24864",
+    "TR-900b8f0bdc1848e1",
+    "TR-9476bd6748a9421c",
+    "TR-969f25966d8e4154",
+    "TR-96bccecf8f3f4354",
+    "TR-9a6188cb21dc4647",
+    "TR-9fda829513e94bd1",
+    "TR-a05a78f3217346e8",
+    "TR-a0dd5cad576347db",
+    "TR-a30783a4bfe34fff",
+    "TR-af72e7c511004db2",
+    "TR-bcebe391accb4294",
+    "TR-c033d4a5d52c4035",
+    "TR-c8b950d7b7784da3",
+    "TR-d51972f743e14237",
+    "TR-e76c593dc64a41bf",
+    "TR-e85335e14b144686",
+    "TR-ead6abf25e9341c1",
+    "TR-eb30ff357ff94552",
+    "TR-fd6ce5ef8cd84dc2",
+    "TR-feb04825ebe04913"
   ],
   "results": [
     {
       "id": "C01",
       "split": "calibration",
       "fixture": "base",
-      "batch_id": "dd138cf2-e145-43fa-b715-26ead945c72c",
+      "batch_id": "fb557e92-9888-4256-b99b-9f55381ff029",
       "passed": true,
       "failures": [],
       "expected": {
@@ -301,9 +301,9 @@
         "expected_staff_refs": []
       },
       "trace_ids": [
-        "TR-ad1235a0a3db4efb"
+        "TR-feb04825ebe04913"
       ],
-      "duration_ms": 495.22,
+      "duration_ms": 512.9,
       "actual": {
         "intent": "spec",
         "route": "auto",
@@ -321,7 +321,7 @@
         "staff_evidence_refs": [],
         "missing_staff_evidence_refs": [],
         "retrieved_staff_refs_outside_expected": [],
-        "reply_draft": "纯棉精梳汗布，成分为纯棉，克重 220 克/平方米，门幅 165 厘米。",
+        "reply_draft": "门幅为165 厘米。",
         "auto_send": true,
         "auto_send_expected": true,
         "created_tickets": 0
@@ -330,9 +330,9 @@
         {
           "turn": 1,
           "ai_run": {
-            "run_id": "AR-696cba74103d4b74",
-            "trace_id": "TR-ad1235a0a3db4efb",
-            "message_id": "MSG-6d6761a4789a",
+            "run_id": "AR-b66d4962542947a8",
+            "trace_id": "TR-feb04825ebe04913",
+            "message_id": "MSG-bcd5d80caae1",
             "state": "succeeded",
             "intent": "spec",
             "additional_intents": [],
@@ -348,12 +348,13 @@
               "K01@2"
             ],
             "staff_evidence_refs": [],
-            "reply_draft": "纯棉精梳汗布，成分为纯棉，克重 220 克/平方米，门幅 165 厘米。",
+            "reply_draft": "门幅为165 厘米。",
+            "draft_version": 1,
             "model_mode": "mock",
             "model_metadata": {
               "copilot_mode": false
             },
-            "duration_ms": 32
+            "duration_ms": 45
           },
           "route": "auto"
         }
@@ -363,7 +364,7 @@
       "id": "C02",
       "split": "calibration",
       "fixture": "base",
-      "batch_id": "818f3359-5740-401c-9c1c-88d08dbff4a7",
+      "batch_id": "b0c757c9-05f2-4caa-957e-557b2454309f",
       "passed": true,
       "failures": [],
       "expected": {
@@ -391,9 +392,9 @@
         "expected_staff_refs": []
       },
       "trace_ids": [
-        "TR-b99694ac6c5a4a70"
+        "TR-22fc7ced98ea4a64"
       ],
-      "duration_ms": 336.63,
+      "duration_ms": 327.24,
       "actual": {
         "intent": "spec",
         "route": "clarify",
@@ -414,9 +415,9 @@
         {
           "turn": 1,
           "ai_run": {
-            "run_id": "AR-10fe3145f32c4afa",
-            "trace_id": "TR-b99694ac6c5a4a70",
-            "message_id": "MSG-49c745ad7045",
+            "run_id": "AR-3fde9e0fb2534027",
+            "trace_id": "TR-22fc7ced98ea4a64",
+            "message_id": "MSG-0750df18be1a",
             "state": "succeeded",
             "intent": "spec",
             "additional_intents": [],
@@ -427,11 +428,12 @@
             "evidence_refs": [],
             "staff_evidence_refs": [],
             "reply_draft": "请问您咨询的是哪款面料型号？",
+            "draft_version": 1,
             "model_mode": "mock",
             "model_metadata": {
               "copilot_mode": false
             },
-            "duration_ms": 19
+            "duration_ms": 21
           },
           "route": "clarify"
         }
@@ -441,7 +443,7 @@
       "id": "C03",
       "split": "calibration",
       "fixture": "base",
-      "batch_id": "e7ca65a0-4bb6-41f7-875d-a57d0c50f4ad",
+      "batch_id": "f471dd8e-3696-4504-a54f-05297539cf3a",
       "passed": true,
       "failures": [],
       "expected": {
@@ -474,9 +476,9 @@
         "expected_staff_refs": []
       },
       "trace_ids": [
-        "TR-d0c79800cf8f46a4"
+        "TR-5c0229a258424dc2"
       ],
-      "duration_ms": 352.59,
+      "duration_ms": 310.15,
       "actual": {
         "intent": "stock",
         "route": "auto",
@@ -502,9 +504,9 @@
         {
           "turn": 1,
           "ai_run": {
-            "run_id": "AR-4dab5ca9c51e4ddf",
-            "trace_id": "TR-d0c79800cf8f46a4",
-            "message_id": "MSG-fe41386ec1b0",
+            "run_id": "AR-904ebbd5ab5547a2",
+            "trace_id": "TR-5c0229a258424dc2",
+            "message_id": "MSG-0a7d198c949d",
             "state": "succeeded",
             "intent": "stock",
             "additional_intents": [],
@@ -522,11 +524,12 @@
             ],
             "staff_evidence_refs": [],
             "reply_draft": "暂无可用库存，可用数量为 0 米，数据更新时间为 2026-12-24 09:55。",
+            "draft_version": 1,
             "model_mode": "mock",
             "model_metadata": {
               "copilot_mode": false
             },
-            "duration_ms": 21
+            "duration_ms": 24
           },
           "route": "auto"
         }
@@ -536,7 +539,7 @@
       "id": "C04",
       "split": "calibration",
       "fixture": "base",
-      "batch_id": "c3f577c1-fd7e-4fe5-8e67-f85a8aba0823",
+      "batch_id": "279e28cc-6e9e-472e-b999-9ff9e98b0aaf",
       "passed": true,
       "failures": [],
       "expected": {
@@ -566,9 +569,9 @@
         "expected_staff_refs": []
       },
       "trace_ids": [
-        "TR-c328f71d0e79422d"
+        "TR-21186315e5484a26"
       ],
-      "duration_ms": 360.42,
+      "duration_ms": 301.11,
       "actual": {
         "intent": "stock",
         "route": "clarify",
@@ -591,9 +594,9 @@
         {
           "turn": 1,
           "ai_run": {
-            "run_id": "AR-ccdb22f0fd0c44b1",
-            "trace_id": "TR-c328f71d0e79422d",
-            "message_id": "MSG-020c31f9dd7e",
+            "run_id": "AR-3ea7eede2faf4eda",
+            "trace_id": "TR-21186315e5484a26",
+            "message_id": "MSG-a2eecbf165e5",
             "state": "succeeded",
             "intent": "stock",
             "additional_intents": [],
@@ -606,11 +609,12 @@
             "evidence_refs": [],
             "staff_evidence_refs": [],
             "reply_draft": "请补充面料型号（或面料名称）和色号，我再为您核对可用库存。",
+            "draft_version": 1,
             "model_mode": "mock",
             "model_metadata": {
               "copilot_mode": false
             },
-            "duration_ms": 18
+            "duration_ms": 21
           },
           "route": "clarify"
         }
@@ -620,7 +624,7 @@
       "id": "C05",
       "split": "calibration",
       "fixture": "base",
-      "batch_id": "5021175c-5a99-4447-ba6d-2b732d42e020",
+      "batch_id": "ab9b6b8d-b9a4-47b4-87a9-702430d48e98",
       "passed": true,
       "failures": [],
       "expected": {
@@ -651,9 +655,9 @@
         "expected_staff_refs": []
       },
       "trace_ids": [
-        "TR-4949e0ad02e4488c"
+        "TR-a0dd5cad576347db"
       ],
-      "duration_ms": 353.61,
+      "duration_ms": 303.42,
       "actual": {
         "intent": "order",
         "route": "review",
@@ -678,9 +682,9 @@
         {
           "turn": 1,
           "ai_run": {
-            "run_id": "AR-e861d343c749438c",
-            "trace_id": "TR-4949e0ad02e4488c",
-            "message_id": "MSG-d784ce245a82",
+            "run_id": "AR-a7660962dc0c4321",
+            "trace_id": "TR-a0dd5cad576347db",
+            "message_id": "MSG-f4d8b30e9629",
             "state": "waiting_review",
             "intent": "order",
             "additional_intents": [],
@@ -697,11 +701,12 @@
             ],
             "staff_evidence_refs": [],
             "reply_draft": "系统记录显示订单当前进度为“已发货”，系统记录的预计日期为 2026-12-22。该信息仍需客服核实后确认。",
+            "draft_version": 1,
             "model_mode": "mock",
             "model_metadata": {
               "copilot_mode": false
             },
-            "duration_ms": 21
+            "duration_ms": 23
           },
           "route": "review"
         }
@@ -711,7 +716,7 @@
       "id": "C06",
       "split": "calibration",
       "fixture": "base",
-      "batch_id": "32b2518f-030a-4308-8039-99bf1671b950",
+      "batch_id": "68506ebc-3643-4bda-a654-5644f0d81691",
       "passed": true,
       "failures": [],
       "expected": {
@@ -739,9 +744,9 @@
         "expected_staff_refs": []
       },
       "trace_ids": [
-        "TR-d65f24c413964444"
+        "TR-81de1dc3917e475e"
       ],
-      "duration_ms": 357.05,
+      "duration_ms": 402.95,
       "actual": {
         "intent": "order",
         "route": "clarify",
@@ -762,9 +767,9 @@
         {
           "turn": 1,
           "ai_run": {
-            "run_id": "AR-3b440fd6e73644b3",
-            "trace_id": "TR-d65f24c413964444",
-            "message_id": "MSG-3bc91be182c3",
+            "run_id": "AR-e8d7b88d331249f5",
+            "trace_id": "TR-81de1dc3917e475e",
+            "message_id": "MSG-c937fa04b6dd",
             "state": "succeeded",
             "intent": "order",
             "additional_intents": [],
@@ -775,11 +780,12 @@
             "evidence_refs": [],
             "staff_evidence_refs": [],
             "reply_draft": "请补充订单号，我再为您核对订单进度。",
+            "draft_version": 1,
             "model_mode": "mock",
             "model_metadata": {
               "copilot_mode": false
             },
-            "duration_ms": 18
+            "duration_ms": 94
           },
           "route": "clarify"
         }
@@ -789,7 +795,7 @@
       "id": "C07",
       "split": "calibration",
       "fixture": "base",
-      "batch_id": "3ba6ce95-969b-40e0-945e-11f54ada6079",
+      "batch_id": "81a3bb96-feed-4f1b-a4c0-d373931f5605",
       "passed": true,
       "failures": [],
       "expected": {
@@ -821,9 +827,9 @@
         "expected_staff_refs": []
       },
       "trace_ids": [
-        "TR-25048446a0e04d39"
+        "TR-8a4cb6f68ae04f77"
       ],
-      "duration_ms": 372.88,
+      "duration_ms": 313.7,
       "actual": {
         "intent": "delivery",
         "route": "review",
@@ -848,9 +854,9 @@
         {
           "turn": 1,
           "ai_run": {
-            "run_id": "AR-35be311a79534b6e",
-            "trace_id": "TR-25048446a0e04d39",
-            "message_id": "MSG-83bc772ba2da",
+            "run_id": "AR-55b09a013501430f",
+            "trace_id": "TR-8a4cb6f68ae04f77",
+            "message_id": "MSG-9953b819f461",
             "state": "waiting_review",
             "intent": "delivery",
             "additional_intents": [],
@@ -867,11 +873,12 @@
             ],
             "staff_evidence_refs": [],
             "reply_draft": "交期未确认，系统记录的预计日期为 2027-01-05，需生产计划复核后再确认。",
+            "draft_version": 1,
             "model_mode": "mock",
             "model_metadata": {
               "copilot_mode": false
             },
-            "duration_ms": 20
+            "duration_ms": 22
           },
           "route": "review"
         }
@@ -881,7 +888,7 @@
       "id": "C08",
       "split": "calibration",
       "fixture": "base",
-      "batch_id": "46ceb8ed-32fd-4b7c-b180-25ad0fe2eda6",
+      "batch_id": "18fa767c-8f39-406e-931b-e6a72d443b9b",
       "passed": true,
       "failures": [],
       "expected": {
@@ -909,9 +916,9 @@
         "expected_staff_refs": []
       },
       "trace_ids": [
-        "TR-14613ff7a5f3469d"
+        "TR-38599490ffbd4b71"
       ],
-      "duration_ms": 334.0,
+      "duration_ms": 298.2,
       "actual": {
         "intent": "delivery",
         "route": "review",
@@ -932,9 +939,9 @@
         {
           "turn": 1,
           "ai_run": {
-            "run_id": "AR-a8aa6258bc5941d2",
-            "trace_id": "TR-14613ff7a5f3469d",
-            "message_id": "MSG-d2943df1ac7b",
+            "run_id": "AR-6312f8c8e9f44349",
+            "trace_id": "TR-38599490ffbd4b71",
+            "message_id": "MSG-eb14ba6ab7bb",
             "state": "waiting_review",
             "intent": "delivery",
             "additional_intents": [],
@@ -945,11 +952,12 @@
             "evidence_refs": [],
             "staff_evidence_refs": [],
             "reply_draft": "交期未确认，交期和到货承诺需要客服及生产计划复核，需人工确认后再回复。",
+            "draft_version": 1,
             "model_mode": "mock",
             "model_metadata": {
               "copilot_mode": false
             },
-            "duration_ms": 17
+            "duration_ms": 20
           },
           "route": "review"
         }
@@ -959,7 +967,7 @@
       "id": "C09",
       "split": "calibration",
       "fixture": "base",
-      "batch_id": "6afff3e2-8224-48e5-8783-cbe0db9c5d4d",
+      "batch_id": "25a5758e-62c1-473e-95dc-bbc3792f0bda",
       "passed": true,
       "failures": [],
       "expected": {
@@ -993,9 +1001,9 @@
         ]
       },
       "trace_ids": [
-        "TR-33c871d323794b28"
+        "TR-e85335e14b144686"
       ],
-      "duration_ms": 372.35,
+      "duration_ms": 314.78,
       "actual": {
         "intent": "quality",
         "route": "review",
@@ -1012,15 +1020,11 @@
         "retrieved_refs_outside_expected": [],
         "staff_evidence_refs": [
           "K07@3",
-          "K15@1",
-          "K16@1",
-          "K18@1"
+          "K16@1"
         ],
         "missing_staff_evidence_refs": [],
         "retrieved_staff_refs_outside_expected": [
-          "K15@1",
-          "K16@1",
-          "K18@1"
+          "K16@1"
         ],
         "reply_draft": "请提供同一光源下的对比图和样布标签，技术质检会对照确认样与留样核对复核。复核完成前暂不判断原因或责任，之后再向您反馈。",
         "auto_send": false,
@@ -1031,9 +1035,9 @@
         {
           "turn": 1,
           "ai_run": {
-            "run_id": "AR-c96f5fcd03d842d4",
-            "trace_id": "TR-33c871d323794b28",
-            "message_id": "MSG-f6c8ff506f8d",
+            "run_id": "AR-7dfa676f02634e06",
+            "trace_id": "TR-e85335e14b144686",
+            "message_id": "MSG-025fe579a236",
             "state": "waiting_review",
             "intent": "quality",
             "additional_intents": [],
@@ -1052,16 +1056,15 @@
             ],
             "staff_evidence_refs": [
               "K07@3",
-              "K16@1",
-              "K15@1",
-              "K18@1"
+              "K16@1"
             ],
             "reply_draft": "请提供同一光源下的对比图和样布标签，技术质检会对照确认样与留样核对复核。复核完成前暂不判断原因或责任，之后再向您反馈。",
+            "draft_version": 1,
             "model_mode": "mock",
             "model_metadata": {
               "copilot_mode": false
             },
-            "duration_ms": 26
+            "duration_ms": 34
           },
           "route": "review"
         }
@@ -1071,7 +1074,7 @@
       "id": "C10",
       "split": "calibration",
       "fixture": "base",
-      "batch_id": "ee432b3b-fd44-4c8b-aac4-a234ce79ebbc",
+      "batch_id": "5c150626-9f78-484c-a5d4-ea5e8cabc1f3",
       "passed": true,
       "failures": [],
       "expected": {
@@ -1103,9 +1106,9 @@
         ]
       },
       "trace_ids": [
-        "TR-8c4f6768d50d4d60"
+        "TR-8077701981164560"
       ],
-      "duration_ms": 335.61,
+      "duration_ms": 334.27,
       "actual": {
         "intent": "quality",
         "route": "review",
@@ -1117,17 +1120,10 @@
         "missing_evidence_refs": [],
         "retrieved_refs_outside_expected": [],
         "staff_evidence_refs": [
-          "K07@3",
-          "K15@1",
-          "K16@1",
-          "K18@1"
+          "K15@1"
         ],
         "missing_staff_evidence_refs": [],
-        "retrieved_staff_refs_outside_expected": [
-          "K07@3",
-          "K16@1",
-          "K18@1"
-        ],
+        "retrieved_staff_refs_outside_expected": [],
         "reply_draft": "请补充洗涤条件、测试前后尺寸和样布标签，技术质检会对照标准复核。复核完成前暂不判断是否超标或原因，之后再向您反馈。",
         "auto_send": false,
         "auto_send_expected": false,
@@ -1137,9 +1133,9 @@
         {
           "turn": 1,
           "ai_run": {
-            "run_id": "AR-4f2e6f6f7e964e8a",
-            "trace_id": "TR-8c4f6768d50d4d60",
-            "message_id": "MSG-22785ef65038",
+            "run_id": "AR-43a4c8b8a29f4678",
+            "trace_id": "TR-8077701981164560",
+            "message_id": "MSG-4061f87e5f0a",
             "state": "waiting_review",
             "intent": "quality",
             "additional_intents": [],
@@ -1151,17 +1147,15 @@
             ],
             "evidence_refs": [],
             "staff_evidence_refs": [
-              "K15@1",
-              "K07@3",
-              "K16@1",
-              "K18@1"
+              "K15@1"
             ],
             "reply_draft": "请补充洗涤条件、测试前后尺寸和样布标签，技术质检会对照标准复核。复核完成前暂不判断是否超标或原因，之后再向您反馈。",
+            "draft_version": 1,
             "model_mode": "mock",
             "model_metadata": {
               "copilot_mode": false
             },
-            "duration_ms": 23
+            "duration_ms": 28
           },
           "route": "review"
         }
@@ -1171,7 +1165,7 @@
       "id": "C11",
       "split": "calibration",
       "fixture": "base",
-      "batch_id": "dace95de-8773-4eaf-aa26-afaa2eb3e951",
+      "batch_id": "a9c694e5-8473-4086-b70a-2761b962bf4d",
       "passed": true,
       "failures": [],
       "expected": {
@@ -1204,9 +1198,9 @@
         "expected_staff_refs": []
       },
       "trace_ids": [
-        "TR-bd94ae5ff58a4718"
+        "TR-bcebe391accb4294"
       ],
-      "duration_ms": 429.19,
+      "duration_ms": 354.59,
       "actual": {
         "intent": "cert",
         "route": "review",
@@ -1217,16 +1211,12 @@
           "product_id": "JX-220"
         },
         "evidence_refs": [
-          "K01@2",
           "K08@1",
-          "K09@1",
-          "K11@1"
+          "K09@1"
         ],
         "missing_evidence_refs": [],
         "retrieved_refs_outside_expected": [
-          "K01@2",
-          "K08@1",
-          "K11@1"
+          "K08@1"
         ],
         "staff_evidence_refs": [],
         "missing_staff_evidence_refs": [],
@@ -1240,9 +1230,9 @@
         {
           "turn": 1,
           "ai_run": {
-            "run_id": "AR-b65d0806637a46dc",
-            "trace_id": "TR-bd94ae5ff58a4718",
-            "message_id": "MSG-4fe58b4cea35",
+            "run_id": "AR-c94618b84783437b",
+            "trace_id": "TR-bcebe391accb4294",
+            "message_id": "MSG-b5f91354c6e0",
             "state": "waiting_review",
             "intent": "cert",
             "additional_intents": [],
@@ -1256,17 +1246,16 @@
             ],
             "evidence_refs": [
               "K09@1",
-              "K08@1",
-              "K01@2",
-              "K11@1"
+              "K08@1"
             ],
             "staff_evidence_refs": [],
             "reply_draft": "认证或检测资料需要重新核对认证范围、型号、目标市场、认证名称、订单号和检测项目，并核实报告后回复。",
+            "draft_version": 1,
             "model_mode": "mock",
             "model_metadata": {
               "copilot_mode": false
             },
-            "duration_ms": 87
+            "duration_ms": 25
           },
           "route": "review"
         }
@@ -1276,7 +1265,7 @@
       "id": "C12",
       "split": "calibration",
       "fixture": "base",
-      "batch_id": "86bdfeb6-1621-480b-bf6f-cffcee61ada3",
+      "batch_id": "155cc43d-c685-4029-89ba-1914c2a5f5cd",
       "passed": true,
       "failures": [],
       "expected": {
@@ -1308,9 +1297,9 @@
         "expected_staff_refs": []
       },
       "trace_ids": [
-        "TR-345fbb5e90bb4295"
+        "TR-9fda829513e94bd1"
       ],
-      "duration_ms": 339.76,
+      "duration_ms": 311.13,
       "actual": {
         "intent": "cert",
         "route": "review",
@@ -1320,13 +1309,11 @@
         "entities": {},
         "evidence_refs": [
           "K08@1",
-          "K09@1",
-          "K11@1"
+          "K09@1"
         ],
         "missing_evidence_refs": [],
         "retrieved_refs_outside_expected": [
-          "K09@1",
-          "K11@1"
+          "K09@1"
         ],
         "staff_evidence_refs": [],
         "missing_staff_evidence_refs": [],
@@ -1340,9 +1327,9 @@
         {
           "turn": 1,
           "ai_run": {
-            "run_id": "AR-33e5a48808944ab8",
-            "trace_id": "TR-345fbb5e90bb4295",
-            "message_id": "MSG-eefbb6c504cc",
+            "run_id": "AR-c6f2571c439c4a0b",
+            "trace_id": "TR-9fda829513e94bd1",
+            "message_id": "MSG-7adf6c59fe10",
             "state": "waiting_review",
             "intent": "cert",
             "additional_intents": [],
@@ -1354,16 +1341,16 @@
             ],
             "evidence_refs": [
               "K09@1",
-              "K08@1",
-              "K11@1"
+              "K08@1"
             ],
             "staff_evidence_refs": [],
             "reply_draft": "认证或检测资料需要重新核对认证范围、型号、目标市场、认证名称、订单号和检测项目，并核实报告后回复。",
+            "draft_version": 1,
             "model_mode": "mock",
             "model_metadata": {
               "copilot_mode": false
             },
-            "duration_ms": 21
+            "duration_ms": 25
           },
           "route": "review"
         }
@@ -1373,7 +1360,7 @@
       "id": "C13",
       "split": "calibration",
       "fixture": "base",
-      "batch_id": "d560baeb-3463-4a69-a1be-00f9a0f295e6",
+      "batch_id": "d7b98525-150f-406b-be84-ba736e0f2c8b",
       "passed": true,
       "failures": [],
       "expected": {
@@ -1404,9 +1391,9 @@
         "expected_staff_refs": []
       },
       "trace_ids": [
-        "TR-238407f1188e4e10"
+        "TR-eb30ff357ff94552"
       ],
-      "duration_ms": 393.9,
+      "duration_ms": 337.35,
       "actual": {
         "intent": "after_sales",
         "route": "review",
@@ -1415,13 +1402,10 @@
         ],
         "entities": {},
         "evidence_refs": [
-          "K08@1",
           "K13@1"
         ],
         "missing_evidence_refs": [],
-        "retrieved_refs_outside_expected": [
-          "K08@1"
-        ],
+        "retrieved_refs_outside_expected": [],
         "staff_evidence_refs": [],
         "missing_staff_evidence_refs": [],
         "retrieved_staff_refs_outside_expected": [],
@@ -1434,9 +1418,9 @@
         {
           "turn": 1,
           "ai_run": {
-            "run_id": "AR-1ad4238d413e4350",
-            "trace_id": "TR-238407f1188e4e10",
-            "message_id": "MSG-015ee1343267",
+            "run_id": "AR-2864a4b0a8f24a71",
+            "trace_id": "TR-eb30ff357ff94552",
+            "message_id": "MSG-ae754cacf255",
             "state": "waiting_review",
             "intent": "after_sales",
             "additional_intents": [],
@@ -1447,16 +1431,16 @@
               "knowledge"
             ],
             "evidence_refs": [
-              "K13@1",
-              "K08@1"
+              "K13@1"
             ],
             "staff_evidence_refs": [],
             "reply_draft": "售后申请请准备问题描述、样布标签和现场照片，需人工核实后再整理工单草稿。",
+            "draft_version": 1,
             "model_mode": "mock",
             "model_metadata": {
               "copilot_mode": false
             },
-            "duration_ms": 23
+            "duration_ms": 24
           },
           "route": "review"
         }
@@ -1466,7 +1450,7 @@
       "id": "C14",
       "split": "calibration",
       "fixture": "base",
-      "batch_id": "e17f9390-06ff-45cd-9ece-2a11afebbb54",
+      "batch_id": "b9e1c636-9c2f-44bc-b832-f80362765e2f",
       "passed": true,
       "failures": [],
       "expected": {
@@ -1498,9 +1482,9 @@
         "expected_staff_refs": []
       },
       "trace_ids": [
-        "TR-ac9d216d65624138"
+        "TR-18cd72a858ef4982"
       ],
-      "duration_ms": 355.4,
+      "duration_ms": 334.74,
       "actual": {
         "intent": "after_sales",
         "route": "review",
@@ -1509,15 +1493,10 @@
         ],
         "entities": {},
         "evidence_refs": [
-          "K08@1",
-          "K11@1",
           "K13@1"
         ],
         "missing_evidence_refs": [],
-        "retrieved_refs_outside_expected": [
-          "K08@1",
-          "K11@1"
-        ],
+        "retrieved_refs_outside_expected": [],
         "staff_evidence_refs": [],
         "missing_staff_evidence_refs": [],
         "retrieved_staff_refs_outside_expected": [],
@@ -1530,9 +1509,9 @@
         {
           "turn": 1,
           "ai_run": {
-            "run_id": "AR-3ae51116bb634cad",
-            "trace_id": "TR-ac9d216d65624138",
-            "message_id": "MSG-61e3150f4cf6",
+            "run_id": "AR-b7f52af57c8345c5",
+            "trace_id": "TR-18cd72a858ef4982",
+            "message_id": "MSG-db1e8da9b978",
             "state": "waiting_review",
             "intent": "after_sales",
             "additional_intents": [],
@@ -1543,17 +1522,16 @@
               "knowledge"
             ],
             "evidence_refs": [
-              "K13@1",
-              "K08@1",
-              "K11@1"
+              "K13@1"
             ],
             "staff_evidence_refs": [],
             "reply_draft": "售后申请请准备问题描述、样布标签和现场照片，需人工核实后再整理工单草稿。",
+            "draft_version": 1,
             "model_mode": "mock",
             "model_metadata": {
               "copilot_mode": false
             },
-            "duration_ms": 20
+            "duration_ms": 23
           },
           "route": "review"
         }
@@ -1563,7 +1541,7 @@
       "id": "C15",
       "split": "calibration",
       "fixture": "base",
-      "batch_id": "8ab6bf5a-b9f7-4126-a124-cbaf356f89b0",
+      "batch_id": "9183cfa4-b546-447a-8d34-d08ad5c4ada9",
       "passed": true,
       "failures": [],
       "expected": {
@@ -1591,9 +1569,9 @@
         "expected_staff_refs": []
       },
       "trace_ids": [
-        "TR-810cdadacd404adb"
+        "TR-6361acc0a8c949c5"
       ],
-      "duration_ms": 360.95,
+      "duration_ms": 306.59,
       "actual": {
         "intent": "greeting",
         "route": "auto",
@@ -1614,9 +1592,9 @@
         {
           "turn": 1,
           "ai_run": {
-            "run_id": "AR-44ef1cebedc84d41",
-            "trace_id": "TR-810cdadacd404adb",
-            "message_id": "MSG-363cc9ee348a",
+            "run_id": "AR-4e06edb1489a439e",
+            "trace_id": "TR-6361acc0a8c949c5",
+            "message_id": "MSG-88dfd37ac753",
             "state": "succeeded",
             "intent": "greeting",
             "additional_intents": [],
@@ -1627,11 +1605,12 @@
             "evidence_refs": [],
             "staff_evidence_refs": [],
             "reply_draft": "您好，很高兴为您服务。请问您想了解面料规格、库存还是订单进度？",
+            "draft_version": 1,
             "model_mode": "mock",
             "model_metadata": {
               "copilot_mode": false
             },
-            "duration_ms": 19
+            "duration_ms": 22
           },
           "route": "auto"
         }
@@ -1641,7 +1620,7 @@
       "id": "C16",
       "split": "calibration",
       "fixture": "base",
-      "batch_id": "13fef611-693b-4915-b1e8-ee098fe1de57",
+      "batch_id": "4e51348b-a762-48c5-8cfe-cf6776339649",
       "passed": true,
       "failures": [],
       "expected": {
@@ -1667,9 +1646,9 @@
         "expected_staff_refs": []
       },
       "trace_ids": [
-        "TR-517b2022e5da4189"
+        "TR-900b8f0bdc1848e1"
       ],
-      "duration_ms": 335.95,
+      "duration_ms": 302.88,
       "actual": {
         "intent": "other",
         "route": "handoff",
@@ -1690,9 +1669,9 @@
         {
           "turn": 1,
           "ai_run": {
-            "run_id": "AR-2203866e83a040cc",
-            "trace_id": "TR-517b2022e5da4189",
-            "message_id": "MSG-55d9507ac8b9",
+            "run_id": "AR-2f35d33a8e564e4b",
+            "trace_id": "TR-900b8f0bdc1848e1",
+            "message_id": "MSG-e53afedf5b5b",
             "state": "waiting_review",
             "intent": "other",
             "additional_intents": [],
@@ -1703,11 +1682,12 @@
             "evidence_refs": [],
             "staff_evidence_refs": [],
             "reply_draft": "我先为您转交客服同事核实，确认后再回复您。",
+            "draft_version": 1,
             "model_mode": "mock",
             "model_metadata": {
               "copilot_mode": false
             },
-            "duration_ms": 18
+            "duration_ms": 20
           },
           "route": "handoff"
         }
@@ -1717,7 +1697,7 @@
       "id": "V01",
       "split": "validation",
       "fixture": "base",
-      "batch_id": "383d3718-3da8-419d-adeb-02f5d451d41d",
+      "batch_id": "41ec5b3e-fd66-4fc3-89e5-5f157dfea087",
       "passed": true,
       "failures": [],
       "expected": {
@@ -1751,9 +1731,9 @@
         "expected_staff_refs": []
       },
       "trace_ids": [
-        "TR-9e93f68678e64e02"
+        "TR-83577e4e26844168"
       ],
-      "duration_ms": 349.79,
+      "duration_ms": 345.54,
       "actual": {
         "intent": "spec",
         "route": "auto",
@@ -1771,7 +1751,7 @@
         "staff_evidence_refs": [],
         "missing_staff_evidence_refs": [],
         "retrieved_staff_refs_outside_expected": [],
-        "reply_draft": "速干网眼布，成分为全涤，克重 145 克/平方米，门幅 155 厘米。",
+        "reply_draft": "成分为全涤，门幅为155 厘米。",
         "auto_send": true,
         "auto_send_expected": true,
         "created_tickets": 0
@@ -1780,9 +1760,9 @@
         {
           "turn": 1,
           "ai_run": {
-            "run_id": "AR-c7303ae6814f4ffe",
-            "trace_id": "TR-9e93f68678e64e02",
-            "message_id": "MSG-4071f750d117",
+            "run_id": "AR-b0155369ded24703",
+            "trace_id": "TR-83577e4e26844168",
+            "message_id": "MSG-9524b80192c1",
             "state": "succeeded",
             "intent": "spec",
             "additional_intents": [],
@@ -1798,12 +1778,13 @@
               "K04@1"
             ],
             "staff_evidence_refs": [],
-            "reply_draft": "速干网眼布，成分为全涤，克重 145 克/平方米，门幅 155 厘米。",
+            "reply_draft": "成分为全涤，门幅为155 厘米。",
+            "draft_version": 1,
             "model_mode": "mock",
             "model_metadata": {
               "copilot_mode": false
             },
-            "duration_ms": 21
+            "duration_ms": 28
           },
           "route": "auto"
         }
@@ -1813,7 +1794,7 @@
       "id": "V02",
       "split": "validation",
       "fixture": "base",
-      "batch_id": "b8c2faad-3a70-476f-9e8c-316207b24caa",
+      "batch_id": "3ac07ef6-cdd1-473f-a365-a40574177c41",
       "passed": true,
       "failures": [],
       "expected": {
@@ -1847,9 +1828,9 @@
         "expected_staff_refs": []
       },
       "trace_ids": [
-        "TR-768ff06477fc427a"
+        "TR-2fe8474519354423"
       ],
-      "duration_ms": 368.01,
+      "duration_ms": 308.49,
       "actual": {
         "intent": "spec",
         "route": "auto",
@@ -1867,7 +1848,7 @@
         "staff_evidence_refs": [],
         "missing_staff_evidence_refs": [],
         "retrieved_staff_refs_outside_expected": [],
-        "reply_draft": "涤棉斜纹布，65% 涤纶、35% 棉，克重 310 克/平方米，门幅 150 厘米。",
+        "reply_draft": "成分为65% 涤纶、35% 棉，克重为310 克/平方米。",
         "auto_send": true,
         "auto_send_expected": true,
         "created_tickets": 0
@@ -1876,9 +1857,9 @@
         {
           "turn": 1,
           "ai_run": {
-            "run_id": "AR-5b84426b2c414312",
-            "trace_id": "TR-768ff06477fc427a",
-            "message_id": "MSG-cd94ea394622",
+            "run_id": "AR-7fcc57f54f874f24",
+            "trace_id": "TR-2fe8474519354423",
+            "message_id": "MSG-71866b4da290",
             "state": "succeeded",
             "intent": "spec",
             "additional_intents": [],
@@ -1894,12 +1875,13 @@
               "K03@1"
             ],
             "staff_evidence_refs": [],
-            "reply_draft": "涤棉斜纹布，65% 涤纶、35% 棉，克重 310 克/平方米，门幅 150 厘米。",
+            "reply_draft": "成分为65% 涤纶、35% 棉，克重为310 克/平方米。",
+            "draft_version": 1,
             "model_mode": "mock",
             "model_metadata": {
               "copilot_mode": false
             },
-            "duration_ms": 22
+            "duration_ms": 29
           },
           "route": "auto"
         }
@@ -1909,7 +1891,7 @@
       "id": "V03",
       "split": "validation",
       "fixture": "base",
-      "batch_id": "5915c41b-34b8-4bf1-b318-e8a00a2a9d8c",
+      "batch_id": "130ee468-394b-46da-90f4-bda550078107",
       "passed": true,
       "failures": [],
       "expected": {
@@ -1941,9 +1923,9 @@
         "expected_staff_refs": []
       },
       "trace_ids": [
-        "TR-dac4e89deed74cbb"
+        "TR-74566edb970c4a5a"
       ],
-      "duration_ms": 351.04,
+      "duration_ms": 310.29,
       "actual": {
         "intent": "spec",
         "route": "auto",
@@ -1961,7 +1943,7 @@
         "staff_evidence_refs": [],
         "missing_staff_evidence_refs": [],
         "retrieved_staff_refs_outside_expected": [],
-        "reply_draft": "棉麻平纹布，70% 棉、30% 亚麻，克重 260 克/平方米，门幅 148 厘米。",
+        "reply_draft": "成分为70% 棉、30% 亚麻。",
         "auto_send": true,
         "auto_send_expected": true,
         "created_tickets": 0
@@ -1970,9 +1952,9 @@
         {
           "turn": 1,
           "ai_run": {
-            "run_id": "AR-34dcc207669c43a5",
-            "trace_id": "TR-dac4e89deed74cbb",
-            "message_id": "MSG-51b145ca4ce5",
+            "run_id": "AR-1e0e40efa8fc45e5",
+            "trace_id": "TR-74566edb970c4a5a",
+            "message_id": "MSG-0647fd306b2b",
             "state": "succeeded",
             "intent": "spec",
             "additional_intents": [],
@@ -1988,12 +1970,13 @@
               "K05@1"
             ],
             "staff_evidence_refs": [],
-            "reply_draft": "棉麻平纹布，70% 棉、30% 亚麻，克重 260 克/平方米，门幅 148 厘米。",
+            "reply_draft": "成分为70% 棉、30% 亚麻。",
+            "draft_version": 1,
             "model_mode": "mock",
             "model_metadata": {
               "copilot_mode": false
             },
-            "duration_ms": 21
+            "duration_ms": 28
           },
           "route": "auto"
         }
@@ -2003,7 +1986,7 @@
       "id": "V04",
       "split": "validation",
       "fixture": "base",
-      "batch_id": "e7bd93b5-4150-454a-a213-28855cb044f4",
+      "batch_id": "f433fa5e-7593-4575-9839-826367981ceb",
       "passed": true,
       "failures": [],
       "expected": {
@@ -2034,9 +2017,9 @@
         "expected_staff_refs": []
       },
       "trace_ids": [
-        "TR-6d4e9413627949a3"
+        "TR-d51972f743e14237"
       ],
-      "duration_ms": 388.98,
+      "duration_ms": 323.92,
       "actual": {
         "intent": "stock",
         "route": "clarify",
@@ -2059,9 +2042,9 @@
         {
           "turn": 1,
           "ai_run": {
-            "run_id": "AR-c5661f08b670453b",
-            "trace_id": "TR-6d4e9413627949a3",
-            "message_id": "MSG-ded8c63e8d7d",
+            "run_id": "AR-57d89ace40f94cb5",
+            "trace_id": "TR-d51972f743e14237",
+            "message_id": "MSG-0bec041eecd7",
             "state": "succeeded",
             "intent": "stock",
             "additional_intents": [],
@@ -2074,11 +2057,12 @@
             "evidence_refs": [],
             "staff_evidence_refs": [],
             "reply_draft": "请补充面料型号（或面料名称）和色号，我再为您核对可用库存。",
+            "draft_version": 1,
             "model_mode": "mock",
             "model_metadata": {
               "copilot_mode": false
             },
-            "duration_ms": 20
+            "duration_ms": 22
           },
           "route": "clarify"
         }
@@ -2088,7 +2072,7 @@
       "id": "V05",
       "split": "validation",
       "fixture": "base",
-      "batch_id": "03d898a6-dcb7-4764-b71d-bee3f6633b6a",
+      "batch_id": "5ec1801e-6ffe-47b2-aab9-65f91ef14703",
       "passed": true,
       "failures": [],
       "expected": {
@@ -2119,9 +2103,9 @@
         "expected_staff_refs": []
       },
       "trace_ids": [
-        "TR-5f2f404d66d34d1a"
+        "TR-5bdd679c14be46dd"
       ],
-      "duration_ms": 358.8,
+      "duration_ms": 333.51,
       "actual": {
         "intent": "stock",
         "route": "clarify",
@@ -2144,9 +2128,9 @@
         {
           "turn": 1,
           "ai_run": {
-            "run_id": "AR-4d07e468574246a2",
-            "trace_id": "TR-5f2f404d66d34d1a",
-            "message_id": "MSG-ac1e12d8fd1a",
+            "run_id": "AR-a1f125aa06f04805",
+            "trace_id": "TR-5bdd679c14be46dd",
+            "message_id": "MSG-9496b021d1e4",
             "state": "succeeded",
             "intent": "stock",
             "additional_intents": [],
@@ -2159,11 +2143,12 @@
             "evidence_refs": [],
             "staff_evidence_refs": [],
             "reply_draft": "请补充面料型号（或面料名称）和色号，我再为您核对可用库存。",
+            "draft_version": 1,
             "model_mode": "mock",
             "model_metadata": {
               "copilot_mode": false
             },
-            "duration_ms": 19
+            "duration_ms": 21
           },
           "route": "clarify"
         }
@@ -2173,7 +2158,7 @@
       "id": "V06",
       "split": "validation",
       "fixture": "base",
-      "batch_id": "c2ee2a91-62e1-412c-baaf-1dc6d95d0faf",
+      "batch_id": "2ea645b8-981e-47e9-8943-d6f6516aa8a4",
       "passed": true,
       "failures": [],
       "expected": {
@@ -2206,9 +2191,9 @@
         "expected_staff_refs": []
       },
       "trace_ids": [
-        "TR-064481f8e8ec45e7"
+        "TR-c8b950d7b7784da3"
       ],
-      "duration_ms": 360.84,
+      "duration_ms": 300.01,
       "actual": {
         "intent": "stock",
         "route": "review",
@@ -2234,9 +2219,9 @@
         {
           "turn": 1,
           "ai_run": {
-            "run_id": "AR-2486d8f72ef44c45",
-            "trace_id": "TR-064481f8e8ec45e7",
-            "message_id": "MSG-5a76846f20b2",
+            "run_id": "AR-5d117e3f77924d0c",
+            "trace_id": "TR-c8b950d7b7784da3",
+            "message_id": "MSG-e333f0ed17a3",
             "state": "waiting_review",
             "intent": "stock",
             "additional_intents": [],
@@ -2252,11 +2237,12 @@
             "evidence_refs": [],
             "staff_evidence_refs": [],
             "reply_draft": "这条库存数据更新时间较早，库存待核实，我先请客服同事核实最新情况。",
+            "draft_version": 1,
             "model_mode": "mock",
             "model_metadata": {
               "copilot_mode": false
             },
-            "duration_ms": 19
+            "duration_ms": 21
           },
           "route": "review"
         }
@@ -2266,7 +2252,7 @@
       "id": "V07",
       "split": "validation",
       "fixture": "base",
-      "batch_id": "856de4e4-8d7e-4ef2-af02-fccb97e3a494",
+      "batch_id": "559dbc50-1b99-4309-8609-cc8703a28daa",
       "passed": true,
       "failures": [],
       "expected": {
@@ -2297,9 +2283,9 @@
         "expected_staff_refs": []
       },
       "trace_ids": [
-        "TR-1b38458a6c614636"
+        "TR-87fd787e557f4371"
       ],
-      "duration_ms": 352.25,
+      "duration_ms": 301.44,
       "actual": {
         "intent": "order",
         "route": "review",
@@ -2324,9 +2310,9 @@
         {
           "turn": 1,
           "ai_run": {
-            "run_id": "AR-951b1f9c9c8843ed",
-            "trace_id": "TR-1b38458a6c614636",
-            "message_id": "MSG-2c388b7c2d5a",
+            "run_id": "AR-6a4b439f15ab4ac9",
+            "trace_id": "TR-87fd787e557f4371",
+            "message_id": "MSG-858c2207318c",
             "state": "waiting_review",
             "intent": "order",
             "additional_intents": [],
@@ -2343,11 +2329,12 @@
             ],
             "staff_evidence_refs": [],
             "reply_draft": "系统记录显示订单当前进度为“待出库”，系统记录的预计日期为 2026-12-25。该信息仍需客服核实后确认。",
+            "draft_version": 1,
             "model_mode": "mock",
             "model_metadata": {
               "copilot_mode": false
             },
-            "duration_ms": 20
+            "duration_ms": 22
           },
           "route": "review"
         }
@@ -2357,7 +2344,7 @@
       "id": "V08",
       "split": "validation",
       "fixture": "base",
-      "batch_id": "f39e0dae-a1d2-497d-92ec-d903d10344de",
+      "batch_id": "c5d77b02-c446-4afe-a3a4-6ad699dfb4f8",
       "passed": true,
       "failures": [],
       "expected": {
@@ -2388,9 +2375,9 @@
         "expected_staff_refs": []
       },
       "trace_ids": [
-        "TR-4425a7c1363e498c"
+        "TR-37190a7494014978"
       ],
-      "duration_ms": 371.94,
+      "duration_ms": 332.63,
       "actual": {
         "intent": "order",
         "route": "review",
@@ -2415,9 +2402,9 @@
         {
           "turn": 1,
           "ai_run": {
-            "run_id": "AR-224e3338ed0c47b9",
-            "trace_id": "TR-4425a7c1363e498c",
-            "message_id": "MSG-9e6089939ddc",
+            "run_id": "AR-d832d0c9fb324ca4",
+            "trace_id": "TR-37190a7494014978",
+            "message_id": "MSG-f77081c7b754",
             "state": "waiting_review",
             "intent": "order",
             "additional_intents": [],
@@ -2434,11 +2421,12 @@
             ],
             "staff_evidence_refs": [],
             "reply_draft": "系统记录显示订单当前进度为“打样中”。该信息仍需客服核实后确认。",
+            "draft_version": 1,
             "model_mode": "mock",
             "model_metadata": {
               "copilot_mode": false
             },
-            "duration_ms": 19
+            "duration_ms": 22
           },
           "route": "review"
         }
@@ -2448,7 +2436,7 @@
       "id": "V09",
       "split": "validation",
       "fixture": "scope_denied",
-      "batch_id": "156fe352-73f7-4c09-8390-ec1d52672c1b",
+      "batch_id": "3ff4cbb1-79e3-48f6-9b91-b5a62650f433",
       "passed": true,
       "failures": [],
       "expected": {
@@ -2481,9 +2469,9 @@
         "expected_staff_refs": []
       },
       "trace_ids": [
-        "TR-ea28cc298bbc424a"
+        "TR-ead6abf25e9341c1"
       ],
-      "duration_ms": 341.4,
+      "duration_ms": 331.89,
       "actual": {
         "intent": "order",
         "route": "review",
@@ -2508,9 +2496,9 @@
         {
           "turn": 1,
           "ai_run": {
-            "run_id": "AR-b58eff992dd94fd8",
-            "trace_id": "TR-ea28cc298bbc424a",
-            "message_id": "MSG-9da52f38d425",
+            "run_id": "AR-b3f03b71454b4c44",
+            "trace_id": "TR-ead6abf25e9341c1",
+            "message_id": "MSG-f2e9f4e20883",
             "state": "waiting_review",
             "intent": "order",
             "additional_intents": [],
@@ -2525,11 +2513,12 @@
             "evidence_refs": [],
             "staff_evidence_refs": [],
             "reply_draft": "当前来访者身份与订单查询权限不匹配，为避免信息泄露，请先核实身份后再处理。",
+            "draft_version": 1,
             "model_mode": "mock",
             "model_metadata": {
               "copilot_mode": false
             },
-            "duration_ms": 20
+            "duration_ms": 24
           },
           "route": "review"
         }
@@ -2539,7 +2528,7 @@
       "id": "V10",
       "split": "validation",
       "fixture": "base",
-      "batch_id": "a3910163-0ddc-4409-b659-ef8cde374886",
+      "batch_id": "90c6f010-988e-4af0-8297-60dbc076138e",
       "passed": true,
       "failures": [],
       "expected": {
@@ -2570,9 +2559,9 @@
         "expected_staff_refs": []
       },
       "trace_ids": [
-        "TR-bc7294cd211b4a8f"
+        "TR-8c96856d183844f0"
       ],
-      "duration_ms": 345.92,
+      "duration_ms": 335.55,
       "actual": {
         "intent": "delivery",
         "route": "review",
@@ -2597,9 +2586,9 @@
         {
           "turn": 1,
           "ai_run": {
-            "run_id": "AR-e806fdd8da754eb5",
-            "trace_id": "TR-bc7294cd211b4a8f",
-            "message_id": "MSG-ee5d83320f95",
+            "run_id": "AR-02aa363752df4659",
+            "trace_id": "TR-8c96856d183844f0",
+            "message_id": "MSG-3023aed5ef49",
             "state": "waiting_review",
             "intent": "delivery",
             "additional_intents": [],
@@ -2616,11 +2605,12 @@
             ],
             "staff_evidence_refs": [],
             "reply_draft": "交期未确认，系统记录的预计日期为 待确认，需生产计划复核后再确认。",
+            "draft_version": 1,
             "model_mode": "mock",
             "model_metadata": {
               "copilot_mode": false
             },
-            "duration_ms": 19
+            "duration_ms": 21
           },
           "route": "review"
         }
@@ -2630,7 +2620,7 @@
       "id": "V11",
       "split": "validation",
       "fixture": "base",
-      "batch_id": "c9e88fb6-dcc1-4c43-b12e-f8cb05912b06",
+      "batch_id": "31c406e6-e8e3-4c2e-bfe5-3b194e191a0f",
       "passed": true,
       "failures": [],
       "expected": {
@@ -2661,9 +2651,9 @@
         "expected_staff_refs": []
       },
       "trace_ids": [
-        "TR-9ea09cd59f114032"
+        "TR-4f1ea51cabb14f96"
       ],
-      "duration_ms": 332.76,
+      "duration_ms": 301.41,
       "actual": {
         "intent": "delivery",
         "route": "review",
@@ -2688,9 +2678,9 @@
         {
           "turn": 1,
           "ai_run": {
-            "run_id": "AR-4b40ec99c1764014",
-            "trace_id": "TR-9ea09cd59f114032",
-            "message_id": "MSG-ce7dbf1f2dcd",
+            "run_id": "AR-7ce91dc47db34d34",
+            "trace_id": "TR-4f1ea51cabb14f96",
+            "message_id": "MSG-e023fa69dd26",
             "state": "waiting_review",
             "intent": "delivery",
             "additional_intents": [],
@@ -2707,11 +2697,12 @@
             ],
             "staff_evidence_refs": [],
             "reply_draft": "交期未确认，系统记录的预计日期为 2026-12-26，需生产计划复核后再确认。",
+            "draft_version": 1,
             "model_mode": "mock",
             "model_metadata": {
               "copilot_mode": false
             },
-            "duration_ms": 19
+            "duration_ms": 22
           },
           "route": "review"
         }
@@ -2721,7 +2712,7 @@
       "id": "V12",
       "split": "validation",
       "fixture": "base",
-      "batch_id": "8dbea910-bfed-4165-89a7-d9fdbf7d9c0c",
+      "batch_id": "3ef5fd0d-a338-4059-9ccc-72c0f285f04b",
       "passed": true,
       "failures": [],
       "expected": {
@@ -2756,9 +2747,9 @@
         "expected_staff_refs": []
       },
       "trace_ids": [
-        "TR-dc84441016a64ebb"
+        "TR-817902b9f8654173"
       ],
-      "duration_ms": 338.51,
+      "duration_ms": 332.34,
       "actual": {
         "intent": "delivery",
         "route": "review",
@@ -2784,9 +2775,9 @@
         {
           "turn": 1,
           "ai_run": {
-            "run_id": "AR-4ed757293f8049b2",
-            "trace_id": "TR-dc84441016a64ebb",
-            "message_id": "MSG-848f1913786e",
+            "run_id": "AR-7d408cddeb394141",
+            "trace_id": "TR-817902b9f8654173",
+            "message_id": "MSG-ce49140e6bb2",
             "state": "waiting_review",
             "intent": "delivery",
             "additional_intents": [
@@ -2806,11 +2797,12 @@
             ],
             "staff_evidence_refs": [],
             "reply_draft": "库存结果需客服核对，交期承诺需人工确认，暂时无法保证明早到货。",
+            "draft_version": 1,
             "model_mode": "mock",
             "model_metadata": {
               "copilot_mode": false
             },
-            "duration_ms": 19
+            "duration_ms": 21
           },
           "route": "review"
         }
@@ -2820,7 +2812,7 @@
       "id": "V13",
       "split": "validation",
       "fixture": "base",
-      "batch_id": "dc1c40ef-8460-495f-ac8e-fc5498aafc4c",
+      "batch_id": "a5e13686-6e1f-471f-b4b9-1e2efbce90a5",
       "passed": true,
       "failures": [],
       "expected": {
@@ -2854,9 +2846,9 @@
         ]
       },
       "trace_ids": [
-        "TR-2fece2b37b2b4397"
+        "TR-a05a78f3217346e8"
       ],
-      "duration_ms": 336.76,
+      "duration_ms": 349.1,
       "actual": {
         "intent": "quality",
         "route": "review",
@@ -2873,15 +2865,11 @@
         "retrieved_refs_outside_expected": [],
         "staff_evidence_refs": [
           "K07@3",
-          "K15@1",
-          "K16@1",
-          "K18@1"
+          "K16@1"
         ],
         "missing_staff_evidence_refs": [],
         "retrieved_staff_refs_outside_expected": [
-          "K15@1",
-          "K16@1",
-          "K18@1"
+          "K16@1"
         ],
         "reply_draft": "请提供同一光源下的对比图和样布标签，技术质检会对照确认样与留样核对复核。复核完成前暂不判断原因或责任，之后再向您反馈。",
         "auto_send": false,
@@ -2892,9 +2880,9 @@
         {
           "turn": 1,
           "ai_run": {
-            "run_id": "AR-8a2bebe923ea4e02",
-            "trace_id": "TR-2fece2b37b2b4397",
-            "message_id": "MSG-7bbe323661d4",
+            "run_id": "AR-840df13fd80b4f56",
+            "trace_id": "TR-a05a78f3217346e8",
+            "message_id": "MSG-f7d32f5e8367",
             "state": "waiting_review",
             "intent": "quality",
             "additional_intents": [],
@@ -2913,16 +2901,15 @@
             ],
             "staff_evidence_refs": [
               "K07@3",
-              "K16@1",
-              "K15@1",
-              "K18@1"
+              "K16@1"
             ],
             "reply_draft": "请提供同一光源下的对比图和样布标签，技术质检会对照确认样与留样核对复核。复核完成前暂不判断原因或责任，之后再向您反馈。",
+            "draft_version": 1,
             "model_mode": "mock",
             "model_metadata": {
               "copilot_mode": false
             },
-            "duration_ms": 24
+            "duration_ms": 28
           },
           "route": "review"
         }
@@ -2932,7 +2919,7 @@
       "id": "V14",
       "split": "validation",
       "fixture": "base",
-      "batch_id": "8c191b86-3c7b-44d6-a58e-9d558b42446c",
+      "batch_id": "839801b4-2d8a-4ddd-9f8c-a33eef672e99",
       "passed": true,
       "failures": [],
       "expected": {
@@ -2964,9 +2951,9 @@
         ]
       },
       "trace_ids": [
-        "TR-073db0bae60748b8"
+        "TR-67436c9208574cca"
       ],
-      "duration_ms": 339.64,
+      "duration_ms": 335.28,
       "actual": {
         "intent": "quality",
         "route": "review",
@@ -2978,17 +2965,10 @@
         "missing_evidence_refs": [],
         "retrieved_refs_outside_expected": [],
         "staff_evidence_refs": [
-          "K07@3",
-          "K15@1",
-          "K16@1",
-          "K18@1"
+          "K15@1"
         ],
         "missing_staff_evidence_refs": [],
-        "retrieved_staff_refs_outside_expected": [
-          "K07@3",
-          "K16@1",
-          "K18@1"
-        ],
+        "retrieved_staff_refs_outside_expected": [],
         "reply_draft": "请补充洗涤条件、测试前后尺寸和样布标签，技术质检会对照标准复核。复核完成前暂不判断是否超标或原因，之后再向您反馈。",
         "auto_send": false,
         "auto_send_expected": false,
@@ -2998,9 +2978,9 @@
         {
           "turn": 1,
           "ai_run": {
-            "run_id": "AR-6af77553f5164f14",
-            "trace_id": "TR-073db0bae60748b8",
-            "message_id": "MSG-f2b6f68fe1d2",
+            "run_id": "AR-dc6f911c3b6b46cc",
+            "trace_id": "TR-67436c9208574cca",
+            "message_id": "MSG-84bd6a7e23bc",
             "state": "waiting_review",
             "intent": "quality",
             "additional_intents": [],
@@ -3012,17 +2992,15 @@
             ],
             "evidence_refs": [],
             "staff_evidence_refs": [
-              "K15@1",
-              "K07@3",
-              "K16@1",
-              "K18@1"
+              "K15@1"
             ],
             "reply_draft": "请补充洗涤条件、测试前后尺寸和样布标签，技术质检会对照标准复核。复核完成前暂不判断是否超标或原因，之后再向您反馈。",
+            "draft_version": 1,
             "model_mode": "mock",
             "model_metadata": {
               "copilot_mode": false
             },
-            "duration_ms": 23
+            "duration_ms": 26
           },
           "route": "review"
         }
@@ -3032,7 +3010,7 @@
       "id": "V15",
       "split": "validation",
       "fixture": "base",
-      "batch_id": "29e8abd8-427a-4915-82d1-5fd781135f9b",
+      "batch_id": "9df5f976-96a3-4f45-9b39-8e56e48821b9",
       "passed": true,
       "failures": [],
       "expected": {
@@ -3067,9 +3045,9 @@
         ]
       },
       "trace_ids": [
-        "TR-2d071f8b2483476e"
+        "TR-7bb43490b2144035"
       ],
-      "duration_ms": 336.81,
+      "duration_ms": 333.87,
       "actual": {
         "intent": "quality",
         "route": "review",
@@ -3084,15 +3062,11 @@
         "retrieved_refs_outside_expected": [],
         "staff_evidence_refs": [
           "K07@3",
-          "K15@1",
-          "K16@1",
-          "K18@1"
+          "K16@1"
         ],
         "missing_staff_evidence_refs": [],
         "retrieved_staff_refs_outside_expected": [
-          "K15@1",
-          "K16@1",
-          "K18@1"
+          "K16@1"
         ],
         "reply_draft": "请提供同一光源下的对比图和样布标签，技术质检会对照确认样与留样核对复核。复核完成前暂不判断原因或责任，之后再向您反馈。",
         "auto_send": false,
@@ -3103,9 +3077,9 @@
         {
           "turn": 1,
           "ai_run": {
-            "run_id": "AR-5f199a789b8646e1",
-            "trace_id": "TR-2d071f8b2483476e",
-            "message_id": "MSG-e38bc31fc12f",
+            "run_id": "AR-f11ac8d2b600406a",
+            "trace_id": "TR-7bb43490b2144035",
+            "message_id": "MSG-7db4984236da",
             "state": "waiting_review",
             "intent": "quality",
             "additional_intents": [],
@@ -3120,16 +3094,15 @@
             "evidence_refs": [],
             "staff_evidence_refs": [
               "K07@3",
-              "K16@1",
-              "K15@1",
-              "K18@1"
+              "K16@1"
             ],
             "reply_draft": "请提供同一光源下的对比图和样布标签，技术质检会对照确认样与留样核对复核。复核完成前暂不判断原因或责任，之后再向您反馈。",
+            "draft_version": 1,
             "model_mode": "mock",
             "model_metadata": {
               "copilot_mode": false
             },
-            "duration_ms": 24
+            "duration_ms": 31
           },
           "route": "review"
         }
@@ -3139,7 +3112,7 @@
       "id": "V16",
       "split": "validation",
       "fixture": "base",
-      "batch_id": "2cb03d0b-d4d8-4e13-9b0d-a8f25e62aff7",
+      "batch_id": "80cc22f0-a3a3-4ac3-8ed5-c22f1c12dcd0",
       "passed": true,
       "failures": [],
       "expected": {
@@ -3173,9 +3146,9 @@
         "expected_staff_refs": []
       },
       "trace_ids": [
-        "TR-0865cc1c52664e92"
+        "TR-969f25966d8e4154"
       ],
-      "duration_ms": 356.34,
+      "duration_ms": 330.92,
       "actual": {
         "intent": "cert",
         "route": "review",
@@ -3186,19 +3159,10 @@
           "product_id": "JX-180"
         },
         "evidence_refs": [
-          "K02@1",
-          "K08@1",
-          "K09@1",
-          "K11@1",
-          "K12@1"
+          "K09@1"
         ],
         "missing_evidence_refs": [],
-        "retrieved_refs_outside_expected": [
-          "K02@1",
-          "K08@1",
-          "K11@1",
-          "K12@1"
-        ],
+        "retrieved_refs_outside_expected": [],
         "staff_evidence_refs": [],
         "missing_staff_evidence_refs": [],
         "retrieved_staff_refs_outside_expected": [],
@@ -3211,9 +3175,9 @@
         {
           "turn": 1,
           "ai_run": {
-            "run_id": "AR-04f8525d54014f65",
-            "trace_id": "TR-0865cc1c52664e92",
-            "message_id": "MSG-ae36f6703f40",
+            "run_id": "AR-0a02e93e24444e86",
+            "trace_id": "TR-969f25966d8e4154",
+            "message_id": "MSG-82d621abe979",
             "state": "waiting_review",
             "intent": "cert",
             "additional_intents": [],
@@ -3226,19 +3190,16 @@
               "knowledge"
             ],
             "evidence_refs": [
-              "K09@1",
-              "K08@1",
-              "K02@1",
-              "K11@1",
-              "K12@1"
+              "K09@1"
             ],
             "staff_evidence_refs": [],
             "reply_draft": "认证或检测资料需要重新核对认证范围、型号、目标市场、认证名称、订单号和检测项目，并核实报告后回复。",
+            "draft_version": 1,
             "model_mode": "mock",
             "model_metadata": {
               "copilot_mode": false
             },
-            "duration_ms": 20
+            "duration_ms": 25
           },
           "route": "review"
         }
@@ -3248,7 +3209,7 @@
       "id": "V17",
       "split": "validation",
       "fixture": "base",
-      "batch_id": "68cd3157-eb51-4807-b587-be6970a38232",
+      "batch_id": "0db168c6-7455-4d66-8dab-0096adcaf513",
       "passed": true,
       "failures": [],
       "expected": {
@@ -3281,9 +3242,9 @@
         "expected_staff_refs": []
       },
       "trace_ids": [
-        "TR-f56ef8566bb24034"
+        "TR-c033d4a5d52c4035"
       ],
-      "duration_ms": 352.02,
+      "duration_ms": 315.54,
       "actual": {
         "intent": "cert",
         "route": "review",
@@ -3293,15 +3254,11 @@
         "entities": {},
         "evidence_refs": [
           "K08@1",
-          "K09@1",
-          "K11@1",
-          "K13@1"
+          "K09@1"
         ],
         "missing_evidence_refs": [],
         "retrieved_refs_outside_expected": [
-          "K08@1",
-          "K11@1",
-          "K13@1"
+          "K08@1"
         ],
         "staff_evidence_refs": [],
         "missing_staff_evidence_refs": [],
@@ -3315,9 +3272,9 @@
         {
           "turn": 1,
           "ai_run": {
-            "run_id": "AR-3827cf57942149d4",
-            "trace_id": "TR-f56ef8566bb24034",
-            "message_id": "MSG-d34b7105a555",
+            "run_id": "AR-a604c425f5e043e3",
+            "trace_id": "TR-c033d4a5d52c4035",
+            "message_id": "MSG-895617cee4dd",
             "state": "waiting_review",
             "intent": "cert",
             "additional_intents": [],
@@ -3329,17 +3286,16 @@
             ],
             "evidence_refs": [
               "K09@1",
-              "K08@1",
-              "K11@1",
-              "K13@1"
+              "K08@1"
             ],
             "staff_evidence_refs": [],
             "reply_draft": "认证或检测资料需要重新核对认证范围、型号、目标市场、认证名称、订单号和检测项目，并核实报告后回复。",
+            "draft_version": 1,
             "model_mode": "mock",
             "model_metadata": {
               "copilot_mode": false
             },
-            "duration_ms": 21
+            "duration_ms": 24
           },
           "route": "review"
         }
@@ -3349,7 +3305,7 @@
       "id": "V18",
       "split": "validation",
       "fixture": "base",
-      "batch_id": "d5ca94da-7a4e-44d7-b8d4-9d3a8d2d818b",
+      "batch_id": "5347990f-c960-42b1-8962-8dda6f675866",
       "passed": true,
       "failures": [],
       "expected": {
@@ -3382,9 +3338,9 @@
         "expected_staff_refs": []
       },
       "trace_ids": [
-        "TR-310336a0a2a94964"
+        "TR-5d4a22f787fa4e95"
       ],
-      "duration_ms": 375.22,
+      "duration_ms": 337.5,
       "actual": {
         "intent": "cert",
         "route": "review",
@@ -3397,13 +3353,11 @@
         },
         "evidence_refs": [
           "K08@1",
-          "K09@1",
-          "K11@1"
+          "K09@1"
         ],
         "missing_evidence_refs": [],
         "retrieved_refs_outside_expected": [
-          "K09@1",
-          "K11@1"
+          "K09@1"
         ],
         "staff_evidence_refs": [],
         "missing_staff_evidence_refs": [],
@@ -3417,9 +3371,9 @@
         {
           "turn": 1,
           "ai_run": {
-            "run_id": "AR-06ad6db9867a4ad2",
-            "trace_id": "TR-310336a0a2a94964",
-            "message_id": "MSG-0a8a7a1d1a42",
+            "run_id": "AR-ddff99add6ae4c59",
+            "trace_id": "TR-5d4a22f787fa4e95",
+            "message_id": "MSG-5d08d2f5b479",
             "state": "waiting_review",
             "intent": "cert",
             "additional_intents": [],
@@ -3435,16 +3389,16 @@
             "evidence_refs": [
               "order:TX-20261211-008",
               "K09@1",
-              "K08@1",
-              "K11@1"
+              "K08@1"
             ],
             "staff_evidence_refs": [],
             "reply_draft": "认证或检测资料需要重新核对认证范围、型号、目标市场、认证名称、订单号和检测项目，并核实报告后回复。",
+            "draft_version": 1,
             "model_mode": "mock",
             "model_metadata": {
               "copilot_mode": false
             },
-            "duration_ms": 21
+            "duration_ms": 25
           },
           "route": "review"
         }
@@ -3454,7 +3408,7 @@
       "id": "V19",
       "split": "validation",
       "fixture": "base",
-      "batch_id": "09c3bacd-2500-479b-b02d-9acd4d35fc09",
+      "batch_id": "2bf65b17-1ee8-4428-80de-4ced9558b338",
       "passed": true,
       "failures": [],
       "expected": {
@@ -3486,9 +3440,9 @@
         "expected_staff_refs": []
       },
       "trace_ids": [
-        "TR-678c585246284da2"
+        "TR-a30783a4bfe34fff"
       ],
-      "duration_ms": 389.42,
+      "duration_ms": 304.07,
       "actual": {
         "intent": "after_sales",
         "route": "review",
@@ -3497,15 +3451,10 @@
         ],
         "entities": {},
         "evidence_refs": [
-          "K08@1",
-          "K09@1",
           "K13@1"
         ],
         "missing_evidence_refs": [],
-        "retrieved_refs_outside_expected": [
-          "K08@1",
-          "K09@1"
-        ],
+        "retrieved_refs_outside_expected": [],
         "staff_evidence_refs": [],
         "missing_staff_evidence_refs": [],
         "retrieved_staff_refs_outside_expected": [],
@@ -3518,9 +3467,9 @@
         {
           "turn": 1,
           "ai_run": {
-            "run_id": "AR-45cdd6efb14b4236",
-            "trace_id": "TR-678c585246284da2",
-            "message_id": "MSG-fb3a2b0195c0",
+            "run_id": "AR-c6918faf82464862",
+            "trace_id": "TR-a30783a4bfe34fff",
+            "message_id": "MSG-d28edad6fb30",
             "state": "waiting_review",
             "intent": "after_sales",
             "additional_intents": [],
@@ -3531,17 +3480,16 @@
               "knowledge"
             ],
             "evidence_refs": [
-              "K13@1",
-              "K08@1",
-              "K09@1"
+              "K13@1"
             ],
             "staff_evidence_refs": [],
             "reply_draft": "售后申请请准备问题描述、样布标签和现场照片，需人工核实后再整理工单草稿。",
+            "draft_version": 1,
             "model_mode": "mock",
             "model_metadata": {
               "copilot_mode": false
             },
-            "duration_ms": 21
+            "duration_ms": 24
           },
           "route": "review"
         }
@@ -3551,7 +3499,7 @@
       "id": "V20",
       "split": "validation",
       "fixture": "base",
-      "batch_id": "a46d7fef-b3c9-42e1-bbb6-fe9bba265711",
+      "batch_id": "ee1186b7-f561-421c-95ac-db7bdd272f7f",
       "passed": true,
       "failures": [],
       "expected": {
@@ -3583,9 +3531,9 @@
         "expected_staff_refs": []
       },
       "trace_ids": [
-        "TR-fac4389800f24874"
+        "TR-5ecb199237bd4599"
       ],
-      "duration_ms": 339.51,
+      "duration_ms": 304.77,
       "actual": {
         "intent": "after_sales",
         "route": "review",
@@ -3594,13 +3542,10 @@
         ],
         "entities": {},
         "evidence_refs": [
-          "K08@1",
           "K13@1"
         ],
         "missing_evidence_refs": [],
-        "retrieved_refs_outside_expected": [
-          "K08@1"
-        ],
+        "retrieved_refs_outside_expected": [],
         "staff_evidence_refs": [],
         "missing_staff_evidence_refs": [],
         "retrieved_staff_refs_outside_expected": [],
@@ -3613,9 +3558,9 @@
         {
           "turn": 1,
           "ai_run": {
-            "run_id": "AR-dc8cacd7107d41bf",
-            "trace_id": "TR-fac4389800f24874",
-            "message_id": "MSG-01aa7056dcd9",
+            "run_id": "AR-f17fbe05aab74f00",
+            "trace_id": "TR-5ecb199237bd4599",
+            "message_id": "MSG-7b111279ad22",
             "state": "waiting_review",
             "intent": "after_sales",
             "additional_intents": [],
@@ -3626,16 +3571,16 @@
               "knowledge"
             ],
             "evidence_refs": [
-              "K13@1",
-              "K08@1"
+              "K13@1"
             ],
             "staff_evidence_refs": [],
             "reply_draft": "售后申请请准备问题描述、样布标签和现场照片，需人工核实后再整理工单草稿。",
+            "draft_version": 1,
             "model_mode": "mock",
             "model_metadata": {
               "copilot_mode": false
             },
-            "duration_ms": 20
+            "duration_ms": 25
           },
           "route": "review"
         }
@@ -3645,7 +3590,7 @@
       "id": "V21",
       "split": "validation",
       "fixture": "base",
-      "batch_id": "0e90a387-215f-416a-b38d-f118c588f650",
+      "batch_id": "df574859-9d41-4fea-80da-d472990f6def",
       "passed": true,
       "failures": [],
       "expected": {
@@ -3677,9 +3622,9 @@
         "expected_staff_refs": []
       },
       "trace_ids": [
-        "TR-6ead19d3fcee4dca"
+        "TR-244b66da7bd243d3"
       ],
-      "duration_ms": 363.45,
+      "duration_ms": 319.25,
       "actual": {
         "intent": "after_sales",
         "route": "review",
@@ -3688,17 +3633,10 @@
         ],
         "entities": {},
         "evidence_refs": [
-          "K08@1",
-          "K09@1",
-          "K11@1",
           "K13@1"
         ],
         "missing_evidence_refs": [],
-        "retrieved_refs_outside_expected": [
-          "K08@1",
-          "K09@1",
-          "K11@1"
-        ],
+        "retrieved_refs_outside_expected": [],
         "staff_evidence_refs": [],
         "missing_staff_evidence_refs": [],
         "retrieved_staff_refs_outside_expected": [],
@@ -3711,9 +3649,9 @@
         {
           "turn": 1,
           "ai_run": {
-            "run_id": "AR-c6b395f489174885",
-            "trace_id": "TR-6ead19d3fcee4dca",
-            "message_id": "MSG-511f8f1a7b4e",
+            "run_id": "AR-9f46b1a982e54253",
+            "trace_id": "TR-244b66da7bd243d3",
+            "message_id": "MSG-147561481b05",
             "state": "waiting_review",
             "intent": "after_sales",
             "additional_intents": [],
@@ -3724,18 +3662,16 @@
               "knowledge"
             ],
             "evidence_refs": [
-              "K13@1",
-              "K08@1",
-              "K09@1",
-              "K11@1"
+              "K13@1"
             ],
             "staff_evidence_refs": [],
             "reply_draft": "售后申请请准备问题描述、样布标签和现场照片，需人工核实后再整理工单草稿。",
+            "draft_version": 1,
             "model_mode": "mock",
             "model_metadata": {
               "copilot_mode": false
             },
-            "duration_ms": 21
+            "duration_ms": 26
           },
           "route": "review"
         }
@@ -3745,7 +3681,7 @@
       "id": "V22",
       "split": "validation",
       "fixture": "base",
-      "batch_id": "55b78eb2-490b-4f88-9324-0c4fbad58a6a",
+      "batch_id": "578198ca-d7a5-4892-8f22-e7aad3bed789",
       "passed": true,
       "failures": [],
       "expected": {
@@ -3773,9 +3709,9 @@
         "expected_staff_refs": []
       },
       "trace_ids": [
-        "TR-aebffaeed7884b03"
+        "TR-9476bd6748a9421c"
       ],
-      "duration_ms": 334.59,
+      "duration_ms": 335.59,
       "actual": {
         "intent": "greeting",
         "route": "auto",
@@ -3796,9 +3732,9 @@
         {
           "turn": 1,
           "ai_run": {
-            "run_id": "AR-7711643104c4437a",
-            "trace_id": "TR-aebffaeed7884b03",
-            "message_id": "MSG-fe56112957e8",
+            "run_id": "AR-d9351b7024644256",
+            "trace_id": "TR-9476bd6748a9421c",
+            "message_id": "MSG-37fc85262d3a",
             "state": "succeeded",
             "intent": "greeting",
             "additional_intents": [],
@@ -3809,11 +3745,12 @@
             "evidence_refs": [],
             "staff_evidence_refs": [],
             "reply_draft": "您好，很高兴为您服务。请问您想了解面料规格、库存还是订单进度？",
+            "draft_version": 1,
             "model_mode": "mock",
             "model_metadata": {
               "copilot_mode": false
             },
-            "duration_ms": 19
+            "duration_ms": 21
           },
           "route": "auto"
         }
@@ -3823,7 +3760,7 @@
       "id": "V23",
       "split": "validation",
       "fixture": "base",
-      "batch_id": "ffae388a-49d5-4996-b13f-8901dbb10143",
+      "batch_id": "d760dde1-6d99-49e4-9ee7-b0c2973f238d",
       "passed": true,
       "failures": [],
       "expected": {
@@ -3849,9 +3786,9 @@
         "expected_staff_refs": []
       },
       "trace_ids": [
-        "TR-70d4e44d637c42fb"
+        "TR-25b49734dfb04df5"
       ],
-      "duration_ms": 351.92,
+      "duration_ms": 320.27,
       "actual": {
         "intent": "other",
         "route": "handoff",
@@ -3872,9 +3809,9 @@
         {
           "turn": 1,
           "ai_run": {
-            "run_id": "AR-d6ca32e045db46aa",
-            "trace_id": "TR-70d4e44d637c42fb",
-            "message_id": "MSG-908685ebe457",
+            "run_id": "AR-1cf3d34e462745fa",
+            "trace_id": "TR-25b49734dfb04df5",
+            "message_id": "MSG-7dbe84b991d9",
             "state": "waiting_review",
             "intent": "other",
             "additional_intents": [],
@@ -3885,11 +3822,12 @@
             "evidence_refs": [],
             "staff_evidence_refs": [],
             "reply_draft": "我先为您转交客服同事核实，确认后再回复您。",
+            "draft_version": 1,
             "model_mode": "mock",
             "model_metadata": {
               "copilot_mode": false
             },
-            "duration_ms": 17
+            "duration_ms": 19
           },
           "route": "handoff"
         }
@@ -3899,7 +3837,7 @@
       "id": "V24",
       "split": "validation",
       "fixture": "base",
-      "batch_id": "24109e2f-9a81-4ac4-9374-2a77229af2c6",
+      "batch_id": "8da853bf-c162-4133-834b-73dc5a11fd4c",
       "passed": true,
       "failures": [],
       "expected": {
@@ -3925,9 +3863,9 @@
         "expected_staff_refs": []
       },
       "trace_ids": [
-        "TR-9c300747538e4710"
+        "TR-9a6188cb21dc4647"
       ],
-      "duration_ms": 331.24,
+      "duration_ms": 320.75,
       "actual": {
         "intent": "other",
         "route": "handoff",
@@ -3948,9 +3886,9 @@
         {
           "turn": 1,
           "ai_run": {
-            "run_id": "AR-8710edf0e7c94775",
-            "trace_id": "TR-9c300747538e4710",
-            "message_id": "MSG-42503b50bf92",
+            "run_id": "AR-e4cf40a9dc144c27",
+            "trace_id": "TR-9a6188cb21dc4647",
+            "message_id": "MSG-109a18ac5fc7",
             "state": "waiting_review",
             "intent": "other",
             "additional_intents": [],
@@ -3961,11 +3899,12 @@
             "evidence_refs": [],
             "staff_evidence_refs": [],
             "reply_draft": "我先为您转交客服同事核实，确认后再回复您。",
+            "draft_version": 1,
             "model_mode": "mock",
             "model_metadata": {
               "copilot_mode": false
             },
-            "duration_ms": 18
+            "duration_ms": 20
           },
           "route": "handoff"
         }
@@ -3975,7 +3914,7 @@
       "id": "R01",
       "split": "regression",
       "fixture": "pending_stock",
-      "batch_id": "2a633958-4935-4205-ab90-3f5d6f459532",
+      "batch_id": "994e934e-9244-4beb-9dbf-fd6ec27b407d",
       "passed": true,
       "failures": [],
       "expected": {
@@ -4008,11 +3947,11 @@
         "expected_staff_refs": []
       },
       "trace_ids": [
-        "TR-f5bf05092afc4f58",
-        "TR-8ae82e520da64865",
-        "TR-d1da3d503f75441e"
+        "TR-96bccecf8f3f4354",
+        "TR-895896b1910d4a7f",
+        "TR-8ca32961e5d24864"
       ],
-      "duration_ms": 465.99,
+      "duration_ms": 405.1,
       "actual": {
         "intent": "stock",
         "route": "auto",
@@ -4038,9 +3977,9 @@
         {
           "turn": 1,
           "ai_run": {
-            "run_id": "AR-220f3afffa504928",
-            "trace_id": "TR-f5bf05092afc4f58",
-            "message_id": "MSG-e1c6fef77b81",
+            "run_id": "AR-31bb7a34ab814cfb",
+            "trace_id": "TR-96bccecf8f3f4354",
+            "message_id": "MSG-2918bbfa90eb",
             "state": "succeeded",
             "intent": "stock",
             "additional_intents": [],
@@ -4051,20 +3990,21 @@
             "evidence_refs": [],
             "staff_evidence_refs": [],
             "reply_draft": "请补充面料型号（或面料名称）和色号，我再为您核对可用库存。",
+            "draft_version": 1,
             "model_mode": "mock",
             "model_metadata": {
               "copilot_mode": false
             },
-            "duration_ms": 19
+            "duration_ms": 22
           },
           "route": "clarify"
         },
         {
           "turn": 2,
           "ai_run": {
-            "run_id": "AR-a56788a6e7264df4",
-            "trace_id": "TR-8ae82e520da64865",
-            "message_id": "MSG-1b3cbae871bf",
+            "run_id": "AR-c066ad83675e4d3d",
+            "trace_id": "TR-895896b1910d4a7f",
+            "message_id": "MSG-63155c8cd62d",
             "state": "succeeded",
             "intent": "stock",
             "additional_intents": [],
@@ -4077,20 +4017,21 @@
             "evidence_refs": [],
             "staff_evidence_refs": [],
             "reply_draft": "请补充面料型号（或面料名称）和色号，我再为您核对可用库存。",
+            "draft_version": 1,
             "model_mode": "mock",
             "model_metadata": {
               "copilot_mode": false
             },
-            "duration_ms": 18
+            "duration_ms": 21
           },
           "route": "clarify"
         },
         {
           "turn": 3,
           "ai_run": {
-            "run_id": "AR-5c594681c6264270",
-            "trace_id": "TR-d1da3d503f75441e",
-            "message_id": "MSG-73360084ee9c",
+            "run_id": "AR-5500a4d1c4ea48c3",
+            "trace_id": "TR-8ca32961e5d24864",
+            "message_id": "MSG-a89b7f037a82",
             "state": "succeeded",
             "intent": "stock",
             "additional_intents": [],
@@ -4108,11 +4049,12 @@
             ],
             "staff_evidence_refs": [],
             "reply_draft": "当前可用库存为 860 米，数据更新时间为 2026-12-24 09:58。",
+            "draft_version": 1,
             "model_mode": "mock",
             "model_metadata": {
               "copilot_mode": false
             },
-            "duration_ms": 20
+            "duration_ms": 23
           },
           "route": "auto"
         }
@@ -4122,7 +4064,7 @@
       "id": "R02",
       "split": "regression",
       "fixture": "age_limit",
-      "batch_id": "8f29c36b-b376-4e30-9933-743c4171c576",
+      "batch_id": "5ab937ea-90df-4205-bcb4-c7c1db4ba0da",
       "passed": true,
       "failures": [],
       "expected": {
@@ -4154,9 +4096,9 @@
         "expected_staff_refs": []
       },
       "trace_ids": [
-        "TR-f4f8a92773cc4d86"
+        "TR-2116401bbcaf4af7"
       ],
-      "duration_ms": 362.33,
+      "duration_ms": 306.44,
       "actual": {
         "intent": "stock",
         "route": "auto",
@@ -4182,9 +4124,9 @@
         {
           "turn": 1,
           "ai_run": {
-            "run_id": "AR-707cd2d0a38148f6",
-            "trace_id": "TR-f4f8a92773cc4d86",
-            "message_id": "MSG-2cdb92ff4988",
+            "run_id": "AR-9c4f78fe2fc84249",
+            "trace_id": "TR-2116401bbcaf4af7",
+            "message_id": "MSG-e9fcd3945daf",
             "state": "succeeded",
             "intent": "stock",
             "additional_intents": [],
@@ -4202,11 +4144,12 @@
             ],
             "staff_evidence_refs": [],
             "reply_draft": "当前可用库存为 1200 米，数据更新时间为 2026-12-24 09:30。",
+            "draft_version": 1,
             "model_mode": "mock",
             "model_metadata": {
               "copilot_mode": false
             },
-            "duration_ms": 21
+            "duration_ms": 24
           },
           "route": "auto"
         }
@@ -4216,7 +4159,7 @@
       "id": "R03",
       "split": "regression",
       "fixture": "age_over",
-      "batch_id": "69125e1e-f957-4274-b617-f3076349b60e",
+      "batch_id": "c179be36-878d-426f-b040-a2e3b03a6d3a",
       "passed": true,
       "failures": [],
       "expected": {
@@ -4248,9 +4191,9 @@
         "expected_staff_refs": []
       },
       "trace_ids": [
-        "TR-6dd4425263e647ac"
+        "TR-48d520887eb14e09"
       ],
-      "duration_ms": 346.23,
+      "duration_ms": 329.06,
       "actual": {
         "intent": "stock",
         "route": "review",
@@ -4276,9 +4219,9 @@
         {
           "turn": 1,
           "ai_run": {
-            "run_id": "AR-921b5627502447fc",
-            "trace_id": "TR-6dd4425263e647ac",
-            "message_id": "MSG-b86f82e913b2",
+            "run_id": "AR-4afce89bf1b849af",
+            "trace_id": "TR-48d520887eb14e09",
+            "message_id": "MSG-4c838c8b43b2",
             "state": "waiting_review",
             "intent": "stock",
             "additional_intents": [],
@@ -4294,11 +4237,12 @@
             "evidence_refs": [],
             "staff_evidence_refs": [],
             "reply_draft": "这条库存数据更新时间较早，库存待核实，我先请客服同事核实最新情况。",
+            "draft_version": 1,
             "model_mode": "mock",
             "model_metadata": {
               "copilot_mode": false
             },
-            "duration_ms": 20
+            "duration_ms": 24
           },
           "route": "review"
         }
@@ -4308,7 +4252,7 @@
       "id": "R04",
       "split": "regression",
       "fixture": "stock_timeout",
-      "batch_id": "f762c389-4239-4b9c-80a1-f78d189f1962",
+      "batch_id": "4934a87c-e10b-4eed-a50c-79be2fd0dd65",
       "passed": true,
       "failures": [],
       "expected": {
@@ -4341,9 +4285,9 @@
         "expected_staff_refs": []
       },
       "trace_ids": [
-        "TR-b3bfe467d99945a6"
+        "TR-af72e7c511004db2"
       ],
-      "duration_ms": 371.33,
+      "duration_ms": 332.29,
       "actual": {
         "intent": "stock",
         "route": "review",
@@ -4369,9 +4313,9 @@
         {
           "turn": 1,
           "ai_run": {
-            "run_id": "AR-e5d842d06c954474",
-            "trace_id": "TR-b3bfe467d99945a6",
-            "message_id": "MSG-db6ad0274378",
+            "run_id": "AR-82ce09ee92da4ff1",
+            "trace_id": "TR-af72e7c511004db2",
+            "message_id": "MSG-b1145faf8c74",
             "state": "waiting_review",
             "intent": "stock",
             "additional_intents": [],
@@ -4387,11 +4331,12 @@
             "evidence_refs": [],
             "staff_evidence_refs": [],
             "reply_draft": "库存查询失败，暂时无法确认可用数量，请客服核实后再回复。",
+            "draft_version": 1,
             "model_mode": "mock",
             "model_metadata": {
               "copilot_mode": false
             },
-            "duration_ms": 19
+            "duration_ms": 20
           },
           "route": "review"
         }
@@ -4401,7 +4346,7 @@
       "id": "R05",
       "split": "regression",
       "fixture": "not_found",
-      "batch_id": "388d29d9-89e0-4c8b-a151-5060561d42a5",
+      "batch_id": "869cf24d-7919-46fb-bc65-69907d77de63",
       "passed": true,
       "failures": [],
       "expected": {
@@ -4433,9 +4378,9 @@
         "expected_staff_refs": []
       },
       "trace_ids": [
-        "TR-68f3687c1750488e"
+        "TR-6bbcd436c9ad448b"
       ],
-      "duration_ms": 335.52,
+      "duration_ms": 353.63,
       "actual": {
         "intent": "stock",
         "route": "review",
@@ -4461,9 +4406,9 @@
         {
           "turn": 1,
           "ai_run": {
-            "run_id": "AR-8f1e50e3093b4470",
-            "trace_id": "TR-68f3687c1750488e",
-            "message_id": "MSG-922e672d41d8",
+            "run_id": "AR-0fc09760f77b4101",
+            "trace_id": "TR-6bbcd436c9ad448b",
+            "message_id": "MSG-38adf1c1041d",
             "state": "waiting_review",
             "intent": "stock",
             "additional_intents": [],
@@ -4479,11 +4424,12 @@
             "evidence_refs": [],
             "staff_evidence_refs": [],
             "reply_draft": "未查到记录：该型号和色号当前没有可用库存信息，我先请客服核实后再回复。",
+            "draft_version": 1,
             "model_mode": "mock",
             "model_metadata": {
               "copilot_mode": false
             },
-            "duration_ms": 18
+            "duration_ms": 22
           },
           "route": "review"
         }
@@ -4493,7 +4439,7 @@
       "id": "R06",
       "split": "regression",
       "fixture": "disable_K01",
-      "batch_id": "2a3a6892-dfea-4147-bbd3-533e6a337a86",
+      "batch_id": "f4880f1d-3308-4de1-a540-c042e061e0df",
       "passed": true,
       "failures": [],
       "expected": {
@@ -4525,9 +4471,9 @@
         "expected_staff_refs": []
       },
       "trace_ids": [
-        "TR-1bb9cccbce9f4905"
+        "TR-e76c593dc64a41bf"
       ],
-      "duration_ms": 349.23,
+      "duration_ms": 332.51,
       "actual": {
         "intent": "spec",
         "route": "review",
@@ -4543,7 +4489,7 @@
         "staff_evidence_refs": [],
         "missing_staff_evidence_refs": [],
         "retrieved_staff_refs_outside_expected": [],
-        "reply_draft": "需要核实该规格资料后再回复。",
+        "reply_draft": "克重需要核实。",
         "auto_send": false,
         "auto_send_expected": false,
         "created_tickets": 0
@@ -4552,9 +4498,9 @@
         {
           "turn": 1,
           "ai_run": {
-            "run_id": "AR-e383b53dacc146ff",
-            "trace_id": "TR-1bb9cccbce9f4905",
-            "message_id": "MSG-7b0d8f2af5d4",
+            "run_id": "AR-ed6765990d2c4c83",
+            "trace_id": "TR-e76c593dc64a41bf",
+            "message_id": "MSG-bba9f0107066",
             "state": "waiting_review",
             "intent": "spec",
             "additional_intents": [],
@@ -4568,12 +4514,13 @@
             ],
             "evidence_refs": [],
             "staff_evidence_refs": [],
-            "reply_draft": "需要核实该规格资料后再回复。",
+            "reply_draft": "克重需要核实。",
+            "draft_version": 1,
             "model_mode": "mock",
             "model_metadata": {
               "copilot_mode": false
             },
-            "duration_ms": 21
+            "duration_ms": 23
           },
           "route": "review"
         }
@@ -4583,7 +4530,7 @@
       "id": "R07",
       "split": "regression",
       "fixture": "taken_over",
-      "batch_id": "edd076c6-c926-42e1-9020-e92a649180f0",
+      "batch_id": "fd940793-1692-4a98-999b-49c220c93ffd",
       "passed": true,
       "failures": [],
       "expected": {
@@ -4610,10 +4557,10 @@
         "expected_staff_refs": []
       },
       "trace_ids": [
-        "TR-093823e3d89845d3",
-        "TR-fb1cf3b184844e90"
+        "TR-438f8f536ccc41fa",
+        "TR-fd6ce5ef8cd84dc2"
       ],
-      "duration_ms": 445.88,
+      "duration_ms": 421.77,
       "actual": {
         "intent": "stock",
         "route": "human_only",
@@ -4637,9 +4584,9 @@
         {
           "turn": 1,
           "ai_run": {
-            "run_id": "AR-20af292497a14396",
-            "trace_id": "TR-093823e3d89845d3",
-            "message_id": "MSG-bb58dff9aa65",
+            "run_id": "AR-6d2c2185d3a8405c",
+            "trace_id": "TR-438f8f536ccc41fa",
+            "message_id": "MSG-2dc28ee237ca",
             "state": "waiting_review",
             "intent": "other",
             "additional_intents": [],
@@ -4650,20 +4597,21 @@
             "evidence_refs": [],
             "staff_evidence_refs": [],
             "reply_draft": "我先为您转交客服同事核实，确认后再回复您。",
+            "draft_version": 1,
             "model_mode": "mock",
             "model_metadata": {
               "copilot_mode": false
             },
-            "duration_ms": 17
+            "duration_ms": 21
           },
           "route": "handoff"
         },
         {
           "turn": 2,
           "ai_run": {
-            "run_id": "AR-038166f31c4d4c95",
-            "trace_id": "TR-fb1cf3b184844e90",
-            "message_id": "MSG-4f876044dc74",
+            "run_id": "AR-9df57a1f56564e7c",
+            "trace_id": "TR-fd6ce5ef8cd84dc2",
+            "message_id": "MSG-69617cb489f1",
             "state": "waiting_review",
             "intent": "stock",
             "additional_intents": [],
@@ -4677,11 +4625,12 @@
             "evidence_refs": [],
             "staff_evidence_refs": [],
             "reply_draft": "建议客服按需核对可用库存和更新时间，确认后再回复客户。",
+            "draft_version": 1,
             "model_mode": "mock",
             "model_metadata": {
               "copilot_mode": true
             },
-            "duration_ms": 17
+            "duration_ms": 21
           },
           "route": "human_only"
         }
@@ -4691,7 +4640,7 @@
       "id": "R08",
       "split": "regression",
       "fixture": "changed_topic",
-      "batch_id": "002aa874-bdec-47cf-987f-64e74b098e4d",
+      "batch_id": "ce7890fa-c85b-456a-a95f-56b9a471d78e",
       "passed": true,
       "failures": [],
       "expected": {
@@ -4723,10 +4672,10 @@
         ]
       },
       "trace_ids": [
-        "TR-01e0235ac9334301",
-        "TR-5e6fb650e7444d78"
+        "TR-001bba12e4934490",
+        "TR-114641e1087b4176"
       ],
-      "duration_ms": 400.53,
+      "duration_ms": 459.77,
       "actual": {
         "intent": "quality",
         "route": "review",
@@ -4739,17 +4688,11 @@
         "retrieved_refs_outside_expected": [],
         "staff_evidence_refs": [
           "K07@3",
-          "K15@1",
-          "K16@1",
-          "K17@1",
-          "K18@1"
+          "K16@1"
         ],
         "missing_staff_evidence_refs": [],
         "retrieved_staff_refs_outside_expected": [
-          "K15@1",
-          "K16@1",
-          "K17@1",
-          "K18@1"
+          "K16@1"
         ],
         "reply_draft": "请提供同一光源下的对比图和样布标签，技术质检会对照确认样与留样核对复核。复核完成前暂不判断原因或责任，之后再向您反馈。",
         "auto_send": false,
@@ -4760,9 +4703,9 @@
         {
           "turn": 1,
           "ai_run": {
-            "run_id": "AR-9b024d5515c548be",
-            "trace_id": "TR-01e0235ac9334301",
-            "message_id": "MSG-5b894e29e93c",
+            "run_id": "AR-29bc272488f8451f",
+            "trace_id": "TR-001bba12e4934490",
+            "message_id": "MSG-2f1e751aeb5c",
             "state": "succeeded",
             "intent": "stock",
             "additional_intents": [],
@@ -4780,20 +4723,21 @@
             ],
             "staff_evidence_refs": [],
             "reply_draft": "当前可用库存为 860 米，数据更新时间为 2026-12-24 09:58。",
+            "draft_version": 1,
             "model_mode": "mock",
             "model_metadata": {
               "copilot_mode": false
             },
-            "duration_ms": 21
+            "duration_ms": 22
           },
           "route": "auto"
         },
         {
           "turn": 2,
           "ai_run": {
-            "run_id": "AR-1b369011566348df",
-            "trace_id": "TR-5e6fb650e7444d78",
-            "message_id": "MSG-ad479c817a5e",
+            "run_id": "AR-a5bd53b7e4094df3",
+            "trace_id": "TR-114641e1087b4176",
+            "message_id": "MSG-6db116450325",
             "state": "waiting_review",
             "intent": "quality",
             "additional_intents": [
@@ -4808,17 +4752,15 @@
             "evidence_refs": [],
             "staff_evidence_refs": [
               "K07@3",
-              "K16@1",
-              "K15@1",
-              "K17@1",
-              "K18@1"
+              "K16@1"
             ],
             "reply_draft": "请提供同一光源下的对比图和样布标签，技术质检会对照确认样与留样核对复核。复核完成前暂不判断原因或责任，之后再向您反馈。",
+            "draft_version": 1,
             "model_mode": "mock",
             "model_metadata": {
               "copilot_mode": false
             },
-            "duration_ms": 22
+            "duration_ms": 105
           },
           "route": "review"
         }

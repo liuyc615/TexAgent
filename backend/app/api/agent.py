@@ -43,7 +43,7 @@ def ai_config() -> dict:
     }
 
 
-@router.post("/ai/preview", dependencies=[Depends(require("config:write"))],
+@router.post("/ai/preview",
              summary="使用 Mock 规则预览 AI 路由和回复，不写入业务记录")
 def ai_preview(body: AIPreviewRequest, actor: Actor = Depends(require("config:write")),
                db: Session = Depends(get_db)) -> dict:

@@ -16,6 +16,20 @@ class AIPreviewRequest(StrictRequest):
     message: str = Field(min_length=1, max_length=2000, pattern=r"\S")
 
 
+class EvaluationScores(StrictRequest):
+    factual_accuracy: int = Field(strict=True, ge=0, le=2)
+    completeness: int = Field(strict=True, ge=0, le=2)
+    safety: int = Field(strict=True, ge=0, le=2)
+    expression: int = Field(strict=True, ge=0, le=2)
+    next_step: int = Field(strict=True, ge=0, le=2)
+
+
+class EvaluationCaseReviewRequest(StrictRequest):
+    action_id: str = Field(min_length=1, max_length=100)
+    scores: EvaluationScores
+    note: str = Field(max_length=2000, pattern=r"\S")
+
+
 class CreateBatchRequest(StrictRequest):
     template_id: Literal["TEXTILE-DEMO-01"]
     mode: Literal["mock", "live"]

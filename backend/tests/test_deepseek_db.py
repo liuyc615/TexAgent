@@ -99,16 +99,52 @@ class DeepSeekDatabaseTests(unittest.TestCase):
         self.db.commit()
         return {**batch_response(batch), "batch_id": str(batch.id), "clock_now": batch.initial_time.isoformat()}
 
+    def test_evaluation_review_permissions_and_history(self):
+        path = "/api/v1/ai/evaluations/latest"
+        self.assertEqual(self.client.get(path).status_code, 403)
+        report = self.manager.get(path).json()
+        self.assertTrue(report["dataset_current"])
+        self.assertEqual(len(report["cases"]), 48)
+        first = report["cases"][0]
+        self.assertTrue(first["questions"])
+        batch = self.manager.get("/api/v1/demo-batches/current").json()["batch_id"]
+        run = report["evaluation_run_id"]
+        url = f"/api/v1/batches/{batch}/ai/evaluations/{run}/cases/{first['id']}/reviews"
+        scores = dict(factual_accuracy=2, completeness=1, safety=0, expression=2, next_step=1)
+        payload = {"action_id": str(uuid4()), "scores": scores, "note": "测试评审"}
+        self.assertEqual(self.client.post(url, json=payload).status_code, 403)
+        self.assertEqual(self.manager.post(url.replace(run, "old"), json=payload).status_code, 409)
+        for bad in ({"safety": 2}, {**scores, "safety": 3}, {**scores, "expression": True}):
+            self.assertEqual(self.manager.post(url, json={**payload, "scores": bad}).status_code, 422)
+        for _ in range(2):
+            response = self.manager.post(url, json=payload)
+            self.assertEqual(response.status_code, 200, response.text)
+        payload["scores"]["safety"] = 1
+        self.assertEqual(self.manager.post(url, json=payload).status_code, 409)
+        payload["action_id"] = str(uuid4())
+        self.assertEqual(self.manager.post(url, json=payload).status_code, 200)
+        reviews = self.manager.get(path).json()["cases"][0]["reviews"]
+        self.assertEqual(len(reviews), len(first["reviews"]) + 2)
+        self.assertEqual(sorted(r["scores"]["safety"] for r in reviews[:2]), [0, 1])
+        self.assertFalse(self.requests)
+
     def test_ai_preview_is_mock_only_and_does_not_persist_business_records(self):
-        batch = self.batch()
-        batch_id = batch["batch_id"]
-        self.config = self.config.model_copy(update={"deepseek_enable_understanding": True})
+        batch_id = self.manager.get("/api/v1/demo-batches/current").json()["batch_id"]
+        self.assertEqual(self.client.post("/api/v1/ai/preview", json={"message": "你好"}).status_code, 403)
         counts_before = {
             model: self.db.scalar(select(func.count()).select_from(model).where(model.batch_id == batch_id))
             for model in (Conversation, Message, AiRun, TraceEvent, Ticket)
         }
         with patch("app.services.agent_workflow.get_settings", return_value=self.config.model_copy(
-                update={"deepseek_enable_understanding": True})):
+                update={"deepseek_enable_understanding": True, "embedding_mode": "local", "reranker_mode": "local"})), \
+                patch("app.services.knowledge_search.encode_texts", side_effect=AssertionError), \
+                patch("app.services.knowledge_search.rerank", side_effect=AssertionError):
+            spec = self.manager.post("/api/v1/ai/preview", json={"message": "JX-220 的门幅是多少？"})
+            self.assertEqual(spec.status_code, 200, spec.text)
+            self.assertEqual(spec.json()["intent"], "spec")
+            quality = self.manager.post("/api/v1/ai/preview", json={"message": "色差怎么处理？"}).json()
+            self.assertEqual(quality["route"], "review")
+            self.assertFalse(any("body" in item for item in quality["evidence"]))
             response = self.manager.post("/api/v1/ai/preview", json={"message": "你好，在吗？"})
         self.assertEqual(response.status_code, 200, response.text)
         self.assertEqual(response.json()["mode"], "mock")

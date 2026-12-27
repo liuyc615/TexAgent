@@ -14,6 +14,7 @@ from fastapi.responses import JSONResponse
 from app.api.auth import router as auth_router
 from app.api.users import router as user_router
 from app.api.health import router as health_router
+from app.api.evaluations import router as evaluations_router
 from app.api.agent import router as agent_router
 from app.api.demo import router as demo_router
 from app.api.knowledge_management import router as knowledge_management_router
@@ -128,6 +129,7 @@ app.include_router(health_router, prefix=settings.api_prefix)
 app.include_router(demo_router, prefix=settings.api_prefix, dependencies=[Depends(current_actor)])
 app.include_router(knowledge_management_router, prefix=settings.api_prefix, dependencies=[Depends(current_actor)])
 app.include_router(knowledge_import_router, prefix=settings.api_prefix, dependencies=[Depends(current_actor)])
+app.include_router(evaluations_router, prefix=settings.api_prefix)
 app.include_router(agent_router, prefix=settings.api_prefix, dependencies=[Depends(current_actor)])
 app.include_router(human_router, prefix=settings.api_prefix, dependencies=[Depends(current_actor)])
 app.include_router(analytics_router, prefix=settings.api_prefix, dependencies=[Depends(current_actor)])
