@@ -160,6 +160,25 @@ class CustomerFollowup(Base):
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
 
 
+class CustomerFeedback(Base):
+    __tablename__ = "customer_feedback"
+    __table_args__ = (
+        ForeignKeyConstraint(["batch_id", "conversation_id"], ["conversations.batch_id", "conversations.id"], ondelete="CASCADE"),
+        CheckConstraint("rating BETWEEN 1 AND 5", name="ck_customer_feedback_rating"),
+        Index("ix_customer_feedback_batch_rating_created", "batch_id", "rating", "created_at"),
+    )
+
+    batch_id: Mapped[UUID] = mapped_column(PGUUID(as_uuid=True), primary_key=True)
+    conversation_id: Mapped[str] = mapped_column(String, primary_key=True)
+    customer_id: Mapped[str] = mapped_column(String, nullable=False)
+    rating: Mapped[int] = mapped_column(Integer, nullable=False)
+    customer_quote: Mapped[str] = mapped_column(Text, nullable=False)
+    recorded_by: Mapped[str] = mapped_column(String, nullable=False)
+    row_version: Mapped[int] = mapped_column(Integer, nullable=False, server_default="1")
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+
+
 class Contact(Base):
     __tablename__ = "contacts"
     __table_args__ = (

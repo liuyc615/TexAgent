@@ -9,7 +9,7 @@ from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
 from app.db.models import (
-    AiRun, AuditLog, Customer, CustomerFollowup, CustomerOrder, User, Membership, IdempotencyRecord, Message, Ticket,
+    AiRun, AuditLog, Customer, CustomerFeedback, CustomerFollowup, CustomerOrder, User, Membership, IdempotencyRecord, Message, Ticket,
     TicketDraft, TicketDraftVersion, TicketEvent,
     KnowledgeDocument, KnowledgeVersion,
 )
@@ -19,7 +19,7 @@ from app.services.authorization import conversation_for, ticket_for_update, tick
 from app.schemas import (
     WorkspaceChange, DeliveryReceiptRequest, EndConversationRequest, ActionConfirmRequest, CopilotToggleRequest, TakeoverRequest, TicketAssignRequest,
     TicketConfirmRequest, TicketDraftConfirmRequest, TicketDraftCreateRequest,
-    TicketDraftVersionRequest, TicketKnowledgeCandidateRequest, TicketTransitionRequest, ReplyDraftSaveRequest, ReplyDraftRejectRequest, CustomerProfileChangeRequest,
+    TicketDraftVersionRequest, TicketKnowledgeCandidateRequest, TicketTransitionRequest, ReplyDraftSaveRequest, ReplyDraftRejectRequest, CustomerProfileChangeRequest, CustomerFeedbackRequest,
 )
 
 router = APIRouter(tags=["Human workflow"])
@@ -69,6 +69,54 @@ def update_customer_profile(batch_id: UUID, customer_id: str, body: CustomerProf
     db.commit()
     return {"customer_id": customer_id, "service_tags": customer.service_tags,
             "row_version": customer.row_version, "followup_id": followup_id, "duplicate": False}
+
+
+@router.put("/batches/{batch_id}/conversations/{conversation_id}/feedback", summary="记录或更正客户满意度反馈")
+def save_customer_feedback(batch_id: UUID, conversation_id: str, body: CustomerFeedbackRequest,
+                           actor: Actor = Depends(current_actor), db: Session = Depends(get_db)) -> dict:
+    if actor.user.role not in {"agent", "manager"}:
+        raise HTTPException(403, {"code": "FEEDBACK_WRITE_FORBIDDEN", "message": "当前角色不能登记客户满意度"})
+    conversation = conversation_for(db, actor, conversation_id, lock=True)
+    if conversation.status != "closed":
+        raise HTTPException(409, {"code": "FEEDBACK_REQUIRES_CLOSED_CONVERSATION", "message": "请在会话结束后登记客户反馈"})
+    payload = {"conversation_id": conversation_id, **body.model_dump()}
+    prior_action = _action(actor, db, "customer_feedback", body.action_id, payload)
+    feedback = db.scalar(select(CustomerFeedback).where(
+        CustomerFeedback.batch_id == batch_id, CustomerFeedback.conversation_id == conversation_id,
+    ).with_for_update())
+    if prior_action and prior_action.resource_id != "pending":
+        if feedback is None:
+            raise HTTPException(409, {"code": "FEEDBACK_CHANGED", "message": "反馈已更新，请重新读取"})
+        return {"conversation_id": conversation_id, "rating": feedback.rating,
+                "customer_quote": feedback.customer_quote, "row_version": feedback.row_version, "duplicate": True}
+    current_version = feedback.row_version if feedback else 0
+    if current_version != body.expected_version:
+        raise HTTPException(409, {"code": "FEEDBACK_VERSION_CONFLICT", "message": "满意度记录已更新，请刷新后重试"})
+    if feedback is None:
+        feedback = CustomerFeedback(
+            batch_id=batch_id, conversation_id=conversation_id, customer_id=conversation.customer_id,
+            rating=body.rating, customer_quote=body.customer_quote.strip(), recorded_by=actor.user.id,
+            row_version=1, created_at=actor.batch.clock_now, updated_at=actor.batch.clock_now,
+        )
+        db.add(feedback)
+    else:
+        feedback.rating = body.rating
+        feedback.customer_quote = body.customer_quote.strip()
+        feedback.recorded_by = actor.user.id
+        feedback.row_version += 1
+        feedback.updated_at = actor.batch.clock_now
+    action_record = db.scalar(select(IdempotencyRecord).where(
+        IdempotencyRecord.operation == _operation(actor, "customer_feedback"),
+        IdempotencyRecord.key == body.action_id,
+    ))
+    if action_record:
+        action_record.resource_id = conversation_id
+    _audit(db, batch_id=batch_id, action_id=body.action_id, actor=actor,
+           action_type="customer_feedback_recorded", resource_type="conversation", resource_id=conversation_id,
+           result="succeeded", details={"rating": body.rating, "row_version": feedback.row_version})
+    db.commit()
+    return {"conversation_id": conversation_id, "rating": feedback.rating,
+            "customer_quote": feedback.customer_quote, "row_version": feedback.row_version, "duplicate": False}
 
 
 @router.post("/batches/{batch_id}/conversations/{conversation_id}:close", summary="结束当前会话")

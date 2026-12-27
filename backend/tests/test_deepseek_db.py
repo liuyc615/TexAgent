@@ -859,6 +859,32 @@ class DeepSeekDatabaseTests(unittest.TestCase):
         conflict = self.client.patch(prefix, json={**body, "action_id": "customer-profile-stale", "expected_version": 1})
         self.assertEqual(conflict.status_code, 409, conflict.text)
 
+    def test_customer_feedback_requires_closed_conversation_and_is_versioned(self):
+        batch = self.batch()
+        batch_id = batch["batch_id"]
+        now = self.db.get(DemoBatch, batch_id).clock_now
+        contact_id = self.db.scalar(select(Contact.id).where(Contact.batch_id == batch_id, Contact.customer_id == "C01"))
+        self.db.add(Conversation(batch_id=batch_id, id="CV-feedback", customer_id="C01", contact_id=contact_id,
+                                 channel="web", channel_account="WEB-DEMO", status="closed", owner_mode="human",
+                                 assignee_id=None, current_message_version=1, last_message_at=now))
+        self.db.commit()
+        endpoint = f"/api/v1/batches/{batch_id}/conversations/CV-feedback/feedback"
+        body = {"action_id": "feedback-1", "expected_version": 0, "rating": 4,
+                "customer_quote": "处理过程清楚，结果符合预期。"}
+        saved = self.client.put(endpoint, json=body)
+        self.assertEqual(saved.status_code, 200, saved.text)
+        self.assertEqual(saved.json()["row_version"], 1)
+        replay = self.client.put(endpoint, json=body)
+        self.assertTrue(replay.json()["duplicate"])
+        stale = self.client.put(endpoint, json={**body, "action_id": "feedback-stale", "rating": 2})
+        self.assertEqual(stale.status_code, 409, stale.text)
+        profile = self.client.get(f"/api/v1/batches/{batch_id}/customers/C01").json()
+        self.assertEqual(profile["service_summary"]["satisfaction_count"], 1)
+        self.assertEqual(profile["service_summary"]["satisfaction_average"], 4)
+        analytics = self.client.get(f"/api/v1/batches/{batch_id}/analytics/conversations").json()
+        self.assertEqual(analytics["satisfaction_count"], 1)
+        self.assertEqual(analytics["satisfaction_average"], 4)
+
     def test_analytics_trends_returns_daily_zero_filled_window_and_rejects_unknown_metric(self):
         from datetime import datetime, time, timedelta
         from zoneinfo import ZoneInfo

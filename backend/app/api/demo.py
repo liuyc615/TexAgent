@@ -7,7 +7,7 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from app.db.models import (
-    AiRun, Contact, ContactIdentity, Conversation, Customer, CustomerFollowup, CustomerOrder, Membership, User,
+    AiRun, Contact, ContactIdentity, Conversation, Customer, CustomerFeedback, CustomerFollowup, CustomerOrder, Membership, User,
     InventorySnapshot, KnowledgeDocument, KnowledgeVersion, KnowledgeChunk,
     Message, Product, Ticket, TicketDraft, TicketDraftVersion, TicketEvent,
 )
@@ -88,6 +88,9 @@ def customer_profile(batch_id: UUID, customer_id: str, actor: Actor = Depends(re
     issue_counts = db.execute(select(AiRun.intent, func.count()).where(
         AiRun.batch_id == batch_id, AiRun.conversation_id.in_(conversation_ids),
     ).group_by(AiRun.intent).order_by(func.count().desc()).limit(10)).all() if conversation_ids else []
+    feedbacks = db.scalars(select(CustomerFeedback).where(
+        CustomerFeedback.batch_id == batch_id, CustomerFeedback.conversation_id.in_(conversation_ids),
+    ).order_by(CustomerFeedback.updated_at.desc())).all() if conversation_ids else []
     order_totals = db.execute(select(
         func.count(CustomerOrder.id), func.coalesce(func.sum(CustomerOrder.quantity_m), 0),
     ).where(
@@ -106,12 +109,17 @@ def customer_profile(batch_id: UUID, customer_id: str, actor: Actor = Depends(re
                     "quantity_m": item.quantity_m, "stage": item.stage} for item in orders],
         "tickets": [{"ticket_id": item.id, "title": item.title, "status": item.status,
                      "priority": item.priority, "sla_due_at": item.sla_due_at} for item in tickets],
+        "feedbacks": [{"conversation_id": item.conversation_id, "rating": item.rating,
+                       "customer_quote": item.customer_quote, "row_version": item.row_version,
+                       "updated_at": item.updated_at} for item in feedbacks],
         "service_summary": {
             "conversation_count": len(conversations),
             "repeat_consultation_count": sum(1 for _, count in message_counts if count > 1),
             "order_count": order_totals[0], "order_quantity_m": float(order_totals[1]),
             "open_ticket_count": len(open_tickets), "overdue_ticket_count": len(overdue_tickets),
             "issue_counts": [{"intent": intent, "count": count} for intent, count in issue_counts],
+            "satisfaction_average": round(sum(item.rating for item in feedbacks) / len(feedbacks), 2) if feedbacks else None,
+            "satisfaction_count": len(feedbacks),
             "transaction_amount_cny": None,
             "transaction_amount_unavailable_reason": "演示订单未包含成交金额字段",
         },

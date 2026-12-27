@@ -209,6 +209,13 @@ class CustomerProfileChangeRequest(StrictRequest):
     followup: str | None = Field(default=None, min_length=1, max_length=2000)
 
 
+class CustomerFeedbackRequest(StrictRequest):
+    action_id: str = Field(min_length=1, max_length=100)
+    expected_version: int = Field(ge=0)
+    rating: int = Field(ge=1, le=5)
+    customer_quote: str = Field(min_length=3, max_length=1000)
+
+
 class CopilotToggleRequest(StrictRequest):
     action_id: str = Field(min_length=1, max_length=100)
     expected_version: int = Field(ge=0)

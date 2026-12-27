@@ -157,6 +157,12 @@ export const backendApi = {
       method: 'PATCH', body: JSON.stringify({ action_id: actionId, expected_version: expectedVersion, service_tags: serviceTags, followup }),
     })
   },
+  async saveConversationFeedback(conversationId, actionId, expectedVersion, rating, customerQuote) {
+    return request(`/batches/${this.ensureBatch()}/conversations/${encodeURIComponent(conversationId)}/feedback`, {
+      method: 'PUT',
+      body: JSON.stringify({ action_id: actionId, expected_version: expectedVersion, rating, customer_quote: customerQuote }),
+    })
+  },
   async assignTicket(ticketId, actionId, assigneeId, role, expectedVersion) {
     const batchId = this.ensureBatch()
     return request(`/batches/${batchId}/tickets/${ticketId}:assign`, {

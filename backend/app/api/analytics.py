@@ -6,7 +6,7 @@ from fastapi import APIRouter, Depends, Query
 from sqlalchemy import case, func, select
 from sqlalchemy.orm import Session
 
-from app.db.models import AiRun, AuditLog, Conversation, Customer, Message, Ticket, TicketEvent
+from app.db.models import AiRun, AuditLog, Conversation, Customer, CustomerFeedback, Message, Ticket, TicketEvent
 from app.db.session import get_db
 from app.dependencies.auth import Actor, require
 from app.services.authorization import conversation_filter, ticket_filter
@@ -201,6 +201,10 @@ def conversation_analytics(batch_id: UUID, actor: Actor = Depends(require("analy
             Message.batch_id == batch_id, Message.conversation_id.in_(allowed), Message.direction == "inbound",
         ).group_by(Message.conversation_id).having(func.count() > 1).subquery()
     )) or 0
+    satisfaction = db.execute(select(
+        func.count(CustomerFeedback.conversation_id), func.avg(CustomerFeedback.rating),
+    ).where(CustomerFeedback.batch_id == batch_id,
+             CustomerFeedback.conversation_id.in_(allowed))).one()
     return {
         "batch_id": batch_id, "conversation_count": total,
         "responded_conversation_count": responded, "unresponded_conversation_count": total - responded,
@@ -208,6 +212,8 @@ def conversation_analytics(batch_id: UUID, actor: Actor = Depends(require("analy
         "channel_counts": {channel: count for channel, count in channels},
         "intent_counts": [{"intent": intent, "count": count} for intent, count in intents],
         "repeated_consultation_count": repeated, "calculated_at": actor.batch.clock_now,
+        "satisfaction_count": satisfaction[0] or 0,
+        "satisfaction_average": round(float(satisfaction[1]), 2) if satisfaction[1] is not None else None,
     }
 
 
