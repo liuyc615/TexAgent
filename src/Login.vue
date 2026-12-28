@@ -75,7 +75,7 @@ async function login(role) {
     <section class="login-side">
       <div class="login-content">
         <h2>登录工作台</h2>
-        <p>{{ usingPreset ? '已填入客服演示账号，点击登录即可体验。' : '使用管理员为你创建的账号登录' }}</p>
+        <p>{{ usingPreset ? '已填入客服账号，可直接登录。' : '使用管理员为你创建的账号登录' }}</p>
         <form class="auth-form" @submit.prevent="login(usingPreset ? 'agent' : undefined)">
           <label>用户名<input :value="username" @input="editUsername" autocomplete="username" maxlength="64" placeholder="请输入用户名" required /></label>
           <label>密码<input v-model="password" type="password" autocomplete="current-password" maxlength="128" placeholder="请输入密码" required /></label>
@@ -83,13 +83,12 @@ async function login(role) {
           <button class="button button-primary" :disabled="!!loading">{{ loading === 'account' ? '登录中…' : '登录' }}</button>
         </form>
         <div v-if="demo" class="demo-logins">
-          <h3>快捷体验</h3>
+          <h3>快捷登录</h3>
           <div class="demo-choices">
             <button v-for="(label, role) in roles" :key="role" :disabled="!!loading" @click="login(role)">
               <span>{{ loading === role ? '进入中…' : label }}</span><span aria-hidden="true">↗</span>
             </button>
           </div>
-          <small>仅本机演示 · 五个角色共享同一批模拟数据</small>
         </div>
       </div>
     </section>

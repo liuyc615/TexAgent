@@ -1,16 +1,17 @@
 import re
 import time
-from datetime import datetime, timedelta
+from datetime import timedelta
 from decimal import Decimal
 from typing import NotRequired, TypedDict
 from uuid import uuid4
-from zoneinfo import ZoneInfo
 
 from langgraph.graph import END, START, StateGraph
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
+from app.core.timezone import parse_time, shanghai_time
 from app.core.config import get_settings
+from app.services.model_library import resolve_models
 from app.db.models import (
     AiRun,
     Conversation,
@@ -24,6 +25,7 @@ from app.services.deepseek import compose as deepseek_compose
 from app.services.deepseek import understand as deepseek_understand
 from app.services.deepseek import IntentPrediction, PROMPT_VERSION, ReplyPrediction, summarize_calls
 from app.services.knowledge_search import search
+from app.services.ai_options import model_settings
 from app.services import citations, specifications
 
 
@@ -161,7 +163,7 @@ def _append_trace(state: WorkflowState, node: str, started: float, input_summary
     return events
 
 
-def build_workflow(db: Session, *, force_mock: bool = False):
+def build_workflow(db: Session, *, force_mock: bool = False, runtime=None):
     def understand(state: WorkflowState) -> dict:
         started = time.perf_counter()
         text = state["message"].content
@@ -217,10 +219,14 @@ def build_workflow(db: Session, *, force_mock: bool = False):
             intent = "other"
         calls = list(state.get("llm_calls", []))
         llm = None
-        settings = get_settings()
+        policy = _batch_policy(state["batch"])
+        settings = model_settings(runtime or resolve_models(db, getattr(state["batch"], "id", None), get_settings()), policy)
+        prompts = (getattr(state["batch"], "configuration", None) or {}).get("ai_instructions", {})
         deadline = started + settings.deepseek_timeout_seconds
         if not force_mock and settings.ai_mode == "live" and settings.deepseek_enable_understanding:
-            llm = deepseek_understand(text, entities, deadline=deadline,
+            llm = deepseek_understand(text, entities, deadline=deadline, settings=settings,
+                                      instructions=prompts.get("intent_instructions", ""),
+                                      retry=policy.get("retry_enabled", True),
                                       budget_remaining=state.get("live_budget_remaining", settings.deepseek_message_budget_cny))
             if isinstance(llm.value, IntentPrediction):
                 candidate = llm.value
@@ -344,11 +350,11 @@ def build_workflow(db: Session, *, force_mock: bool = False):
                 elif row.updated_at < _batch_clock(batch) - timedelta(minutes=max_age):
                     result = {"kind": "stock", "status": "stale"}
                 else:
-                    updated_at = row.updated_at.astimezone(ZoneInfo(batch.timezone))
+                    updated_at = shanghai_time(row.updated_at)
                     result = {"kind": "stock", "status": "ok", "available_quantity": str(row.available_quantity), "updated_at": updated_at.isoformat()}
                 evidence.append(result)
                 if result["status"] == "ok":
-                    references.append(f"inventory:{entities['product_id']}:{entities['color_code']}:{row.updated_at.isoformat()}")
+                    references.append(f"inventory:{entities['product_id']}:{entities['color_code']}:{updated_at.isoformat()}")
             elif query_name == "knowledge":
                 product_id = entities.get("product_id")
                 intent_terms = {
@@ -360,9 +366,9 @@ def build_workflow(db: Session, *, force_mock: bool = False):
                 }
                 search_query = f"{message.content} {intent_terms.get(state['intent'], '')}".strip()
                 search_started = time.perf_counter()
-                search_settings = get_settings()
+                search_settings = model_settings(runtime or resolve_models(db, batch.id, get_settings()), _batch_policy(batch))
                 if force_mock:
-                    search_settings = search_settings.model_copy(update={"embedding_mode": "mock", "reranker_mode": "off"})
+                    search_settings = search_settings.model_copy(update={"embedding_mode": "mock", "reranker_mode": "off", "retrieval_mode": "keyword", "embedding_endpoint": ""})
                 found = search(db, batch, search_query, product_id, search_settings,
                                color_code=entities.get("color_code"))
                 knowledge_trace = found.trace()
@@ -556,7 +562,7 @@ def build_workflow(db: Session, *, force_mock: bool = False):
             quantity_text = f"{quantity:g}"
             updated_at = result["updated_at"]
             try:
-                updated_at = datetime.fromisoformat(str(updated_at)).strftime("%Y-%m-%d %H:%M")
+                updated_at = parse_time(str(updated_at)).strftime("%Y-%m-%d %H:%M")
             except ValueError:
                 pass
             if quantity == 0:
@@ -579,7 +585,9 @@ def build_workflow(db: Session, *, force_mock: bool = False):
             route_name = "review"
         calls = list(state.get("llm_calls", []))
         llm = None
-        settings = get_settings()
+        policy = _batch_policy(state["batch"])
+        settings = model_settings(runtime or resolve_models(db, getattr(state["batch"], "id", None), get_settings()), policy)
+        prompts = (getattr(state["batch"], "configuration", None) or {}).get("ai_instructions", {})
         if calls and calls[-1].get("error_code") == "LOW_CONFIDENCE":
             reason = "LOW_CONFIDENCE"
             if route_name not in {"handoff", "human_only"}:
@@ -591,6 +599,7 @@ def build_workflow(db: Session, *, force_mock: bool = False):
         elif (
             not force_mock
             and settings.ai_mode == "live"
+            and policy.get("generation_enabled", True)
             and state["intent"] not in {"stock", "greeting"}
             and route_name not in {"clarify", "handoff", "human_only"}
         ):
@@ -600,7 +609,8 @@ def build_workflow(db: Session, *, force_mock: bool = False):
                     (Decimal(str(c["budget_reserved_cny"])) for c in calls
                      if c.get("budget_reserved_cny") is not None), Decimal(0))
                     if settings.deepseek_message_budget_cny is not None else None),
-                retry=not any(c["attempt"] > 1 for c in calls),
+                settings=settings, instructions=prompts.get("reply_instructions", ""),
+                retry=policy.get("retry_enabled", True) and not any(c["attempt"] > 1 for c in calls),
                 text=state["message"].content, intent=state["intent"], route=route_name,
                 evidence=[item for item in state["evidence"] if item.get("visibility") != "internal"],
                 evidence_refs=state["evidence_refs"],
@@ -684,11 +694,15 @@ def run_message(db: Session, batch: DemoBatch, message: Message, conversation: C
     message = locked_message
     run_id = f"AR-{uuid4().hex[:16]}"
     trace_id = f"TR-{uuid4().hex[:16]}"
-    settings = get_settings()
+    settings = resolve_models(db, batch.id, get_settings())
     live_budget = settings.deepseek_message_budget_cny
     budget_block_reason = None
     budget_reserved = Decimal(0)
-    if settings.ai_mode == "live":
+    initial_policy = _batch_policy(batch)
+    if settings.ai_mode == "live" and (
+        initial_policy.get("generation_enabled", True)
+        or initial_policy.get("understanding_enabled", settings.deepseek_enable_understanding)
+    ):
         from app.services.model_budget import reserve
         budget_reserved, budget_block_reason = reserve(
             run_id, settings.deepseek_message_budget_cny, settings.deepseek_rolling_budget_cny,
@@ -713,8 +727,7 @@ def run_message(db: Session, batch: DemoBatch, message: Message, conversation: C
         "live_budget_remaining": live_budget,
         "live_budget_block_reason": budget_block_reason,
     }
-    initial_policy = _batch_policy(batch)
-    result = build_workflow(db).invoke(state)
+    result = build_workflow(db, runtime=settings).invoke(state)
     # The graph may have spent seconds on retrieval or cloud calls. Read the committed
     # policy again and serialize the short outbound write with workspace updates.
     if isinstance(batch, DemoBatch):
@@ -766,6 +779,7 @@ def run_message(db: Session, batch: DemoBatch, message: Message, conversation: C
                             and not any(call.get("estimated_cost_cny") is not None for call in result.get("llm_calls", []) if call.get("attempted"))
                             else usage_summary["estimated_cost"]),
         model_metadata={**usage_summary["metadata"], "policy_version": policy.get("version"),
+                        "generation_policy_version": initial_policy.get("version"),
                         "copilot_mode": conversation.owner_mode == "human_copilot",
                         "rolling_budget_reserved_cny": str(budget_reserved),
                         "rolling_budget_block_reason": budget_block_reason},
@@ -805,7 +819,7 @@ def run_message(db: Session, batch: DemoBatch, message: Message, conversation: C
             "entities": result["entities"],
             "missing_slots": _missing_slots(result["intent"], result["entities"]),
             "source_message_id": message.id,
-            "created_at": message.created_at.isoformat(),
+            "created_at": shanghai_time(message.created_at).isoformat(),
         }
     else:
         conversation.pending_context = {}

@@ -1,19 +1,27 @@
 <script setup>
-import { computed, reactive, ref, onUnmounted, watch } from 'vue'
+import './workbench.css'
+import { slaText, serviceTime, sampleRate } from './workbenchPresentation.js'
+import { customerLabel } from './customerLabel.js'
+import { formatTime, formatDate, formatDateTime } from './dateTime.js'
+import { computed, nextTick, reactive, ref, onUnmounted, watch } from 'vue'
+import { LayoutDashboard, MessagesSquare, Tickets, BookOpen, Users, ChartColumn, Bot, Settings, UserCog, Search, Menu, X } from '@lucide/vue'
 import { useRoute, useRouter } from 'vue-router'
 import { can, pages, roles, request, setSession, submit, viewer } from './session.js'
 import IssueAnalysis from './IssueAnalysis.vue'
 import ServiceCharts from './ServiceCharts.vue'
-import { matchOrder, nextSteps, replyWarnings } from './copilot.js'
+import { orderSuggestion, nextSteps, replyWarnings } from './copilot.js'
 import { queueRows, ticketMatches, states, priorities } from './queue.js'
-import { intents, routes, risks, reasons } from './tracePresentation.js'
-import EvaluationReview from './EvaluationReview.vue'
+import { intents } from './tracePresentation.js'
+import AISettings from './AISettings.vue'
 import UserAdmin from './UserAdmin.vue'
+import KnowledgeTrash from './KnowledgeTrash.vue'
+import KnowledgeBulk from './KnowledgeBulk.vue'
 import KnowledgeEditor from './KnowledgeEditor.vue'
-import KnowledgeHistory from './KnowledgeHistory.vue'
 import ReplyCitations from './ReplyCitations.vue'
 import KnowledgeImport from './KnowledgeImport.vue'
 import KnowledgeSearch from './KnowledgeSearch.vue'
+import KnowledgeJobs from './KnowledgeJobs.vue'
+import KnowledgeDocumentDetail from './KnowledgeDocumentDetail.vue'
 import { backendApi } from './backendApi.js'
 import CustomerConversationStart from './CustomerConversationStart.vue'
 import { conversationQueueStatus } from './conversationStatus.js'
@@ -43,11 +51,11 @@ async function changePassword() {
 }
 
 const navItems = [
-  { id: 'overview', label: '运营概览', icon: '◫' }, { id: 'inbox', label: '智能会话', icon: '▣' },
-  { id: 'tickets', label: '工单中心', icon: '▤' }, { id: 'knowledge', label: '知识库', icon: '▧' },
-  { id: 'customers', label: '客户档案', icon: '♙' }, { id: 'analytics', label: '数据分析', icon: '▥' },
-  { id: 'ai', label: 'AI 配置', icon: '✧' }, { id: 'settings', label: '工作台设置', icon: '⚙' },
-  { id: 'users', label: '用户管理', icon: '♙' },
+  { id: 'overview', label: '运营概览', icon: LayoutDashboard }, { id: 'inbox', label: '智能会话', icon: MessagesSquare },
+  { id: 'tickets', label: '工单中心', icon: Tickets }, { id: 'knowledge', label: '知识库', icon: BookOpen },
+  { id: 'customers', label: '客户档案', icon: Users }, { id: 'analytics', label: '数据分析', icon: ChartColumn },
+  { id: 'ai', label: 'AI 配置', icon: Bot }, { id: 'settings', label: '工作台设置', icon: Settings },
+  { id: 'users', label: '用户管理', icon: UserCog },
 ].filter((item) => can(pages[item.id]))
 const route = useRoute()
 const router = useRouter()
@@ -55,6 +63,56 @@ const activeView = computed({
   get: () => route.meta.view || 'inbox',
   set: (view) => { if (view !== route.meta.view) router.push({ name: view }) },
 })
+const navigationOpen = ref(false)
+const pane = ref('queue')
+const messageList = ref(null)
+const demoDialog = ref(null)
+const customerTab = ref('概览')
+const customerTabs = ['概览', '会话', '工单', '订单', '标签与跟进']
+const navGroups = [
+  ['工作台', ['overview','inbox','tickets']],
+  ['业务资料', ['customers','knowledge']],
+  ['分析与配置', ['analytics','ai']],
+  ['系统管理', ['users','settings']],
+].map(([label, ids]) => ({ label, items: ids.map(id => navItems.find(item => item.id === id)).filter(Boolean) }))
+  .filter(group => group.items.length)
+const mobileLinks = navItems.filter(item => ['overview','inbox','tickets','customers'].includes(item.id))
+const mobileNames = { overview: '首页', inbox: '会话', tickets: '工单', customers: '客户' }
+const moreFilters = ref(false)
+const ticketDrawer = ref(null)
+const noticePanel = ref(null)
+const report = ref('综合概览')
+const reports = ['综合概览', '会话分析', '工单分析', 'AI 分析', '知识分析', '客户分析']
+const tierNames = { key: '重点客户', standard: '标准客户', new: '新客户' }
+const eventLabels = {
+  ticket_set_priority: '调整优先级', created: '创建工单', assigned: '分派工单', ticket_accept: '接受工单',
+  ticket_resolve: '标记解决', ticket_close: '关闭工单', ticket_note: '处理记录',
+  ticket_request_confirmation: '请客户确认', ticket_customer_confirm: '客户已确认',
+  ticket_customer_object: '客户提出异议', sla_warning: '即将到期', sla_due: '已到期',
+}
+const ticketStates = ['all', 'pending', 'assigned', 'in_progress', 'awaiting_customer', 'resolved', 'closed']
+function navigate(view) {
+  navigationOpen.value = false
+  profileMenu.value = false
+  if (view === 'inbox') pane.value = 'queue'
+  activeView.value = view
+}
+async function showNotices() {
+  await router.push({ name: 'tickets' })
+  await nextTick()
+  if (noticePanel.value) {
+    noticePanel.value.open = true
+    noticePanel.value.scrollIntoView({ block: 'nearest' })
+  }
+}
+watch(activeView, view => {
+  profileMenu.value = false
+  navigationOpen.value = false
+  if (view !== 'tickets') focusedTicket.value = null
+
+  window.scrollTo(0, 0)
+})
+
 const currentRole = ref(me.role)
 const selectedId = ref('V03')
 const searchText = ref('')
@@ -71,7 +129,7 @@ async function showDemoHistory() {
   catch (error) { toast(error.message) }
 }
 async function restartDemo() {
-  if (workspaceBusy.value || !window.confirm('将为本工作区所有成员开启新批次，恢复基准数据和模拟时钟。旧批次冻结，未提交的审核无法继续。确认重新演示？')) return
+  if (workspaceBusy.value || !window.confirm('将为本工作区所有成员开启新批次，恢复基准数据和批次时钟。旧批次冻结，未提交的审核无法继续。确认开启新批次？')) return
   workspaceBusy.value = true
   try {
     await submit('/demo-batches/restart', { source_id: me.batch_id, action_id: crypto.randomUUID() })
@@ -90,7 +148,7 @@ async function updateWorkspace(changes) {
       ...changes, action_id: crypto.randomUUID(), expected_version: policy.version,
     })
     await refreshBackendState()
-    toast('演示设置已更新')
+    toast('工作台设置已更新')
   } catch (error) {
     if (error.status === 409) await refreshBackendState()
     toast(error.message)
@@ -127,23 +185,36 @@ async function openReferencedConversation(id) {
   } catch (error) { toast(error.message) }
 }
 const knowledgeSearch = ref('')
+const uploadOpen = ref(false)
+const trialOpen = ref(false)
+const indexLabels = { ready: '成功', queued: '排队中', running: '处理中', partial: '部分失败', failed: '失败', pending: '待建立' }
+const statusFilter = ref('')
+const scopeFilter = ref('')
+const modelFilter = ref('')
+const jobRefresh = ref(0)
+const knowledgePage = ref(1)
+const knowledgePageSize = ref(10)
+
 const knowledgeDrafts = ref([])
 const knowledgeEditor = ref(null)
-async function knowledgeSaved(close) {
-  if (close) {
-    knowledgeEditor.value = null
-    toast('知识变更已保存')
-  }
-  await refreshBackendState()
+async function reloadKnowledge() {
+  const [documents, pending] = await Promise.all([
+    backendApi.getKnowledge(),
+    can('knowledge:publish') ? request('/batches/' + me.batch_id + '/knowledge/drafts?include_disabled=true') : null,
+  ])
+  template.knowledge = documents.items.map(doc => ({ ...doc, id: doc.document_id }))
+  knowledgeDrafts.value = pending?.items || []
 }
-async function savedDrafts(drafts) {
-  toast(`已保存 ${drafts.length} 份内部草稿，审核发布后才能检索`)
-  try {
-    const data = await request('/batches/' + me.batch_id + '/knowledge/drafts')
-    knowledgeDrafts.value = data.items
-  } catch {
-    toast('草稿已保存，列表刷新失败，请重新加载页面查看')
-  }
+async function knowledgeSaved() {
+  knowledgeEditor.value = null
+  toast('知识变更已保存')
+  await reloadKnowledge().catch(e => toast(e.message))
+}
+async function importedFiles(files) {
+  uploadOpen.value = false
+  jobRefresh.value++
+  toast(`已导入 ${files.length} 份文档，索引完成后自动生效`)
+  await reloadKnowledge().catch(e => toast(e.message))
 }
 
 const toastText = ref('')
@@ -151,7 +222,7 @@ const showToast = ref(false)
 const modal = ref('')
 const modalText = ref('')
 const simulatedNow = ref(Date.parse(template.initial_time))
-const ticketForm = reactive({ draftId: null, baseVersion: 0, title: '19-4024 深蓝样布反馈，申请复核', priority: 'high', note: '请核对客户原话、关联订单和必要资料，补充复核记录后再由客服反馈客户。' })
+const ticketForm = reactive({ orderId: '', conversationId: '', draftId: null, baseVersion: 0, title: '19-4024 深蓝样布反馈，申请复核', priority: 'high', note: '请核对客户原话、关联订单和必要资料，补充复核记录后再由客服反馈客户。' })
 const assignTo = ref('')
 const assignActionId = ref(null)
 const sendActionId = ref(null)
@@ -199,6 +270,7 @@ async function loadAnalyticsDrilldown(page = 1) {
   } catch (error) { if (requestId === drillRequest) toast(error.message) }
 }
 async function drillAnalytics(filters) {
+  if (!['综合概览', '会话分析', '工单分析'].includes(report.value)) report.value = '综合概览'
   analyticsDrilldownFilters.value = { ...defaultFilters, ...filters }
   await loadAnalyticsDrilldown()
   drillPanel.value?.scrollIntoView({ block: 'start', behavior: 'smooth' })
@@ -216,41 +288,21 @@ async function loadCustomerAnalytics() {
 }
 const backendAIConfig = ref(null)
 const rollingBudget = ref(null)
-const aiPreviewInput = ref('JX-220 的门幅是多少？')
-const aiPreviewResult = ref(null)
-const aiPreviewBusy = ref(false)
-watch([aiPreviewInput, () => policy.version], () => { aiPreviewResult.value = null })
-async function runAIPreview() {
-  if (aiPreviewBusy.value || !aiPreviewInput.value.trim()) return
-  aiPreviewBusy.value = true
-  aiPreviewResult.value = null
-  const message = aiPreviewInput.value.trim()
-  const version = policy.version
-  try {
-    const data = await backendApi.previewAI(message)
-    if (message !== aiPreviewInput.value.trim() || policy.version !== version) return
-    if (version !== data.policy_version) {
-      await refreshBackendState()
-      return toast('策略已变更，请核对后再次预览')
-    }
-    aiPreviewResult.value = data
-  }
-  catch (error) { toast(`Mock 预览失败：${error.message}`) }
-  finally { aiPreviewBusy.value = false }
-}
 const sendingCustomerMessage = ref(false)
 const selectedTraceId = ref('')
-const modelStatusLabel = computed(() => {
-  if (!backendAIConfig.value) return '模型配置未读取'
-  if (backendAIConfig.value.ai_mode === 'mock') return 'Mock 规则'
-  return backendAIConfig.value.configured ? `DeepSeek · ${backendAIConfig.value.model}` : 'DeepSeek 未配置密钥，将使用规则回退'
-})
 let toastTimer
 
 const conversations = reactive([])
 const historyTickets = reactive([])
 const newTickets = reactive([])
 const current = computed(() => conversations.find((item) => item.id === selectedId.value) || conversations[0])
+watch([messageList, () => current.value?.id, () => current.value?.messages.length,
+  () => current.value?.replyDraft, () => current.value?.ticketDraft?.id, pane], () => {
+  const list = messageList.value
+  if (list) list.scrollTop = list.scrollHeight
+}, { flush: 'post' })
+watch(ticketDrawer, dialog => dialog?.showModal(), { flush: 'post' })
+
 const rounds = computed(() => (current.value?.messages || []).filter(m => m.trace))
 const selectedRound = computed(() => rounds.value.find(m => m.trace.trace_id === selectedTraceId.value))
 const latestTrace = computed(() => current.value?.messages.findLast(m => m.direction === 'inbound')?.trace)
@@ -258,7 +310,9 @@ const latestKnowledge = computed(() => latestTrace.value?.evidence?.filter(entry
 watch(latestTrace, trace => { if (trace) loadRunTrace(trace) })
 const selectedCustomer = computed(() => current.value?.customer)
 const selectedContact = computed(() => current.value?.contact)
-const relatedOrder = computed(() => matchOrder(current.value))
+const suggestedOrder = computed(() => orderSuggestion(current.value))
+const relatedOrder = computed(() => suggestedOrder.value?.order)
+const ticketOrders = computed(() => (current.value?.orders || []).filter(o => o.customer_id === current.value.customerId))
 const warnings = computed(() => replyWarnings(modalText.value))
 const checkedWarnings = ref(false)
 const inboundSummary = computed(() => current.value?.messages.filter(m => m.direction === 'inbound').slice(-3) || [])
@@ -269,6 +323,7 @@ const ownerOptions = computed(() => [...new Set(conversations.map(c => c.assigne
 const ticketOwners = computed(() => [...new Set(allTickets.value.map(t => t.assigned_to || t.assignee_id).filter(Boolean))])
 const filteredConversations = computed(() => queueRows(conversations, allTickets.value, queueFilter, searchText.value))
 function focusTicket(id) {
+  focusedTicket.value = null
   for (const key in extraTickets) extraTickets[key] = ''
   ticketSearch.value = id
   ticketStatusFilter.value = 'all'
@@ -282,18 +337,97 @@ const visibleTickets = computed(() => allTickets.value.filter((ticket) => {
     (ticketStatusFilter.value === 'all' || ticket.status === ticketStatusFilter.value)
 }))
 const visibleCustomers = computed(() => template.customers.filter((customer) => `${customer.name} ${customer.id} ${customer.tier}`.toLowerCase().includes(customerSearch.value.trim().toLowerCase())))
+const customerRows = computed(() => visibleCustomers.value.map(customer => {
+  const matches = conversations.filter(c => c.customerId === customer.id)
+  const latest = matches.reduce((a, b) => !a || Date.parse(b.time) > Date.parse(a.time) ? b : a, null)
+  return { ...customer, latest, count: matches.length,
+    tickets: allTickets.value.filter(t => t.customer_id === customer.id).length }
+}))
+
 const focusedCustomer = computed(() => template.customers.find((customer) => customer.id === focusedCustomerId.value) || null)
 const customerConversations = computed(() => customerProfile.value?.conversations || conversations.filter((item) => item.customerId === focusedCustomerId.value).map((item) => ({ conversation_id: item.id, preview: item.preview, status: item.status, last_message_at: item.time })))
 const customerOrders = computed(() => customerProfile.value?.orders || template.orders.filter((item) => item.customer_id === focusedCustomerId.value))
 const customerTickets = computed(() => customerProfile.value?.tickets || allTickets.value.filter((item) => item.customer_id === focusedCustomerId.value))
 const customerContacts = computed(() => customerProfile.value?.contacts || [...new Map(conversations.filter((item) => item.customerId === focusedCustomerId.value && item.contact).map((item) => [item.contact.id, item.contact])).values()])
 const feedbackEligibleConversations = computed(() => customerConversations.value.filter((item) => item.status === 'closed'))
-const publishedKnowledge = computed(() => template.knowledge.filter((item) => item.status === 'published' && (!knowledgeSearch.value || `${item.title} ${item.body}`.toLowerCase().includes(knowledgeSearch.value.toLowerCase()))))
-const autoReplyCount = computed(() => conversations.reduce((sum, item) => sum + item.messages.filter((message) => message.auto).length, 0))
-const takeoverCount = computed(() => conversations.filter((item) => ['human', 'human_copilot'].includes(item.ownerMode)).length)
-const createdTicketCount = computed(() => backendOverview.value?.metrics?.tickets_created ?? newTickets.length)
+const catalog = computed(() => {
+  const byDocument = new Map()
+  for (const item of template.knowledge) {
+    const id = item.document_id || item.id
+    if (item.status === 'published') byDocument.set(id, { ...item, document_id: id })
+  }
+  for (const item of knowledgeDrafts.value) byDocument.set(item.id, { ...byDocument.get(item.id), ...item, document_id: item.id })
+  return [...byDocument.values()].sort((a,b) => Date.parse(b.updated_at) - Date.parse(a.updated_at))
+})
+const knowledgeDetail = computed(() => catalog.value.find(d => d.document_id === route.query.document))
+const models = computed(() => [...new Set(catalog.value.map(d => d.product_id).filter(Boolean))].sort())
+const filteringKnowledge = computed(() => Boolean(
+  knowledgeSearch.value.trim() || statusFilter.value || scopeFilter.value || modelFilter.value
+))
+function documentSource(doc) {
+  if (doc.source_ticket_id || doc.source_type === 'ticket') return '工单经验'
+  return doc.source_type === 'file' ? '文件导入' : '知识条目'
+}
+function businessTags(doc) {
+  return (doc.tags || []).filter(tag => tag !== documentSource(doc))
+}
+const knowledgeFiles = computed(() => {
+  const query = knowledgeSearch.value.trim().toLowerCase()
+  return catalog.value.filter(d =>
+    (!statusFilter.value || statusFilter.value === d.index_state) &&
+    (!scopeFilter.value || scopeFilter.value === d.visibility) &&
+    (!modelFilter.value || modelFilter.value === d.product_id) &&
+    [d.title, d.body, d.document_id, d.creator_name, ...(d.tags || [])].join(' ').toLowerCase().includes(query))
+})
+function openKnowledgeDetail(doc) {
+  router.push({ name: 'knowledge', query: { document: doc.document_id } })
+}
+function closeKnowledgeDetail() {
+  router.replace({ name: 'knowledge' })
+}
+const knowledgePageCount = computed(() => Math.max(1, Math.ceil(knowledgeFiles.value.length / knowledgePageSize.value)))
+const knowledgePageItems = computed(() => knowledgeFiles.value.slice((knowledgePage.value - 1) * knowledgePageSize.value, knowledgePage.value * knowledgePageSize.value))
+watch([knowledgeSearch, knowledgePageSize, statusFilter, scopeFilter, modelFilter], () => { knowledgePage.value = 1 })
+const trashOpen = ref(false)
+const singleDelete = ref(false)
+watch([activeView, knowledgeDetail], () => {
+  singleDelete.value = false
+  trashOpen.value = false
+})
+const chosenDocs = ref([])
+const bulkOpen = ref(false)
+const pageIds = computed(() => knowledgePageItems.value.map(d => d.document_id))
+const pageChosen = computed(() => pageIds.value.filter(id => chosenDocs.value.includes(id)).length)
+const selectedDocs = computed(() => knowledgeFiles.value.filter(d => chosenDocs.value.includes(d.document_id)))
+function toggleKnowledgePage(checked) {
+  chosenDocs.value = checked ? [...new Set([...chosenDocs.value, ...pageIds.value])]
+    : chosenDocs.value.filter(id => !pageIds.value.includes(id))
+}
+function clearSelection() {
+  chosenDocs.value = []
+  bulkOpen.value = false
+}
+watch([activeView, knowledgeDetail, knowledgeSearch, statusFilter, scopeFilter, modelFilter], clearSelection)
+async function bulkSaved(message) {
+  if (singleDelete.value) {
+    singleDelete.value = false
+    closeKnowledgeDetail()
+  }
+  clearSelection()
+  jobRefresh.value++
+  toast(message)
+  await reloadKnowledge().catch(() => toast('设置已保存，请刷新列表查看'))
+}
+watch(knowledgePageCount, count => { if (knowledgePage.value > count) knowledgePage.value = count })
+
+
+
+
 const pendingConversations = computed(() => conversations.filter((item) =>
   item.status === 'pending_agent' || item.ownerMode === 'pending_takeover'))
+const reviewQueue = computed(() => conversations.filter(item =>
+  item.status !== 'closed' && item.replyDraft && !pendingConversations.value.includes(item)))
+
 const openSlaTickets = computed(() => allTickets.value.filter((item) =>
   !['resolved', 'closed'].includes(item.status) && item.source_type === 'created'
   && Date.parse(item.sla_due_at) <= Date.parse(template.clock_now || new Date().toISOString()) + 30 * 60 * 1000)
@@ -310,20 +444,15 @@ const currentLabel = computed(() => navItems.find((item) => item.id === activeVi
 const isAgent = computed(() => currentRole.value === 'agent')
 const isManager = computed(() => currentRole.value === 'manager')
 
-function timeLabel(value = new Date(simulatedNow.value).toISOString()) {
-  return new Intl.DateTimeFormat('zh-CN', { hour: '2-digit', minute: '2-digit', hour12: false, timeZone: 'Asia/Shanghai' }).format(new Date(value))
-}
+function timeLabel(value = simulatedNow.value) { return formatTime(value) }
 function stampNow() { return new Date(simulatedNow.value).toISOString() }
-function formatDate(value) {
-  return new Intl.DateTimeFormat('zh-CN', { month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit', hour12: false, timeZone: 'Asia/Shanghai' }).format(new Date(value))
-}
 function toast(message) {
   toastText.value = message
   showToast.value = true
   clearTimeout(toastTimer)
   toastTimer = setTimeout(() => { showToast.value = false }, 2600)
 }
-function selectConversation(id) { selectedId.value = id; replyInput.value = ''; customerInput.value = '' }
+function selectConversation(id) { pane.value = 'chat'; selectedId.value = id; replyInput.value = ''; customerInput.value = '' }
 function denied(event) { toast(event.detail) }
 window.addEventListener('access-denied', denied)
 onUnmounted(() => {
@@ -335,7 +464,7 @@ async function loadConversation(remote) {
   const id = remote.conversation_id
   const [context, timeline] = await Promise.all([backendApi.getContext(id), backendApi.getMessages(id)])
   const contact = context.contact
-  const customer = context.customer && { ...context.customer, id: context.customer.customer_id }
+  const customer = context.customer && { ...context.customer, name: customerLabel(context.customer.name), id: context.customer.customer_id }
   const inbound = timeline.items.findLast((message) => message.direction === 'inbound')
   const run = context.latest_run
   const item = {
@@ -363,7 +492,7 @@ async function loadConversation(remote) {
     messages: timeline.items.map((message) => ({
       id: message.message_id, citations: message.citations, status: message.status, attempt: message.delivery_attempt, trace: can('trace:read') ? message.trace : null,
       direction: message.direction, text: message.content, time: message.created_at, auto: message.automated,
-      sender: message.direction === 'inbound' ? contact?.display_name || '访客' : message.automated ? 'Agent（Mock）' : '客服',
+      sender: message.direction === 'inbound' ? contact?.display_name || '访客' : message.automated ? 'Agent' : '客服',
     })),
   }
   return item
@@ -379,7 +508,7 @@ async function refreshBackendState() {
       can('config:read') ? backendApi.getAIConfig() : null,
       can('cost:read') ? backendApi.getCosts() : null,
       can('ticket:assign') ? backendApi.getAssignees() : null,
-      can('knowledge:publish') ? request('/batches/' + me.batch_id + '/knowledge/drafts') : null,
+      can('knowledge:publish') ? request('/batches/' + me.batch_id + '/knowledge/drafts?include_disabled=true') : null,
       can('analytics:read') ? backendApi.getAnalyticsTrends('conversations') : null,
       can('analytics:read') ? backendApi.getTicketAnalytics() : null,
       can('analytics:read') ? backendApi.getConversationAnalytics() : null,
@@ -468,7 +597,7 @@ async function syncOutbound(item) {
     const data = await backendApi.getMessages(item.id)
     for (const m of data.items.filter(row => row.direction === 'outbound')) {
       const value = { id: m.message_id, direction: 'outbound', status: m.status, attempt: m.delivery_attempt, citations: m.citations,
-        sender: m.automated ? 'Agent（Mock）' : '客服', text: m.content, time: m.created_at, auto: m.automated }
+        sender: m.automated ? 'Agent' : '客服', text: m.content, time: m.created_at, auto: m.automated }
       const prior = item.messages.find(row => row.id === m.message_id)
       if (prior) Object.assign(prior, value)
       else item.messages.push(value)
@@ -478,8 +607,8 @@ async function syncOutbound(item) {
 async function resolveDelivery(item, message, status) {
   if (message.busy || !isAgent.value) return
   const retry = status === 'retry'
-  const label = retry ? '重试原模拟消息' : status === 'sent' ? '登记已送达' : '登记未送达'
-  if (!window.confirm(label + '？请先核对第 ' + message.attempt + ' 次模拟发送结果。')) return
+  const label = retry ? '重试原消息' : status === 'sent' ? '登记已送达' : '登记未送达'
+  if (!window.confirm(label + '？请先核对第 ' + message.attempt + ' 次发送结果。')) return
   message.busy = true
   try {
     const data = { action_id: crypto.randomUUID(), expected_attempt: message.attempt }
@@ -490,7 +619,7 @@ async function resolveDelivery(item, message, status) {
         : { ...data, status }),
     })
     await refreshBackendState()
-    toast(({ sent: '模拟消息已送达', unknown: '发送结果待核对，请勿重发', failed: '发送失败，请核对渠道状态' })[response.status])
+    toast(({ sent: '消息已记录', unknown: '发送结果待核对，请勿重发', failed: '发送失败，请核对渠道状态' })[response.status])
   } catch (e) { toast(e.message) }
   finally { message.busy = false }
 }
@@ -513,9 +642,17 @@ function applyRun(item, result) {
   }
 }
 
+function loadStockExample() {
+  if (current.value.id !== 'V02') selectConversation('V02')
+  pane.value = 'chat'
+  customerInput.value = 'JX-220，色号 19-4024，还有多少现货？'
+}
+
 async function sendCustomerMessage() {
   const text = customerInput.value.trim()
   if (!text || sendingCustomerMessage.value || !isAgent.value) return
+  demoDialog.value?.close()
+  pane.value = 'chat'
   sendingCustomerMessage.value = true
   const item = current.value
   simulatedNow.value += 60_000
@@ -653,12 +790,12 @@ async function confirmSend() {
     item.ownerMode = result.owner_mode || item.ownerMode
     item.currentMessageVersion = result.current_message_version || item.currentMessageVersion
     item.status = delivered ? 'waiting_customer' : 'pending_agent'
-    addTrace(item, 'human_confirm_send', delivered ? 'succeeded' : 'failed', '客服确认模拟发送')
+    addTrace(item, 'human_confirm_send', delivered ? 'succeeded' : 'failed', '客服确认发送')
     item.replyDraft = ''
     replyInput.value = ''
     sendActionId.value = null
     modal.value = ''
-    toast(delivered ? 'Mock 收件箱已记录这条回复' : result.outbound_status === 'unknown'
+    toast(delivered ? '回复已记录' : result.outbound_status === 'unknown'
       ? '发送结果待核对，请勿重复发送' : '发送失败，请核对后重试原消息')
     await syncOutbound(item)
   } catch (error) { toast('后端发送未完成：' + error.message) }
@@ -667,28 +804,33 @@ async function confirmSend() {
 function openTicketDraft() {
   if (!isAgent.value) return toast('只有客服可以创建工单草稿')
   const draft = current.value.ticketDraft
+  ticketForm.conversationId = current.value.id
+  ticketForm.orderId = draft ? (draft.orderId || '') : (relatedOrder.value?.id || '')
   ticketForm.draftId = draft?.id || null
   ticketForm.baseVersion = draft?.draftVersion || 0
-  ticketForm.title = draft?.title || (relatedOrder.value ? `${relatedOrder.value.color_code} 色样布反馈，申请复核` : '客户问题跟进')
+  ticketForm.title = draft?.title || (current.value.intent === 'quality' ? '样布质量反馈，申请复核' : '客户问题跟进')
   ticketForm.priority = draft?.priority || 'high'
   ticketForm.note = draft?.note || '请核对客户原话、关联订单和必要资料，补充复核记录后再由客服反馈客户。'
   modal.value = 'ticket'
 }
 async function saveTicketDraft() {
-  if (!current.value) return
+  const item = current.value
+  if (!item) return
   const actionId = `TICKET-${crypto.randomUUID()}`
   try {
-    const orderId = relatedOrder.value?.id || undefined
+    if (ticketForm.conversationId !== item.id) return toast('会话已切换，请重新打开工单草稿')
+    const orderId = ticketForm.orderId || undefined
+    if (orderId && !ticketOrders.value.some(o => o.id === orderId)) return toast('请重新选择当前客户的订单')
     const result = ticketForm.draftId
       ? await backendApi.updateTicketDraft(ticketForm.draftId, actionId, ticketForm.baseVersion, ticketForm.priority, ticketForm.title.trim(), ticketForm.note.trim(), orderId)
-      : await backendApi.createTicketDraft(current.value.id, actionId, ticketForm.priority, ticketForm.title.trim(), ticketForm.note.trim(), orderId)
-    current.value.ticketDraft = {
+      : await backendApi.createTicketDraft(item.id, actionId, ticketForm.priority, ticketForm.title.trim(), ticketForm.note.trim(), orderId)
+    item.ticketDraft = {
       id: result.draft_id, draftVersion: result.draft_version, version: result.draft_version,
       title: result.title, priority: result.priority, note: result.description,
       orderId: result.order_id, evidenceRefs: result.evidence_refs || [], status: result.status,
       actionId: null,
     }
-    addTrace(current.value, 'ticket_draft_saved', 'succeeded', `工单草稿 ${result.draft_id} 已保存为版本 ${result.draft_version}`)
+    addTrace(item, 'ticket_draft_saved', 'succeeded', `工单草稿 ${result.draft_id} 已保存为版本 ${result.draft_version}`)
     modal.value = ''; toast(`工单草稿已保存，当前版本 ${result.draft_version}`)
   } catch (error) {
     toast(`工单草稿保存未完成：${error.message}`)
@@ -728,15 +870,12 @@ async function saveCandidate() {
   if (candidate.busy || !candidate.checked) return
   candidate.busy = true
   try {
-    const result = await backendApi.createKnowledgeCandidate(candidate.ticket.id, candidate.id, candidate.solution.trim())
+    await backendApi.createKnowledgeCandidate(candidate.ticket.id, candidate.id, candidate.solution.trim())
     modal.value = ''
-    await savedDraftsIfManager(result)
+    toast('工单经验已保存，仅供内部使用')
+    await reloadKnowledge()
   } catch (error) { toast(error.message) }
   finally { candidate.busy = false }
-}
-function savedDraftsIfManager(result) {
-  if (isManager.value) return savedDrafts([result])
-  toast('已提交内部知识候选，等待管理层审核')
 }
 function openAssign(ticket = current.value?.ticket) {
   if (!ticket) return toast('请先由客服确认创建工单')
@@ -764,6 +903,8 @@ async function confirmAssign() {
 function ticketAssignee(id) { return template.users.find((item) => item.id === id)?.display_name || (id === me.user_id ? me.display_name : id || '未分派') }
 function ticketStatus(status) { return ({ pending: '待处理', assigned: '已分派', in_progress: '处理中', awaiting_customer: '等待客户', resolved: '已解决', closed: '已关闭' })[status] || status }
 async function openCustomerProfile(customerId) {
+  if (activeView.value !== 'customers') await router.push({ name: 'customers' })
+  customerTab.value = '概览'
   focusedCustomerId.value = customerId
   customerProfile.value = null
   try {
@@ -864,23 +1005,36 @@ refreshBackendState()
 </script>
 
 <template>
-  <div class="app-shell">
-    <CustomerConversationStart v-if="activeView === 'customers' && customerProfile" :profile="customerProfile" :can-start="isAgent" @error="toast" @created="async (result) => { await refreshBackendState(); await openCustomerProfile(customerProfile.customer_id); await openReferencedConversation(result.conversation_id); toast(result.outbound_status === 'sent' ? '模拟会话已创建，消息已记入模拟渠道' : '模拟会话已创建，发送状态需要核对') }" />
+  <div class="app-shell" :class="{ 'nav-open': navigationOpen }" @keydown.esc="navigationOpen = false">
+    <CustomerConversationStart v-if="activeView === 'customers' && customerProfile" :profile="customerProfile" :can-start="isAgent" @error="toast" @created="async (result) => { await refreshBackendState(); await openCustomerProfile(customerProfile.customer_id); await openReferencedConversation(result.conversation_id); toast(result.outbound_status === 'sent' ? '会话已创建，消息已记录' : '会话已创建，发送状态需要核对') }" />
     <aside class="sidebar" aria-label="主导航">
       <div class="brand-lockup"><div class="brand-mark"><span></span><span></span><span></span></div><div><div class="brand-name">TexAgent</div><div class="brand-subtitle">AI SERVICE WORKBENCH</div></div></div>
-      <div class="workspace-switcher"><div class="workspace-icon">T</div><div class="workspace-copy"><strong>TexAgent Demo</strong><span>独立 Mock 批次</span></div><span class="tiny-icon">⌄</span></div>
-      <div class="nav-label">工作台</div>
+      <button class="mobile-menu close-nav" aria-label="关闭导航" @click="navigationOpen = false"><X /></button>
       <nav class="main-nav">
-        <button v-for="item in navItems" :key="item.id" class="nav-item" :class="{ active: activeView === item.id }" @click="activeView = item.id">
-          <span class="nav-icon">{{ item.icon }}</span><span>{{ item.label }}</span>
-          <em v-if="item.id === 'inbox'">{{ conversations.length }}</em><em v-else-if="item.id === 'tickets'" class="nav-dot">{{ allTickets.length }}</em>
-        </button>
-      </nav>
-      <div class="sidebar-bottom"><div class="system-health"><span class="pulse-dot"></span><span>{{ me.scope }}</span><span class="mono">隔离数据</span></div><div class="user-card"><div class="avatar avatar-user">{{ me.display_name.slice(-1) }}</div><div class="user-copy"><strong>{{ me.display_name }}</strong><span>{{ roles[me.role] }} · {{ me.demo ? '演示账号' : '已登录' }}</span></div></div></div>
-    </aside>
+        <template v-for="group in navGroups" :key="group.label">
+          <div class="nav-label">{{ group.label }}</div>
+        <button v-for="item in group.items" :key="item.id" class="nav-item" :class="{ active: activeView === item.id }" :aria-label="item.label" :title="item.label" :aria-current="activeView === item.id ? 'page' : undefined" @click="navigate(item.id)">
+          <component :is="item.icon" aria-hidden="true" /><span>{{ item.label }}</span>
 
+        </button>
+        </template>
+      </nav>
+
+    </aside>
+    <button v-if="navigationOpen" class="nav-shade" aria-label="收起导航" @click="navigationOpen = false"></button>
     <main class="app-main">
-      <header class="topbar"><div class="breadcrumb"><span>工作台</span><span>›</span><strong>{{ currentLabel }}</strong></div><div class="topbar-actions"><label v-if="activeView === 'inbox'" class="global-search"><span>⌕</span><input v-model="searchText" placeholder="搜索当前模拟数据" /></label><button class="mode-chip" @click="activeView = 'tickets'">工单提醒 {{ unreadNotices }}</button><div class="profile-control" @keydown.esc="profileMenu = false">
+      <header class="topbar">
+        <button class="mobile-menu" aria-label="打开导航" :aria-expanded="navigationOpen" @click="navigationOpen = true"><Menu /></button>
+        <h1>{{ currentLabel }}</h1>
+        <div class="topbar-actions">
+          <template v-if="activeView === 'inbox' && isAgent && current && current.status !== 'closed'">
+            <button class="demo-trigger" @click="demoDialog.showModal()">演示工具</button>
+            <dialog class="demo-dialog" ref="demoDialog" aria-label="演示工具">
+              <div class="panel-header"><h2>模拟客户消息</h2><button class="icon-action" @click="demoDialog.close()">关闭</button></div>
+              <p>{{ current.company }} · {{ current.id }} · {{ current.channel === 'web' ? '官网' : '企业微信' }}</p>
+              <div class="customer-simulator"><button v-if="conversations.some(i => i.id === 'V02' && i.status !== 'closed')" :disabled="sendingCustomerMessage || (current.id !== 'V02' && !!replyInput.trim())" class="text-button primary" @click="loadStockExample">载入库存咨询</button><label for="demo-input">客户消息</label><div><input id="demo-input" v-model="customerInput" placeholder="例如：JX-220 的 19-4024 还有多少米库存？" @keydown.enter.prevent="sendCustomerMessage" /><button class="button button-secondary" :disabled="sendingCustomerMessage" @click="sendCustomerMessage">{{ sendingCustomerMessage ? '处理中…' : current.ownerMode === 'human_copilot' ? '记录并生成辅助建议' : current.ownerMode !== 'ai' ? '记录消息' : '运行 Agent' }}</button></div><small>{{ current.ownerMode === 'human_copilot' ? '人工接管后的 AI 辅助模式，只生成内部建议，不查库存、不建单、不自动发送。' : current.ownerMode === 'human' ? '当前会话已关闭 AI 辅助，消息只记录，由客服处理。' : current.ownerMode === 'pending_takeover' && current.replyDraft ? 'AI 已生成回复草稿，等待客服审核，尚未自动发送。' : current.ownerMode === 'pending_takeover' ? '当前会话等待客服接管，消息会记录但不会触发 AI。' : 'Agent 只在明确库存诉求时读取库存。' }}</small></div>
+            </dialog>
+          </template><button v-if="can(pages.tickets)" class="mode-chip" @click="showNotices">工单提醒 {{ unreadNotices }}</button><div class="profile-control" @keydown.esc="profileMenu = false">
           <button class="button button-secondary" :aria-expanded="profileMenu" @click="profileMenu = !profileMenu">{{ me.display_name }} ⌄</button>
           <div v-if="profileMenu" class="account-menu">
             <strong>{{ me.display_name }}</strong><small>{{ roles[me.role] }} · {{ me.scope }}</small>
@@ -889,22 +1043,22 @@ refreshBackendState()
             <button @click="signOut">退出登录</button>
           </div>
         </div></div></header>
-      <div class="demo-banner"><strong>AI 生成的模拟数据</strong><span>批次 {{ template.template_id }} · 北京时间 {{ timeLabel() }} · 人工操作写入本地演示后端</span><span>{{ backendReady ? 'FastAPI 已连接' : '正在连接' }} · 无真实客户或渠道连接</span></div>
 
       <div v-if="failure" class="page-content" role="alert">{{ failure }} <button class="button button-secondary" @click="refreshBackendState">重新加载</button></div>
       <div v-else-if="!backendReady" class="page-content">正在读取工作台…</div>
       <div v-else-if="activeView === 'inbox' && !current" class="page-content">当前没有可处理的会话。</div>
-      <div v-else-if="activeView === 'inbox'" class="page-content">
-        <section class="page-heading"><div><div class="eyebrow"><span class="live-indicator"></span>演示批次 TEXTILE-DEMO-01</div><h1>智能会话</h1><p>按需查询业务信息，客服确认后再发送或创建工单。</p></div><div class="heading-actions"><button class="button button-secondary" @click="activeView = 'analytics'">查看本批次数据</button><button v-if="isAgent && conversations.some(i => i.id === 'V02')" class="button button-primary" @click="selectConversation('V02'); customerInput = 'JX-220，色号 19-4024，还有多少现货？'">载入库存问答案例</button></div></section>
-        <section class="metrics-grid" aria-label="当前演示指标">
-          <article class="metric-card"><div class="metric-top"><span>模拟会话</span><span class="metric-icon orange">▣</span></div><div class="metric-value">{{ conversations.length }}</div><div class="metric-foot">当前授权范围</div></article>
-          <article class="metric-card"><div class="metric-top"><span>Mock 自动回复</span><span class="metric-icon teal">✧</span></div><div class="metric-value">{{ autoReplyCount }}</div><div class="metric-foot">本批次自动发送记录</div></article>
-          <article class="metric-card"><div class="metric-top"><span>客服接管</span><span class="metric-icon blue">♙</span></div><div class="metric-value">{{ takeoverCount }}</div><div class="metric-foot">当前负责的会话</div></article>
-          <article class="metric-card"><div class="metric-top"><span>本轮新建工单</span><span class="metric-icon purple">▤</span></div><div class="metric-value">{{ createdTicketCount }}</div><div class="metric-foot">草稿不计入正式工单</div></article>
-        </section>
+      <div v-else-if="activeView === 'inbox'" class="page-content inbox-page" :data-pane="pane">
+
+
+
+
+
+
+
 
         <section class="workspace-grid">
-          <aside class="queue-panel panel"><div class="panel-header queue-header"><div><h2>会话队列</h2><span class="subtle-text">当前授权范围</span></div><span class="status-chip info">{{ filteredConversations.length }} / {{ conversations.length }}</span></div>
+          <aside class="queue-panel panel"><div class="panel-header queue-header"><div><h2>会话队列</h2></div><span class="status-chip info">{{ filteredConversations.length }} / {{ conversations.length }}</span></div>
+            <label class="queue-search"><Search :size="15" /><input type="search" v-model="searchText" aria-label="搜索会话或客户" placeholder="搜索会话或客户" /></label>
             <div class="queue-filters">
               <select v-model="queueFilter.status" aria-label="会话状态"><option value="">全部状态</option><option v-for="(name,key) in states" :key="key" :value="key">{{ name }}</option></select>
               <select v-model="queueFilter.owner" aria-label="会话负责人"><option value="">全部负责人</option><option value="unassigned">未分派</option><option v-for="id in ownerOptions" :key="id" :value="id">{{ ticketAssignee(id) }}</option></select>
@@ -912,25 +1066,26 @@ refreshBackendState()
               <select v-model="queueFilter.priority" aria-label="会话优先级"><option value="">全部优先级</option><option v-for="(name,key) in priorities" :key="key" :value="key">{{ name }}</option></select>
             </div>
             <div class="queue-list">
-            <button v-for="item in filteredConversations" :key="item.id" class="queue-item" :class="{ selected: item.id === current.id }" @click="selectConversation(item.id)"><div class="avatar avatar-demo">{{ item.scenarioId.slice(-1) }}</div><div class="queue-main"><div class="queue-line"><span class="queue-name">{{ item.company }}</span><span class="queue-time">{{ timeLabel(item.time) }}</span></div><div class="queue-preview">{{ item.preview }}</div><div class="queue-meta"><span class="source-chip">{{ item.channel === 'web' ? '官网' : '模拟企业微信' }}</span><span class="priority-chip" :class="item.route === 'review' && conversationQueueStatus(item) === '需人工审核' ? 'high' : 'normal'">{{ item.status === 'closed' ? '已结束' : conversationQueueStatus(item) }}</span></div>
+            <button v-for="item in filteredConversations" :key="item.id" class="queue-item" :class="{ selected: item.id === current.id }" @click="item.id === current.id ? pane = 'chat' : selectConversation(item.id)"><div class="avatar avatar-demo">{{ item.scenarioId.slice(-1) }}</div><div class="queue-main"><div class="queue-line"><span class="queue-name">{{ item.company }}</span><span class="queue-time">{{ timeLabel(item.time) }}</span></div><div class="queue-preview">{{ item.preview }}</div><div class="queue-meta"><span class="source-chip">{{ item.channel === 'web' ? '官网' : '企业微信' }}</span><span class="priority-chip" :class="item.route === 'review' && conversationQueueStatus(item) === '需人工审核' ? 'high' : 'normal'">{{ item.status === 'closed' ? '已结束' : conversationQueueStatus(item) }}</span></div>
               <small>{{ priorities[item.priority] }} · {{ intents[item.intent] || '未分类' }} · {{ ticketAssignee(item.assigneeId) }}</small></div></button>
             <p v-if="!filteredConversations.length" class="empty-note">没有匹配的会话</p>
-          </div><div class="queue-note">业务模板为 AI 生成数据，客服确认动作写入本地 FastAPI。</div></aside>
+          </div></aside>
 
           <section class="conversation-panel panel">
             <header class="conversation-header">
-              <div class="conv-customer"><div class="avatar avatar-demo">{{ current.scenarioId.slice(-1) }}</div><div><div class="conv-name">{{ current.company }}</div><div class="conv-meta"><span>{{ current.channel === 'web' ? '模拟官网' : '模拟企业微信' }}</span><span>·</span><span class="status-chip" :class="current.ownerMode === 'human' || current.ownerMode === 'human_copilot' ? 'info' : current.ownerMode === 'pending_takeover' ? 'warning' : 'success'">{{ current.ownerMode === 'human_copilot' ? '客服接管 · AI 辅助' : current.ownerMode === 'human' ? '客服已接管' : current.ownerMode === 'pending_takeover' ? '待客服处理' : 'AI 可处理' }}</span></div></div></div>
-              <div class="conv-actions"><button v-if="isAgent && current.status !== 'closed' && (current.ownerMode === 'ai' || current.ownerMode === 'pending_takeover')" class="icon-action" :disabled="!isAgent" @click="takeOver">客服接管</button><button v-else-if="isAgent && current.status !== 'closed' && current.ownerMode === 'human_copilot'" class="icon-action" :disabled="!isAgent" @click="toggleCopilot">关闭 AI 辅助</button><button v-else-if="isAgent && current.status !== 'closed' && current.ownerMode === 'human'" class="icon-action" :disabled="!isAgent" @click="resumeAI">交回 AI</button><button v-if="isAgent && current.status !== 'closed'" class="icon-action warning" @click="endConversation">结束会话</button><span v-else-if="current.status === 'closed'" class="status-chip info">本轮已结束</span><button class="icon-action" @click="activeView = 'tickets'">工单列表</button><button v-if="can('trace:read')" class="icon-action trace-action" @click="openTrace">处理轨迹 Trace</button></div>
+              <button class="icon-action back-queue" @click="pane = 'queue'">← 会话</button>
+              <div class="conv-customer"><div class="avatar avatar-demo">{{ current.scenarioId.slice(-1) }}</div><div><div class="conv-name">{{ current.company }}</div><div class="conv-meta"><span>{{ current.channel === 'web' ? '官网' : '企业微信' }}</span><span>·</span><span class="status-chip" :class="current.ownerMode === 'human' || current.ownerMode === 'human_copilot' ? 'info' : current.ownerMode === 'pending_takeover' ? 'warning' : 'success'">{{ current.ownerMode === 'human_copilot' ? '客服接管 · AI 辅助' : current.ownerMode === 'human' ? '客服已接管' : current.ownerMode === 'pending_takeover' ? '待客服处理' : 'AI 可处理' }}</span></div></div></div>
+              <div class="conv-actions"><button v-if="isAgent && current.status !== 'closed' && (current.ownerMode === 'ai' || current.ownerMode === 'pending_takeover')" class="icon-action" :disabled="!isAgent" @click="takeOver">客服接管</button><button v-else-if="isAgent && current.status !== 'closed' && current.ownerMode === 'human_copilot'" class="icon-action" :disabled="!isAgent" @click="toggleCopilot">关闭 AI 辅助</button><button v-else-if="isAgent && current.status !== 'closed' && current.ownerMode === 'human'" class="icon-action" :disabled="!isAgent" @click="resumeAI">交回 AI</button><button v-if="isAgent && current.status !== 'closed'" class="icon-action warning" @click="endConversation">结束会话</button><span v-else-if="current.status === 'closed'" class="status-chip info">本轮已结束</span><button class="icon-action" @click="activeView = 'tickets'">工单列表</button><button v-if="can('trace:read')" class="icon-action trace-action" @click="openTrace">全部轮次</button><button class="icon-action open-info" @click="pane = 'info'">客户资料</button></div>
             </header>
-            <div class="conversation-body"><div class="date-divider">模拟会话 {{ current.scenarioId }}</div>
+            <div ref="messageList" class="conversation-body"><div class="date-divider">会话 {{ current.scenarioId }}</div>
               <template v-for="(message, index) in current.messages" :key="message.id || current.id + '-' + index">
                 <div class="message-row" :class="message.direction">
                   <div v-if="message.direction !== 'outbound'" class="message-avatar">{{ message.direction === 'system' ? 'AI' : '客' }}</div>
                   <div class="message-wrap">
-                    <div class="message-meta">{{ message.sender || '系统' }} · {{ timeLabel(message.time) }} <span v-if="message.auto" class="auto-label">Mock 自动回复</span></div>
+                    <div class="message-meta">{{ message.sender || '系统' }} · {{ timeLabel(message.time) }} <span v-if="message.auto" class="auto-label">自动回复</span></div>
                     <div class="message-bubble">{{ message.text }}</div>
                     <small v-if="message.direction === 'outbound' && message.status !== 'sent'">{{ message.status === 'unknown' ? '回执待核对' : '发送失败' }}</small>
-                    <small v-if="message.attempt > 1">第 {{ message.attempt }} 次模拟发送 · {{ message.status === 'sent' ? '已送达' : '请检查回执' }}</small>
+                    <small v-if="message.attempt > 1">第 {{ message.attempt }} 次发送 · {{ message.status === 'sent' ? '已送达' : '请检查回执' }}</small>
                     <div v-if="isAgent && message.direction === 'outbound' && !message.busy">
                       <template v-if="message.status === 'unknown'">
                         <button class="text-button primary" @click="resolveDelivery(current, message, 'sent')">核实已送达</button>
@@ -947,7 +1102,7 @@ refreshBackendState()
                 </div>
                 <details v-if="message.trace" class="round-trace" @toggle.self="toggleTrace($event, message.trace)">
                   <summary>
-                    <strong>处理轨迹</strong>
+                    <strong>本轮 AI 详情</strong>
                     <span>{{ traceOutcome(message.trace) }}</span>
                     <span v-if="message.trace.events">{{ message.trace.events.length }} 步</span>
                     <span>{{ formatDuration(message.trace.duration_ms) }}</span>
@@ -955,13 +1110,17 @@ refreshBackendState()
                   <TracePanel v-if="message.trace.loading || message.trace.events || message.trace.error" :trace="message.trace" @reload="loadRunTrace(message.trace, true)" />
                 </details>
               </template>
-              <div v-if="current.replyDraft" class="draft-card"><div class="draft-heading"><strong>{{ current.modelMetadata?.copilot_mode ? 'AI 辅助建议' : '待审核回复草稿' }}</strong><span>版本 {{ current.draftVersion }} · 尚未发送</span></div><small v-if="current.messages.find(message => message.id === current.draftMessageId)" class="draft-source">对应客户消息：{{ current.messages.find(message => message.id === current.draftMessageId).text }}</small><p>{{ current.replyDraft }}</p><button v-if="isAgent" class="text-button primary" @click="prepareReply()">采用到回复框</button><button v-if="isAgent && current.runId" class="text-button warning" @click="rejectReplyDraft">拒绝建议</button></div>
-              <div v-if="current.ticketDraft" class="ticket-draft-card"><div><strong>工单草稿 {{ current.ticketDraft.id }}</strong><span class="status-chip" :class="current.ticketDraft.status === 'confirmed' ? 'success' : 'warning'">{{ current.ticketDraft.status === 'confirmed' ? '已确认创建' : `草稿 v${current.ticketDraft.draftVersion}` }}</span></div><p>{{ current.ticketDraft.title }}</p><small>{{ current.ticketDraft.status === 'confirmed' ? `正式工单 ${current.ticket?.id || ''} · ${current.ticket?.events?.map(event => event.event_type).join(' → ') || '事件记录读取中'}` : '保存草稿不创建工单，也不启动 SLA。' }}</small><div v-if="current.ticketDraft.status === 'draft'" class="card-actions"><button class="button button-secondary" :disabled="!isAgent" @click="openTicketDraft">编辑草稿</button><button class="button button-primary" :disabled="!isAgent" @click="confirmTicket">客服确认创建</button></div><div v-else class="card-actions"><button class="button button-secondary" :disabled="!isAgent || !!current.ticket?.assignee_id" @click="openAssign()">{{ current.ticket?.assignee_id ? `已分派给 ${ticketAssignee(current.ticket.assignee_id)}` : '单独分派' }}</button></div></div>
+              <div v-if="current.ticketDraft" class="ticket-draft-card"><div><strong>工单草稿 {{ current.ticketDraft.id }}</strong><span class="status-chip" :class="current.ticketDraft.status === 'confirmed' ? 'success' : 'warning'">{{ current.ticketDraft.status === 'confirmed' ? '已确认创建' : `草稿 v${current.ticketDraft.draftVersion}` }}</span></div><p>{{ current.ticketDraft.title }}</p>
+                <p>关联订单 · {{ current.ticketDraft.orderId || '未关联' }}</p><small>{{ current.ticketDraft.status === 'confirmed' ? `正式工单 ${current.ticket?.id || ''} · ${current.ticket?.events?.map(event => eventLabels[event.event_type] || event.event_type).join(' → ') || '事件记录读取中'}` : '保存草稿不创建工单，也不启动 SLA。' }}</small><div v-if="current.ticketDraft.status === 'draft'" class="card-actions"><button class="button button-secondary" :disabled="!isAgent" @click="openTicketDraft">编辑草稿</button><button class="button button-primary" :disabled="!isAgent" @click="confirmTicket">客服确认创建</button></div><div v-else class="card-actions"><button class="button button-secondary" :disabled="!isAgent || !!current.ticket?.assignee_id" @click="openAssign()">{{ current.ticket?.assignee_id ? `已分派给 ${ticketAssignee(current.ticket.assignee_id)}` : '单独分派' }}</button></div></div>
+              <div v-if="current.replyDraft" class="draft-card"><div class="draft-heading"><strong>{{ current.modelMetadata?.copilot_mode ? 'AI 辅助建议' : '待审核回复草稿' }}</strong><span>版本 {{ current.draftVersion }} · 尚未发送</span></div><small v-if="current.messages.find(message => message.id === current.draftMessageId)" class="draft-source">对应客户消息：{{ current.messages.find(message => message.id === current.draftMessageId).text }}</small><p>{{ current.replyDraft }}</p><button v-if="isAgent" class="text-button primary" @click="prepareReply()">采用建议</button><button v-if="isAgent && current.runId" class="text-button warning" @click="rejectReplyDraft">拒绝建议</button></div>
             </div>
-            <div v-if="isAgent && current.status !== 'closed'" class="composer-wrap"><div class="customer-simulator"><label>模拟客户发消息</label><div><input v-model="customerInput" placeholder="例如：JX-220 的 19-4024 还有多少米库存？" @keydown.enter.prevent="sendCustomerMessage" /><button class="button button-secondary" :disabled="sendingCustomerMessage" @click="sendCustomerMessage">{{ sendingCustomerMessage ? '处理中…' : current.ownerMode === 'human_copilot' ? '记录并生成辅助建议' : current.ownerMode !== 'ai' ? '模拟发送' : '运行 Agent' }}</button></div><small>{{ current.ownerMode === 'human_copilot' ? '人工接管后的 AI 辅助模式，只生成内部建议，不查库存、不建单、不自动发送。' : current.ownerMode === 'human' ? '当前会话已关闭 AI 辅助，消息只记录，由客服处理。' : current.ownerMode === 'pending_takeover' && current.replyDraft ? 'AI 已生成回复草稿，等待客服审核，尚未自动发送。' : current.ownerMode === 'pending_takeover' ? '当前会话等待客服接管，消息会记录但不会触发 AI。' : 'Agent 只在明确库存诉求时读取库存。' }}</small></div><div v-if="!current.replyDraft && !replyInput" class="composer-hint-line">客服回复区。发送前会显示确认步骤。</div><div class="composer"><textarea v-model="replyInput" rows="2" placeholder="输入或采用一条客服回复草稿"></textarea><div class="composer-toolbar"><span class="composer-hint">保存草稿不会发送消息</span><button v-if="current.runId && current.replyDraft" class="button button-secondary" :disabled="!replyInput.trim() || !isAgent" @click="saveReplyDraft">保存修改</button><button class="send-button" :disabled="!replyInput.trim() || !isAgent" @click="requestSend">请求确认发送</button></div></div><div v-if="!current.ticketDraft && current.customerId" class="composer-footer-actions"><button class="button button-secondary" :disabled="!isAgent" @click="openTicketDraft">创建工单草稿</button></div></div>
+            <div v-if="isAgent && current.status !== 'closed'" class="composer-wrap">
+              <div class="composer"><textarea v-model="replyInput" rows="2" placeholder="输入回复，确认后发送…"></textarea><div class="composer-toolbar"><button v-if="!current.ticketDraft && current.customerId" class="text-button primary" @click="openTicketDraft">创建工单草稿</button><button v-if="current.runId && current.replyDraft" class="button button-secondary" :disabled="!replyInput.trim() || !isAgent" @click="saveReplyDraft">保存修改</button><button class="send-button" :disabled="!replyInput.trim() || !isAgent" @click="requestSend">预览并确认</button></div></div>
+            </div>
           </section>
           <aside class="context-panel">
-            <section class="context-section customer-context panel"><div class="section-title-row"><h2>模拟客户档案</h2><span class="mode-chip small">{{ selectedCustomer?.tier }}</span></div><div class="customer-summary"><div class="avatar avatar-demo">{{ current.scenarioId.slice(-1) }}</div><div><div class="customer-name">{{ current.company }}</div><div class="customer-company">联系人 {{ selectedContact?.display_name }}</div></div></div><div class="detail-list"><div class="detail-line"><span>客户 ID</span><b>{{ selectedCustomer?.id }}</b></div><div class="detail-line"><span>渠道</span><b>{{ current.channel }}</b></div><div class="detail-line"><span>数据来源</span><b>AI 生成样例</b></div></div></section>
+            <button class="button button-secondary back-chat" @click="pane = 'chat'">← 返回会话</button>
+            <details open class="context-section customer-context panel"><summary>客户档案</summary><div class="section-title-row"><span class="mode-chip small">{{ tierNames[selectedCustomer?.tier] || selectedCustomer?.tier }}</span></div><div class="customer-summary"><div class="avatar avatar-demo">{{ current.scenarioId.slice(-1) }}</div><div><div class="customer-name">{{ current.company }}</div><div class="customer-company">联系人 {{ selectedContact?.display_name }}</div></div></div><div class="detail-list"><div class="detail-line"><span>客户 ID</span><b>{{ selectedCustomer?.id }}</b></div><div class="detail-line"><span>渠道</span><b>{{ current.channel === 'web' ? '官网' : '企业微信' }}</b></div></div></details>
             <section class="context-section panel" v-if="current.ownerMode !== 'human'">
               <h2>会话摘要 · {{ intents[current.intent] || '待确认' }}</h2>
               <p v-if="current.lowConfidence" class="draft-alert">模型意图置信度低，请人工复核。</p>
@@ -971,57 +1130,57 @@ refreshBackendState()
               <p>{{ [current.entities?.product_id, current.entities?.color_code, current.entities?.order_id].filter(Boolean).join(' · ') }}</p>
               <p v-if="current.status !== 'closed'">{{ nextSteps[current.intent] || nextSteps.other }}</p>
             </section>
-            <section class="context-section order-context panel"><div class="section-title-row"><div><h2>关联订单</h2><span class="subtle-text">来自同一演示数据批次</span></div></div><template v-if="relatedOrder"><div class="order-number"><strong>{{ relatedOrder.id }}</strong></div><div class="fabric-preview"><div class="fabric-swatch"></div><div class="fabric-copy"><strong>{{ relatedProduct?.name }} · {{ relatedProduct?.id }}</strong><span>色号 {{ relatedOrder.color_code }}<br />数量 {{ relatedOrder.quantity_m }} 米</span></div></div><div class="progress-block"><div class="progress-head"><span>模拟订单节点</span><strong>{{ relatedOrder.stage }}</strong></div><div class="delivery-foot"><span>预计日期仅作模拟参考</span><strong>{{ relatedOrder.estimated_date || '未确认' }}</strong></div></div></template><p v-else class="empty-note">当前会话没有可授权关联的订单。</p></section>
-            <section class="context-section stock-context panel"><div class="section-title-row"><h2>可用库存</h2><span class="subtle-text">按需读取</span></div><p v-if="latestTrace?.loading">正在读取库存记录…</p><p v-else-if="latestTrace?.error">{{ latestTrace.error }}</p><p v-else-if="!latestTrace?.stock">本轮没有成功的库存查询。不会预先查询。</p><div v-else class="stock-mini"><strong>{{ latestTrace?.stock.available_quantity }} 米</strong><span>更新时间 {{ timeLabel(latestTrace?.stock.updated_at) }}</span></div><div class="context-footnote">库存接口结果只包含可用数量和更新时间。</div></section>
-            <section class="context-section knowledge-context panel">
-              <div class="section-title-row"><h2>本轮知识依据</h2><span class="subtle-text">执行时版本</span></div>
+            <details v-if="relatedOrder" open class="context-section order-context panel"><summary>关联订单{{ suggestedOrder?.previous ? ' · 来自前文' : '' }}</summary><div class="order-number"><strong>{{ relatedOrder.id }}</strong></div><div class="fabric-preview"><div class="fabric-swatch"></div><div class="fabric-copy"><strong>{{ relatedProduct?.name }} · {{ relatedProduct?.id }}</strong><span>色号 {{ relatedOrder.color_code }}<br />数量 {{ relatedOrder.quantity_m }} 米</span></div></div><div class="progress-block"><div class="progress-head"><span>订单节点</span><strong>{{ relatedOrder.stage }}</strong></div><div class="delivery-foot"><span>预计交付日期</span><strong>{{ relatedOrder.estimated_date || '未确认' }}</strong></div></div></details>
+            <section v-if="latestTrace?.stock" class="context-section stock-context panel"><div class="section-title-row"><h2>可用库存</h2><span class="subtle-text">按需读取</span></div><div class="stock-mini"><strong>{{ latestTrace?.stock.available_quantity }} 米</strong><span>更新时间 {{ timeLabel(latestTrace?.stock.updated_at) }}</span></div></section>
+            <details v-if="latestKnowledge.length || latestTrace?.loading || latestTrace?.error" open class="context-section knowledge-context panel">
+              <summary>本轮知识依据 · {{ latestKnowledge.length }}</summary>
               <p v-if="latestTrace?.loading" class="empty-note">正在读取记录…</p>
               <p v-else-if="latestTrace?.error" class="empty-note">{{ latestTrace.error }}</p>
               <p v-else-if="!latestKnowledge.length" class="empty-note">本轮没有可用的知识结果。</p>
               <div v-for="doc in latestKnowledge" :key="doc.label" class="knowledge-item-static">
                 <strong>{{ doc.label }}</strong><span>{{ doc.visibility === 'internal' ? '仅客服可见' : doc.adopted ? '草稿采用' : '查询结果' }}</span>
               </div>
-            </section>
+            </details>
           </aside>
         </section>
       </div>
 
       <div v-else class="page-content module-page">
-        <section class="page-heading"><div><div class="eyebrow"><span class="live-indicator"></span>AI 生成模拟数据 · {{ template.template_id }}</div><h1>{{ currentLabel }}</h1><p>{{ backendReady ? '当前批次已连接 FastAPI，展示数据来自隔离 Mock 批次。' : '正在读取授权数据。' }}</p></div><div class="heading-actions"><span class="mode-chip">{{ me.scope }}</span></div></section>
+
         <template v-if="activeView === 'overview'">
           <section class="metrics-grid">
-            <article class="metric-card"><div class="metric-top"><span>当前会话</span></div><div class="metric-value">{{ backendOverview?.metrics?.conversation_count ?? conversations.length }}</div><div class="metric-foot">当前隔离演示批次</div></article>
+            <article class="metric-card"><div class="metric-top">待审核回复</div><div class="metric-value">{{ reviewQueue.length }}</div><div class="metric-foot">不含待客服处理的会话</div></article>
             <article class="metric-card"><div class="metric-top"><span>待客服处理</span></div><div class="metric-value">{{ pendingConversations.length }}</div><div class="metric-foot">点击待办可进入对应会话</div></article>
-            <article class="metric-card"><div class="metric-top"><span>30 分钟内 SLA 到期</span></div><div class="metric-value">{{ ticketAnalytics?.due_soon_count || 0 }}</div><div class="metric-foot">按模拟时钟计算</div></article>
+            <article class="metric-card"><div class="metric-top"><span>30 分钟内 SLA 到期</span></div><div class="metric-value">{{ ticketAnalytics?.due_soon_count || 0 }}</div><div class="metric-foot">按批次时钟计算</div></article>
             <article class="metric-card"><div class="metric-top"><span>已逾期未解决</span></div><div class="metric-value">{{ ticketAnalytics?.overdue_count || 0 }}</div><div class="metric-foot">不含已解决或已关闭工单</div></article>
           </section>
           <section class="panel module-card">
-            <div class="panel-header"><div><h2>待处理会话</h2><span class="subtle-text">当前授权范围内等待人工处理的会话</span></div></div>
-            <div v-if="pendingConversations.length" class="module-list">
-              <button v-for="item in pendingConversations" :key="item.id" class="module-row" @click="openQueueItem(item)">
-                <span class="scenario-pill">{{ item.id }}</span><span>{{ item.preview }}</span><span class="status-chip warning">{{ conversationQueueStatus(item) }}</span>
+            <div class="panel-header"><div><h2>待处理会话</h2><span class="subtle-text">等待人工处理或审核回复的会话</span></div></div>
+            <div v-if="pendingConversations.length || reviewQueue.length" class="module-list">
+              <button v-for="item in [...pendingConversations, ...reviewQueue]" :key="item.id" class="module-row" @click="openQueueItem(item)">
+                <span class="scenario-pill">{{ item.company }}</span><span>{{ item.preview }}</span><span class="status-chip warning">{{ item.replyDraft ? '待审核回复' : conversationQueueStatus(item) }}</span>
               </button>
             </div><p v-else class="empty-note">当前没有待客服处理会话。</p>
           </section>
           <section class="panel module-card">
-            <div class="panel-header"><div><h2>临近或已超时工单</h2><span class="subtle-text">只列当前批次的正式工单，旧历史示例不计入</span></div></div>
+            <div class="panel-header"><div><h2>临近或已超时工单</h2><span class="subtle-text">截至 {{ formatDate(template.clock_now) }} · 演示时钟</span></div></div>
             <div v-if="openSlaTickets.length" class="module-list">
               <button v-for="ticket in openSlaTickets" :key="ticket.ticket_id || ticket.id" class="module-row" @click="openSlaTicket(ticket)">
                 <span class="scenario-pill">{{ ticket.ticket_id || ticket.id }}</span><span>{{ ticket.title }} · {{ ticketStatus(ticket.status) }}</span>
-                <span class="status-chip" :class="Date.parse(ticket.sla_due_at) < Date.parse(template.clock_now) ? 'warning' : 'info'">{{ Date.parse(ticket.sla_due_at) < Date.parse(template.clock_now) ? '已超时' : '即将到期' }} · {{ formatDate(ticket.sla_due_at) }}</span>
+                <span class="status-chip" :class="Date.parse(ticket.sla_due_at) < Date.parse(template.clock_now) ? 'warning' : 'info'">{{ slaText(ticket, template.clock_now) }} · {{ formatDate(ticket.sla_due_at) }}</span>
               </button>
             </div><p v-else class="empty-note">暂无临近或已超时的正式工单。</p>
           </section>
-          <section class="panel module-card">
-            <div class="panel-header"><div><h2>演示路径</h2><span class="subtle-text">固定合成数据，可从列表进入会话继续操作</span></div></div>
-            <div class="module-list"><button v-for="item in conversations" :key="item.id" class="module-row" @click="openQueueItem(item)">
-              <span class="scenario-pill">{{ item.scenarioId }}</span><span>{{ item.preview }}</span><span class="status-chip" :class="item.route === 'review' ? 'warning' : 'success'">{{ conversationQueueStatus(item) }}</span>
-            </button></div>
-          </section>
+
+
+
+
+
+
         </template>
         <template v-else-if="activeView === 'tickets'">
-          <details v-if="notices.length" class="panel module-card">
-            <summary>工单提醒 · {{ unreadNotices }} 条未读 · 展示最近 {{ notices.length }} 条（未读优先）</summary>
+          <details ref="noticePanel" v-if="notices.length" class="panel module-card">
+            <summary>工单提醒 · {{ unreadNotices }} 条未读</summary>
             <p class="subtle-text">确认只记录本人已查看，工单状态和 SLA 保持不变。</p>
             <div v-for="notice in notices" :key="notice.id" class="module-row">
               <button class="text-button primary" @click="focusTicket(notice.ticket_id)">{{ notice.title || notice.ticket_id }}</button>
@@ -1029,77 +1188,166 @@ refreshBackendState()
               <span v-if="notice.acknowledged" class="subtle-text">已查看</span>
               <button v-else class="button button-secondary" :disabled="pendingNotices.has(notice.id)" @click="acknowledgeNotice(notice)">{{ pendingNotices.has(notice.id) ? '确认中…' : '确认已查看' }}</button>
             </div>
-          </details><section class="panel module-card"><div class="panel-header"><div><h2>工单列表</h2><span class="subtle-text">{{ isAgent || isManager ? '正式工单只在客服确认后创建' : '只显示分派给本人的工单' }} · {{ visibleTickets.length }} 条</span></div><button class="button button-primary" v-if="isAgent && current" @click="activeView = 'inbox'; openTicketDraft()">从当前会话创建草稿</button></div><div class="list-filters"><input v-model="ticketSearch" class="module-search" type="search" aria-label="搜索工单" placeholder="搜索工单号、标题、客户或负责人" /><select v-model="ticketStatusFilter" aria-label="按工单状态筛选"><option value="all">全部状态</option><option value="pending">待处理</option><option value="assigned">已分派</option><option value="in_progress">处理中</option><option value="awaiting_customer">等待客户</option><option value="resolved">已解决</option><option value="closed">已关闭</option></select>
+          </details><section class="panel module-card"><div class="panel-header"><div><h2>工单列表</h2><span class="subtle-text">{{ isAgent || isManager ? '正式工单只在客服确认后创建' : '只显示分派给本人的工单' }} · {{ visibleTickets.length }} 条</span></div><button class="button button-primary" v-if="isAgent && current && current.customerId && current.status !== 'closed' && current.ticketDraft?.status !== 'confirmed'" @click="pane = 'chat'; activeView = 'inbox'; openTicketDraft()">{{ current.ticketDraft ? '编辑草稿' : '新建工单' }} · {{ current.company }}</button></div><div class="view-tabs" aria-label="工单状态">
+              <button v-for="state in ticketStates" :key="state" :aria-pressed="ticketStatusFilter === state" @click="ticketStatusFilter = state">{{ state === 'all' ? '全部' : ticketStatus(state) }}</button>
+            </div>
+            <div class="list-filters"><input v-model="ticketSearch" class="module-search" type="search" aria-label="搜索工单" placeholder="搜索工单号、标题、客户或负责人" />
             <select v-model="extraTickets.priority" aria-label="工单优先级"><option value="">全部优先级</option><option v-for="(name,key) in priorities" :key="key" :value="key">{{ name }}</option></select>
+            <button class="button button-secondary" :aria-expanded="moreFilters" @click="moreFilters = !moreFilters">{{ moreFilters ? '收起筛选' : '更多筛选' }}{{ extraTickets.owner || extraTickets.intent || extraTickets.from || extraTickets.to ? ' · 已选' : '' }}</button>
+            <button class="text-button" @click="focusTicket('')">重置</button>
+          </div>
+          <div v-show="moreFilters" class="list-filters">
             <select v-model="extraTickets.intent" aria-label="工单问题类型"><option value="">全部问题</option><option value="unclassified">未分类</option><option v-for="(name,key) in intents" :key="key" :value="key">{{ name }}</option></select>
             <select v-model="extraTickets.owner" aria-label="工单负责人"><option value="">全部负责人</option><option value="unassigned">未分派</option><option v-for="id in ticketOwners" :key="id" :value="id">{{ ticketAssignee(id) }}</option></select>
             <label>截止日期从 <input type="date" v-model="extraTickets.from" /></label>
             <label>至 <input type="date" v-model="extraTickets.to" /></label>
-            <button class="button button-secondary" @click="focusTicket('')">清空筛选</button>
-          </div><div class="ticket-table ticket-table-wide"><div class="ticket-row ticket-head"><span>工单</span><span>客户</span><span>负责人</span><span>状态</span><span>来源</span><span>操作</span></div><div v-for="ticket in visibleTickets" :key="ticket.id" class="ticket-row"><span><b>{{ ticket.id }}</b><button class="text-button primary" @click="showTicketDetails(ticket)">{{ focusedTicket?.id === ticket.id ? '收起详情' : '查看详情' }}</button><button v-if="['resolved','closed'].includes(ticket.status)" class="text-button primary" @click="openCandidate(ticket)">提交知识候选</button><small>{{ ticket.title }}</small><small>{{ intents[ticket.intent] || '未分类' }} · {{ ticket.priority }} · {{ formatDate(ticket.sla_due_at) }} 截止</small><small v-if="ticket.description">{{ ticket.description }}</small></span><span>{{ template.customers.find((item) => item.id === ticket.customer_id)?.name || ticket.customer_id }}</span><span>{{ ticketAssignee(ticket.assigned_to || ticket.assignee_id) }}</span><span><span class="status-chip" :class="ticket.status === 'closed' || ticket.status === 'resolved' ? 'success' : 'warning'">{{ ticketStatus(ticket.status) }}</span></span><span>AI 生成 / Mock</span><span><button v-if="!isAgent && !isManager && ticket.status === 'assigned'" class="text-button primary" @click="processTicket(ticket, 'accept')">接受工单</button><button v-else-if="isAgent && ticket.status === 'in_progress'" class="text-button primary" @click="processTicket(ticket, 'request_confirmation')">请客户确认</button><button v-else-if="isAgent && ticket.status === 'awaiting_customer'" class="text-button primary" @click="processTicket(ticket, 'customer_confirm')">客户确认</button><button v-if="isAgent && ticket.status === 'awaiting_customer'" class="text-button warning" @click="processTicket(ticket, 'customer_object')">客户异议</button><button v-else-if="!isManager && ticket.status === 'in_progress'" class="text-button primary" @click="processTicket(ticket, 'resolve')">标记解决</button><button v-else-if="isAgent && ticket.status === 'resolved'" class="text-button primary" @click="processTicket(ticket, 'close')">关闭工单</button><button v-else-if="ticket.status === 'pending' && isAgent" class="text-button primary" @click="openAssign(ticket)">分派</button><span v-else class="subtle-text">—</span></span></div><div v-if="visibleTickets.length === 0" class="empty-note">没有匹配的工单，请更换搜索词或状态筛选。</div></div><section v-if="focusedTicket" class="ticket-detail"><div class="panel-header"><div><h2>{{ focusedTicket.title || focusedTicket.ticket_id }}</h2><span class="subtle-text">{{ focusedTicket.ticket_id || focusedTicket.id }} · {{ ticketStatus(focusedTicket.status) }} · {{ focusedTicket.priority }} 优先级</span></div><button class="icon-action" @click="focusedTicket = null">关闭详情</button></div><p>{{ focusedTicket.description || '没有补充描述。' }}</p><div class="ticket-detail-meta"><span>客户原话 {{ focusedTicket.customer_text || '未记录' }}</span><span>关联订单 {{ focusedTicket.order_id || '无' }}</span><span>SLA 截止 {{ formatDate(focusedTicket.sla_due_at) }}</span></div><form v-if="isAgent" class="ticket-priority-form" @submit.prevent="saveTicketPriority"><label>人工调整优先级<select v-model="ticketPriorityEdit"><option value="low">低</option><option value="normal">普通</option><option value="high">高</option><option value="urgent">紧急</option></select></label><button class="button button-secondary" :disabled="focusedTicket.priority === ticketPriorityEdit">保存优先级</button><small>已有 SLA 截止时间保持不变，变更写入工单事件。</small></form><h3>处理记录</h3><ol class="ticket-timeline"><li v-for="event in focusedTicket.events || []" :key="event.event_id"><strong>{{ event.event_type }}</strong><span>{{ formatDate(event.created_at) }} · {{ event.actor_role }}</span><p v-if="event.note">{{ event.note }}</p></li></ol><p v-if="!focusedTicket.events?.length" class="empty-note">暂无工单事件。</p><h3>内部附件</h3><ul class="ticket-attachments"><li v-for="attachment in focusedTicket.attachments || []" :key="attachment.attachment_id"><a :href="attachment.download_url">{{ attachment.filename }}</a><small>{{ Math.max(1, Math.ceil(attachment.size_bytes / 1024)) }} KB · {{ formatDate(attachment.created_at) }}</small></li></ul><p v-if="!focusedTicket.attachments?.length" class="empty-note">暂无附件。</p><label v-if="can('ticket:process') && focusedTicket.status !== 'closed'" class="ticket-attachment-upload">上传内部附件（单个不超过 10 MB）<input type="file" accept=".pdf,.png,.jpg,.jpeg,.webp,.docx,.xlsx,.csv,.txt" :disabled="ticketAttachmentBusy" @change="uploadTicketAttachment" /></label><form v-if="can('ticket:process') && focusedTicket.status !== 'closed'" class="ticket-note-form" @submit.prevent="saveTicketNote"><textarea v-model="ticketNote" rows="3" maxlength="5000" placeholder="补充内部处理记录"></textarea><button class="button button-primary" :disabled="ticketNoteBusy || !ticketNote.trim()">{{ ticketNoteBusy ? '保存中…' : '保存处理记录' }}</button></form></section></section></template>
+
+          </div><div class="ticket-table ticket-table-wide"><div class="ticket-row ticket-head"><span>工单</span><span>客户</span><span>负责人</span><span>状态</span><span :title="'批次时钟 ' + formatDate(template.clock_now)">SLA 截止</span><span>操作</span></div><div v-for="ticket in visibleTickets" :key="ticket.id" class="ticket-row"><span><button class="text-button primary ticket-link" :title="ticket.title" :disabled="ticketDetailBusy" @click="showTicketDetails(ticket)">{{ ticket.title || ticket.id }}</button>
+              <small>{{ ticket.id }} · {{ priorities[ticket.priority] || ticket.priority }} · {{ intents[ticket.intent] || '未分类' }}</small>
+              <small>{{ ticket.source_type === 'created' ? '会话建单' : '历史工单' }}</small><button v-if="['resolved','closed'].includes(ticket.status)" class="text-button primary" @click="openCandidate(ticket)">存入知识库</button></span><span>{{ template.customers.find((item) => item.id === ticket.customer_id)?.name || ticket.customer_id }}</span><span>{{ ticketAssignee(ticket.assigned_to || ticket.assignee_id) }}</span><span><span class="status-chip" :class="ticket.status === 'closed' || ticket.status === 'resolved' ? 'success' : 'warning'">{{ ticketStatus(ticket.status) }}</span></span><span :class="{ 'sla-late': !['closed','resolved'].includes(ticket.status) && Date.parse(ticket.sla_due_at) < Date.parse(template.clock_now) }">{{ formatDate(ticket.sla_due_at) || '—' }}<small class="sla-remaining">{{ slaText(ticket, template.clock_now) }}</small></span><span><button v-if="!isAgent && !isManager && ticket.status === 'assigned'" class="text-button primary" @click="processTicket(ticket, 'accept')">接受工单</button><button v-else-if="isAgent && ticket.status === 'in_progress'" class="text-button primary" @click="processTicket(ticket, 'request_confirmation')">请客户确认</button><button v-else-if="isAgent && ticket.status === 'awaiting_customer'" class="text-button primary" @click="processTicket(ticket, 'customer_confirm')">客户确认</button><button v-if="isAgent && ticket.status === 'awaiting_customer'" class="text-button warning" @click="processTicket(ticket, 'customer_object')">客户异议</button><button v-else-if="!isManager && ticket.status === 'in_progress'" class="text-button primary" @click="processTicket(ticket, 'resolve')">标记解决</button><button v-else-if="isAgent && ticket.status === 'resolved'" class="text-button primary" @click="processTicket(ticket, 'close')">关闭工单</button><button v-else-if="ticket.status === 'pending' && isAgent" class="text-button primary" @click="openAssign(ticket)">分派</button><span v-else class="subtle-text">—</span></span></div><div v-if="visibleTickets.length === 0" class="empty-note">没有匹配的工单，请更换搜索词或状态筛选。</div></div>
+          <dialog v-if="focusedTicket" ref="ticketDrawer" class="ticket-detail ticket-drawer" aria-label="工单详情" @cancel="focusedTicket = null" @click.self="focusedTicket = null"><div><div class="panel-header"><div><h2>{{ focusedTicket.title || focusedTicket.ticket_id }}</h2><span class="subtle-text">{{ focusedTicket.ticket_id || focusedTicket.id }} · {{ ticketStatus(focusedTicket.status) }} · {{ priorities[focusedTicket.priority] }}优先级</span></div><button class="icon-action" @click="focusedTicket = null">关闭详情</button></div><p>{{ focusedTicket.description || '没有补充描述。' }}</p><div class="ticket-detail-meta"><span>客户原话 {{ focusedTicket.customer_text || '未记录' }}</span><span>关联订单 {{ focusedTicket.order_id || '无' }}</span><span>SLA 截止 {{ formatDate(focusedTicket.sla_due_at) }} {{ slaText(focusedTicket, template.clock_now) }}</span></div><form v-if="isAgent" class="ticket-priority-form" @submit.prevent="saveTicketPriority"><label>人工调整优先级<select v-model="ticketPriorityEdit"><option value="low">低</option><option value="normal">普通</option><option value="high">高</option><option value="urgent">紧急</option></select></label><button class="button button-secondary" :disabled="focusedTicket.priority === ticketPriorityEdit">保存优先级</button><small>已有 SLA 截止时间保持不变，变更写入工单事件。</small></form><h3>处理记录</h3><ol class="ticket-timeline"><li v-for="event in focusedTicket.events || []" :key="event.event_id"><strong>{{ eventLabels[event.event_type] || event.event_type }}</strong><span>{{ formatDate(event.created_at) }} · {{ roles[event.actor_role] || event.actor_role }}</span><p v-if="event.note">{{ event.note }}</p></li></ol><p v-if="!focusedTicket.events?.length" class="empty-note">暂无工单事件。</p><h3>内部附件</h3><ul class="ticket-attachments"><li v-for="attachment in focusedTicket.attachments || []" :key="attachment.attachment_id"><a :href="attachment.download_url">{{ attachment.filename }}</a><small>{{ Math.max(1, Math.ceil(attachment.size_bytes / 1024)) }} KB · {{ formatDate(attachment.created_at) }}</small></li></ul><p v-if="!focusedTicket.attachments?.length" class="empty-note">暂无附件。</p><label v-if="can('ticket:process') && focusedTicket.status !== 'closed'" class="ticket-attachment-upload">上传内部附件（单个不超过 10 MB）<input type="file" accept=".pdf,.png,.jpg,.jpeg,.webp,.docx,.xlsx,.csv,.txt" :disabled="ticketAttachmentBusy" @change="uploadTicketAttachment" /></label><form v-if="can('ticket:process') && focusedTicket.status !== 'closed'" class="ticket-note-form drawer-actions" @submit.prevent="saveTicketNote"><textarea v-model="ticketNote" rows="3" maxlength="5000" placeholder="补充内部处理记录"></textarea><button class="button button-primary" :disabled="ticketNoteBusy || !ticketNote.trim()">{{ ticketNoteBusy ? '保存中…' : '保存处理记录' }}</button></form>
+              <div v-if="showToast" role="status" class="drawer-status">{{ toastText }}</div>
+            </div></dialog></section></template>
         <template v-else-if="activeView === 'knowledge'">
-          <div v-if="can('knowledge:publish')" class="panel module-card">
-            <button class="button button-primary" @click="knowledgeEditor = { mode: 'create' }">新建知识草稿</button>
-            <KnowledgeEditor v-if="knowledgeEditor" :batch-id="me.batch_id" :clock="template.clock_now"
-              v-bind="knowledgeEditor" @saved="knowledgeSaved" @close="knowledgeEditor = null" />
-          </div>
-          <KnowledgeHistory v-if="backendReady" :batch-id="me.batch_id" :documents="template.knowledge"
-            :key="template.knowledge.map(d => d.id + d.version).join()" @open="openReferencedConversation" />
-          <KnowledgeImport v-if="can('knowledge:publish')" :batch-id="me.batch_id" :documents="template.knowledge"
-            :drafts="knowledgeDrafts" @saved="savedDrafts" />
-          <KnowledgeSearch v-if="can('conversation:read') && backendReady" :batch-id="me.batch_id"
-            :conversations="conversations" :current-id="current?.messageId" :documents="template.knowledge" />
-          <section v-if="knowledgeDrafts.length" class="panel module-card">
-            <div class="panel-header"><h2>待发布知识</h2></div>
-            <div class="knowledge-grid">
-              <article v-for="doc in knowledgeDrafts" :key="doc.id + '@' + doc.version" class="knowledge-card">
-                <span class="scenario-pill">{{ doc.id }}@{{ doc.version }}</span>
-                <h3>{{ doc.title }}</h3><p tabindex="0">{{ doc.body }}</p>
-                <div>
-                  <small>{{ doc.source_ticket_id ? '工单经验 · ' + doc.source_ticket_id : doc.imported ? '文件导入' : '模拟知识' }} · {{ doc.visibility === 'internal' ? '内部草稿' : '公开草稿' }}</small>
-                  <button v-if="doc.source_type === 'manual'" class="text-button primary" @click="knowledgeEditor = { mode: 'edit', source: doc }">编辑草稿</button>
-                  <button class="button button-secondary" @click="knowledgeEditor = { mode: 'publish', source: doc }">审核发布</button>
-                </div>
-              </article>
-            </div>
+          <KnowledgeEditor v-if="knowledgeEditor" :batch-id="me.batch_id" :clock="template.clock_now"
+            v-bind="knowledgeEditor" @saved="knowledgeSaved" @close="knowledgeEditor = null" />
+          <KnowledgeBulk v-if="singleDelete && knowledgeDetail" :documents="[knowledgeDetail]" :batch-id="me.batch_id"
+            fixed="delete" @close="singleDelete = false" @saved="bulkSaved" />
+          <KnowledgeDocumentDetail v-if="knowledgeDetail" @delete="singleDelete = true" :key="knowledgeDetail.document_id + knowledgeDetail.row_version"
+            :document="knowledgeDetail" :editable="can('knowledge:publish')" @close="closeKnowledgeDetail"
+            @edit="doc => knowledgeEditor = { mode: 'edit', source: doc }" />
+          <section v-else-if="route.query.document" class="panel module-card">
+            <p>文档不存在或当前账号无权查看。</p><button class="text-button" @click="closeKnowledgeDetail">返回列表</button>
           </section>
-          <section class="panel module-card">
-            <div class="panel-header">
-              <div><h2>已发布知识</h2><span class="subtle-text">只显示当前有效且有权限查看的版本</span></div>
-              <input v-model="knowledgeSearch" class="module-search" type="search" aria-label="搜索知识" placeholder="搜索标题或内容" />
+          <template v-else>
+          <nav v-if="can('conversation:read')" class="kb-tabs" aria-label="知识库导航">
+            <button :aria-pressed="!trialOpen" @click="trialOpen = false; trashOpen = false">文档管理 <small>{{ filteringKnowledge ? knowledgeFiles.length + ' / ' : '' }}{{ catalog.length }} 篇</small></button>
+            <button :aria-pressed="trialOpen" @click="trialOpen = true; trashOpen = false; clearSelection()">命中测试</button>
+          </nav>
+          <KnowledgeSearch v-if="can('conversation:read') && backendReady && trialOpen" :batch-id="me.batch_id"
+            :conversations="conversations" :documents="template.knowledge" />
+          <KnowledgeTrash v-if="trashOpen && can('knowledge:publish')" :batch-id="me.batch_id"
+            @close="trashOpen = false" @saved="bulkSaved" />
+          <section v-show="!trialOpen && !trashOpen" class="panel module-card kb-library">
+            <header class="kb-actions kb-doc-actions">
+              <h2 v-if="!can('conversation:read')">文档管理 · {{ catalog.length }} 篇</h2>
+              <template v-if="can('knowledge:publish')">
+                <button class="text-button" @click="clearSelection(); trashOpen = true">回收站</button>
+                <button class="button button-secondary" @click="knowledgeEditor = { mode: 'create' }">新建知识</button>
+                <button class="button button-primary" :aria-expanded="uploadOpen" @click="uploadOpen = !uploadOpen">{{ uploadOpen ? '收起上传' : '上传文件' }}</button>
+              </template>
+            </header>
+            <KnowledgeImport v-if="can('knowledge:publish')" v-show="uploadOpen" :batch-id="me.batch_id" @saved="importedFiles" />
+            <KnowledgeJobs v-if="can('knowledge:publish')" :key="jobRefresh" @refresh="reloadKnowledge().catch(e => toast(e.message))" />
+            <div class="knowledge-list-tools">
+              <input v-model="knowledgeSearch" class="module-search" type="search" aria-label="搜索知识" placeholder="搜索文档、正文、标签或创建者" />
+              <select v-model="statusFilter" aria-label="索引状态"><option value="">全部索引状态</option>
+                <option v-for="(label, key) in indexLabels" :key="key" :value="key">{{ label }}</option></select>
+              <select v-model="scopeFilter" aria-label="可见范围"><option value="">全部可见范围</option><option value="public">对客可见</option><option value="internal">仅内部</option></select>
+              <select v-model="modelFilter" aria-label="适用型号"><option value="">全部型号</option><option v-for="model in models" :key="model">{{ model }}</option></select>
+              <button class="text-button" @click="knowledgeSearch = statusFilter = scopeFilter = modelFilter = ''">重置</button>
             </div>
-            <div class="knowledge-grid">
-              <article v-for="doc in publishedKnowledge" :key="doc.id + '@' + doc.version" class="knowledge-card">
-                <div><span class="scenario-pill">{{ doc.id }}@{{ doc.version }}</span><span class="status-chip success">已发布</span></div>
-                <h3>{{ doc.title }}</h3>
-                <p tabindex="0">{{ doc.body }}</p>
-                <div class="knowledge-card-actions"><small>{{ doc.visibility === 'internal' ? '内部可见' : '公开知识' }} · {{ doc.source_ticket_id ? '工单经验 · ' + doc.source_ticket_id : doc.imported ? '文件导入' : '模拟知识' }}</small><button v-if="isManager" class="text-button primary" @click="knowledgeEditor = { mode: 'revise', source: doc }">新建版本</button>
-                <button v-if="isManager" class="button button-secondary" @click="knowledgeEditor = { mode: 'disable', source: doc }">停用版本</button></div>
-              </article>
+            <div v-if="can('knowledge:publish') && selectedDocs.length" class="kb-selection">
+              <strong aria-live="polite">已选 {{ selectedDocs.length }} 篇</strong>
+              <button class="text-button" @click="clearSelection">取消选择</button>
+              <button class="button button-primary" @click="bulkOpen = true">批量设置</button>
+              <KnowledgeBulk v-if="bulkOpen" :documents="selectedDocs" :batch-id="me.batch_id"
+                @close="bulkOpen = false" @saved="bulkSaved" />
             </div>
-            <p v-if="backendReady && !publishedKnowledge.length" class="empty-note">没有符合条件的已发布知识。</p>
+            <div class="knowledge-table-wrap">
+              <table class="knowledge-table">
+                <thead><tr><th v-if="can('knowledge:publish')" class="kb-check">
+                  <input type="checkbox" aria-label="全选本页" title="全选本页" :disabled="!pageIds.length"
+                    :checked="pageChosen > 0 && pageChosen === pageIds.length"
+                    :indeterminate="pageChosen > 0 && pageChosen < pageIds.length" @change="toggleKnowledgePage($event.target.checked)" />
+                </th><th>文档名称</th><th>标签</th><th>状态</th><th>适用范围</th><th>分段</th><th>索引状态</th><th>更新时间</th></tr></thead>
+                <tbody><tr v-for="doc in knowledgePageItems" :key="doc.document_id" tabindex="0" @click="openKnowledgeDetail(doc)" @keydown.enter.self="openKnowledgeDetail(doc)" @keydown.space.self.prevent="openKnowledgeDetail(doc)">
+                  <td v-if="can('knowledge:publish')" class="kb-check" @click.stop>
+                    <input v-model="chosenDocs" type="checkbox" :value="doc.document_id" :aria-label="'选择 ' + doc.title" />
+                  </td>
+                  <td class="kb-name"><button class="knowledge-file-link" @click.stop="openKnowledgeDetail(doc)">{{ doc.title }}</button><small>{{ documentSource(doc) }}</small></td>
+                  <td><span v-for="tag in businessTags(doc)" :key="tag" class="knowledge-tag">{{ tag }}</span><span v-if="!businessTags(doc).length" class="subtle-text">—</span></td>
+              <td><span class="status-chip" :class="doc.status === 'published' ? 'success' : 'info'">{{ doc.status === 'published' ? '已启用' : doc.status === 'disabled' ? '已停用' : ['queued','running'].includes(doc.index_state) ? '索引中' : '未启用' }}</span><small>{{ doc.visibility === 'internal' ? '仅内部' : '对客可见' }}</small></td>
+                  <td>{{ doc.product_id || '通用' }}<small>{{ doc.color_code || '不限色号' }}</small></td>
+                  <td>{{ doc.chunk_count ?? '—' }} 段</td>
+                  <td><span class="status-chip" :class="doc.index_state === 'ready' ? 'success' : ['failed','partial'].includes(doc.index_state) ? 'warning' : 'info'">{{ ({ ready: '成功', queued: '排队中', running: '处理中', partial: '部分失败', failed: '失败', pending: '待建立' })[doc.index_state] || '待建立' }}</span></td>
+                  <td :title="formatDateTime(doc.updated_at)">{{ formatDateTime(doc.updated_at).slice(0, 16) }}</td>
+                </tr></tbody>
+              </table>
+              <p v-if="backendReady && !knowledgeFiles.length" class="empty-note">没有匹配的文档。</p>
+            </div>
+            <footer class="knowledge-pagination">
+              <span>共 {{ knowledgeFiles.length }} 条</span>
+              <select v-model.number="knowledgePageSize" aria-label="每页条数"><option v-for="n in [10,20,50]" :key="n" :value="n">{{ n }} 条/页</option></select>
+              <button :disabled="knowledgePage <= 1" @click="knowledgePage--">上一页</button>
+              <span>第 {{ knowledgePage }} / {{ knowledgePageCount }} 页</span>
+              <button :disabled="knowledgePage >= knowledgePageCount" @click="knowledgePage++">下一页</button>
+            </footer>
           </section>
+          </template>
         </template>
-        <template v-else-if="activeView === 'customers'"><section class="panel module-card"><div class="panel-header"><div><h2>客户档案</h2><span class="subtle-text">当前授权范围 · {{ visibleCustomers.length }} 家模拟客户</span></div><input v-model="customerSearch" class="module-search" type="search" aria-label="搜索客户" placeholder="搜索客户名称或编号" /></div><div class="customer-grid"><article v-for="customer in visibleCustomers" :key="customer.id" class="customer-card"><div class="customer-card-head"><div class="avatar avatar-demo">{{ customer.id.slice(-1) }}</div><div><strong>{{ customer.name }}</strong><span>{{ customer.id }} · {{ customer.tier }}</span></div></div><div class="customer-facts"><span>会话 {{ conversations.filter((item) => item.customerId === customer.id).length }}</span><span>工单 {{ allTickets.filter((item) => item.customer_id === customer.id).length }}</span></div><div v-if="conversations.some((item) => item.customerId === customer.id)" class="customer-linked-list"><strong>最近会话</strong><button v-for="conversation in conversations.filter((item) => item.customerId === customer.id)" :key="conversation.id" class="customer-link" @click="selectConversation(conversation.id); activeView = 'inbox'"><span>{{ conversation.preview }}</span><small>{{ conversationQueueStatus(conversation) }} · {{ timeLabel(conversation.time) }}</small></button></div><div class="customer-card-foot">关联模拟订单 {{ template.orders.filter((order) => order.customer_id === customer.id).length }} 条</div><button class="button button-secondary" @click="openCustomerProfile(customer.id)">打开客户 360</button></article><p v-if="visibleCustomers.length === 0" class="empty-note">没有匹配的客户。</p></div></section><section v-if="focusedCustomer" class="panel module-card customer-profile"><div class="panel-header"><div><h2>{{ focusedCustomer.name }} · 客户 360</h2><span class="subtle-text">{{ focusedCustomer.id }} · {{ focusedCustomer.tier }} · 合成演示资料</span></div><button class="icon-action" @click="focusedCustomerId = ''; customerProfile = null">收起档案</button></div><div class="customer-insights"><article><span>授权会话</span><strong>{{ customerProfile?.service_summary?.conversation_count ?? 0 }}</strong></article><article><span>重复咨询</span><strong>{{ customerProfile?.service_summary?.repeat_consultation_count ?? 0 }}</strong></article><article><span>关联订单</span><strong>{{ customerProfile?.service_summary?.order_count ?? 0 }}</strong></article><article><span>订单数量合计</span><strong>{{ customerProfile?.service_summary?.order_quantity_m ?? 0 }} 米</strong></article><article><span>未解决工单</span><strong>{{ customerProfile?.service_summary?.open_ticket_count ?? 0 }}</strong></article><article><span>逾期工单</span><strong>{{ customerProfile?.service_summary?.overdue_ticket_count ?? 0 }}</strong></article></div><section class="customer-issue-summary"><h3>客户问题分布</h3><span v-for="item in customerProfile?.service_summary?.issue_counts || []" :key="item.intent">{{ item.intent }} · {{ item.count }}</span><span v-if="!customerProfile?.service_summary?.issue_counts?.length" class="subtle-text">当前授权会话没有 AI 意图记录。</span></section><section class="customer-feedback"><div><h3>客户满意度</h3><strong>{{ customerProfile?.service_summary?.satisfaction_average == null ? '—' : `${customerProfile.service_summary.satisfaction_average} / 5` }}</strong><small>{{ customerProfile?.service_summary?.satisfaction_count || 0 }} 条已登记反馈</small></div><form v-if="isAgent" @submit.prevent="saveCustomerFeedback"><select v-model="customerFeedbackConversationId" aria-label="选择已结束会话"><option value="">选择已结束会话</option><option v-for="conversation in feedbackEligibleConversations" :key="conversation.conversation_id" :value="conversation.conversation_id">{{ conversation.conversation_id }} · {{ formatDate(conversation.last_message_at) }}</option></select><select v-model.number="customerFeedbackRating" aria-label="客户满意度评分"><option :value="5">5 · 很满意</option><option :value="4">4 · 满意</option><option :value="3">3 · 一般</option><option :value="2">2 · 不满意</option><option :value="1">1 · 很不满意</option></select><textarea v-model="customerFeedbackQuote" rows="2" maxlength="1000" placeholder="记录客户明确表达的评价原话"></textarea><button class="button button-secondary" :disabled="customerFeedbackBusy || !customerFeedbackConversationId || customerFeedbackQuote.trim().length < 3">{{ customerFeedbackBusy ? '保存中…' : '保存客户评价' }}</button></form><ol class="ticket-timeline"><li v-for="item in customerProfile?.feedbacks || []" :key="item.conversation_id"><strong>{{ item.rating }} / 5 · {{ item.conversation_id }}</strong><span>{{ formatDate(item.updated_at) }}</span><p>{{ item.customer_quote }}</p></li></ol></section><p class="module-disclaimer">只统计客服记录的客户明确反馈。演示订单无成交金额，风险评分也尚无核准规则，因此不显示估算值。</p><div class="customer-profile-grid"><section><h3>服务标签</h3><input v-model="customerTagsInput" class="module-search" aria-label="客户服务标签" placeholder="逗号分隔，例如重点客户、关注交期" /><button v-if="can('ticket:process')" class="button button-secondary" :disabled="customerProfileBusy" @click="saveCustomerProfile()">保存标签</button><p v-for="tag in customerProfile?.service_tags || []" :key="tag"><span class="status-chip info">{{ tag }}</span></p><h3>跟进记录</h3><ol class="ticket-timeline"><li v-for="item in customerProfile?.followups || []" :key="item.followup_id"><strong>{{ item.actor_role }}</strong><span>{{ formatDate(item.created_at) }}</span><p>{{ item.content }}</p></li></ol><form v-if="can('ticket:process')" class="ticket-note-form" @submit.prevent="saveCustomerProfile(customerFollowupInput)"><textarea v-model="customerFollowupInput" rows="3" maxlength="2000" placeholder="记录本次客户跟进"></textarea><button class="button button-primary" :disabled="customerProfileBusy || !customerFollowupInput.trim()">保存跟进</button></form></section><section><h3>联系人</h3><p v-for="contact in customerContacts" :key="contact.contact_id || contact.id">{{ contact.display_name }} · {{ contact.contact_id || contact.id }}</p><p v-if="!customerContacts.length" class="empty-note">当前授权会话中没有联系人记录。</p></section><section><h3>关联订单</h3><p v-for="order in customerOrders" :key="order.order_id || order.id">{{ order.order_id || order.id }} · {{ order.product_name || order.product_id }} · {{ order.color_code }} · {{ order.stage }}</p><p v-if="!customerOrders.length" class="empty-note">暂无关联订单。</p></section><section><h3>服务工单</h3><button v-for="ticket in customerTickets" :key="ticket.ticket_id || ticket.id" class="customer-link" @click="ticketSearch = ticket.ticket_id || ticket.id; ticketStatusFilter = 'all'; activeView = 'tickets'">{{ ticket.ticket_id || ticket.id }} · {{ ticket.title }} · {{ ticketStatus(ticket.status) }}</button><p v-if="!customerTickets.length" class="empty-note">暂无关联工单。</p></section><section><h3>历史会话</h3><button v-for="conversation in customerConversations" :key="conversation.conversation_id || conversation.id" class="customer-link" @click="selectConversation(conversation.conversation_id || conversation.id); activeView = 'inbox'"><span>{{ conversation.preview || conversation.conversation_id || conversation.id }}</span><small>{{ ticketStatus(conversation.status) }} · {{ formatDate(conversation.last_message_at || conversation.time) }}</small></button><p v-if="!customerConversations.length" class="empty-note">暂无授权会话。</p></section></div></section></template>
+        <template v-else-if="activeView === 'customers'">
+          <section v-if="!focusedCustomer" class="panel module-card">
+            <div class="panel-header"><h2>客户列表 · {{ customerRows.length }}</h2>
+              <input v-model="customerSearch" class="module-search" type="search" aria-label="搜索客户" placeholder="搜索客户名称或编号" />
+            </div>
+            <div class="customer-directory">
+              <div class="directory-row directory-head"><span>客户名称</span><span>等级</span><span>最近联系</span><span>会话</span><span>工单</span><span>操作</span></div>
+              <div class="directory-row" v-for="row in customerRows" :key="row.id">
+                <span><strong>{{ row.name }}</strong><small>{{ row.id }}</small></span>
+                <span>{{ tierNames[row.tier] || row.tier }}</span>
+                <button v-if="row.latest" class="text-button primary" @click="openQueueItem(row.latest)">{{ formatDate(row.latest.time) }} · 查看会话</button><span v-else>—</span>
+                <span>{{ row.count }}</span><span>{{ row.tickets }}</span>
+                <button class="button button-secondary" @click="openCustomerProfile(row.id)">客户 360</button>
+              </div>
+              <p v-if="!customerRows.length" class="empty-note">没有匹配的客户。</p>
+            </div>
+          </section>
+          <section v-else class="panel module-card customer-profile"><div class="panel-header"><div><h2>{{ focusedCustomer.name }} · 客户 360</h2><span class="subtle-text">{{ focusedCustomer.id }} · {{ tierNames[focusedCustomer.tier] || focusedCustomer.tier }}</span></div><button class="icon-action" @click="focusedCustomerId = ''; customerProfile = null">返回列表</button></div>
+            <div class="view-tabs" aria-label="客户资料分类">
+              <button v-for="tab in customerTabs" :key="tab" :aria-pressed="customerTab === tab" @click="customerTab = tab">{{ tab }}</button>
+            </div>
+            <div v-show="customerTab === '概览'">
+              <div class="customer-insights"><article><span>授权会话</span><strong>{{ customerProfile?.service_summary?.conversation_count ?? 0 }}</strong></article><article><span>重复咨询</span><strong>{{ customerProfile?.service_summary?.repeat_consultation_count ?? 0 }}</strong></article><article><span>关联订单</span><strong>{{ customerProfile?.service_summary?.order_count ?? 0 }}</strong></article><article><span>订单数量合计</span><strong>{{ customerProfile?.service_summary?.order_quantity_m ?? 0 }} 米</strong></article><article><span>未解决工单</span><strong>{{ customerProfile?.service_summary?.open_ticket_count ?? 0 }}</strong></article><article><span>逾期工单</span><strong>{{ customerProfile?.service_summary?.overdue_ticket_count ?? 0 }}</strong></article></div><section class="customer-issue-summary"><h3>客户问题分布</h3><span v-for="item in customerProfile?.service_summary?.issue_counts || []" :key="item.intent">{{ intents[item.intent] || item.intent }} · {{ item.count }}</span><span v-if="!customerProfile?.service_summary?.issue_counts?.length" class="subtle-text">当前授权会话没有 AI 意图记录。</span></section><section class="customer-feedback"><div><h3>客户满意度</h3><strong>{{ customerProfile?.service_summary?.satisfaction_average == null ? '—' : `${customerProfile.service_summary.satisfaction_average} / 5` }}</strong><small>{{ customerProfile?.service_summary?.satisfaction_count || 0 }} 条已登记反馈</small></div><form v-if="isAgent" @submit.prevent="saveCustomerFeedback"><select v-model="customerFeedbackConversationId" aria-label="选择已结束会话"><option value="">选择已结束会话</option><option v-for="conversation in feedbackEligibleConversations" :key="conversation.conversation_id" :value="conversation.conversation_id">{{ conversation.conversation_id }} · {{ formatDate(conversation.last_message_at) }}</option></select><select v-model.number="customerFeedbackRating" aria-label="客户满意度评分"><option :value="5">5 · 很满意</option><option :value="4">4 · 满意</option><option :value="3">3 · 一般</option><option :value="2">2 · 不满意</option><option :value="1">1 · 很不满意</option></select><textarea v-model="customerFeedbackQuote" rows="2" maxlength="1000" placeholder="记录客户明确表达的评价原话"></textarea><button class="button button-secondary" :disabled="customerFeedbackBusy || !customerFeedbackConversationId || customerFeedbackQuote.trim().length < 3">{{ customerFeedbackBusy ? '保存中…' : '保存客户评价' }}</button></form><ol class="ticket-timeline"><li v-for="item in customerProfile?.feedbacks || []" :key="item.conversation_id"><strong>{{ item.rating }} / 5 · {{ item.conversation_id }}</strong><span>{{ formatDate(item.updated_at) }}</span><p>{{ item.customer_quote }}</p></li></ol></section><p class="module-disclaimer">只统计客服记录的客户明确反馈。订单未记录成交金额，风险评分也尚无核准规则，因此不显示估算值。</p></div>
+            <div class="customer-profile-grid profile-content">
+              <section v-show="customerTab === '标签与跟进'"><h3>服务标签</h3><input v-model="customerTagsInput" class="module-search" aria-label="客户服务标签" placeholder="逗号分隔，例如重点客户、关注交期" /><button v-if="can('ticket:process')" class="button button-secondary" :disabled="customerProfileBusy" @click="saveCustomerProfile()">保存标签</button><p v-for="tag in customerProfile?.service_tags || []" :key="tag"><span class="status-chip info">{{ tag }}</span></p><h3>跟进记录</h3><ol class="ticket-timeline"><li v-for="item in customerProfile?.followups || []" :key="item.followup_id"><strong>{{ roles[item.actor_role] || item.actor_role }}</strong><span>{{ formatDate(item.created_at) }}</span><p>{{ item.content }}</p></li></ol><form v-if="can('ticket:process')" class="ticket-note-form" @submit.prevent="saveCustomerProfile(customerFollowupInput)"><textarea v-model="customerFollowupInput" rows="3" maxlength="2000" placeholder="记录本次客户跟进"></textarea><button class="button button-primary" :disabled="customerProfileBusy || !customerFollowupInput.trim()">保存跟进</button></form></section>
+              <section v-show="customerTab === '概览'"><h3>联系人</h3><p v-for="contact in customerContacts" :key="contact.contact_id || contact.id">{{ contact.display_name }} · {{ contact.contact_id || contact.id }}</p><p v-if="!customerContacts.length" class="empty-note">当前授权会话中没有联系人记录。</p></section>
+              <section v-show="customerTab === '订单'"><h3>关联订单</h3><p v-for="order in customerOrders" :key="order.order_id || order.id">{{ order.order_id || order.id }} · {{ order.product_name || order.product_id }} · {{ order.color_code }} · {{ order.stage }}</p><p v-if="!customerOrders.length" class="empty-note">暂无关联订单。</p></section>
+              <section v-show="customerTab === '工单'"><h3>服务工单</h3><button v-for="ticket in customerTickets" :key="ticket.ticket_id || ticket.id" class="customer-link" @click="focusTicket(ticket.ticket_id || ticket.id)">{{ ticket.ticket_id || ticket.id }} · {{ ticket.title || allTickets.find(t => t.id === ticket.ticket_id)?.title || '未命名工单' }} · {{ ticketStatus(ticket.status) }}</button><p v-if="!customerTickets.length" class="empty-note">暂无关联工单。</p></section>
+              <section v-show="customerTab === '会话'"><h3>历史会话</h3><button v-for="conversation in customerConversations" :key="conversation.conversation_id || conversation.id" class="customer-link" @click="openReferencedConversation(conversation.conversation_id || conversation.id)"><span>{{ conversation.preview || conversations.find(c => c.id === conversation.conversation_id)?.preview || conversation.conversation_id || conversation.id }}</span><small>{{ states[conversation.status] || conversation.status }} · {{ formatDate(conversation.last_message_at || conversation.time) }}</small></button><p v-if="!customerConversations.length" class="empty-note">暂无授权会话。</p></section></div></section></template>
         <template v-else-if="activeView === 'analytics'">
-          <AIDaily v-if="isManager && can('cost:read')" :costs="rollingBudget" :config="backendAIConfig" />
-          <section class="panel module-card analytics-scope"><strong>统计范围</strong><span>当前演示批次累计，不代表企业实际经营数据。</span><span v-if="backendOverview?.window">已处理 {{ backendOverview.metrics?.ai_processed_conversation_count || 0 }} 个会话</span><span>自动回复和人工接管分别统计，同一会话可能同时计入。</span></section><section class="metrics-grid"><article class="metric-card"><div class="metric-top"><span>会话量</span></div><div class="metric-value">{{ backendOverview?.metrics?.conversation_count ?? conversations.length }}</div><div class="metric-foot">有客户消息的会话数</div></article><article class="metric-card"><div class="metric-top"><span>自动回复率</span></div><div class="metric-value">{{ Math.round((backendOverview?.metrics?.auto_reply_rate ?? 0) * 100) }}%</div><div class="metric-foot">{{ backendOverview?.metrics?.auto_reply_conversation_count ?? 0 }} / {{ backendOverview?.metrics?.ai_processed_conversation_count ?? 0 }} 个已处理会话</div></article><article class="metric-card"><div class="metric-top"><span>人工接管率</span></div><div class="metric-value">{{ Math.round((backendOverview?.metrics?.human_takeover_rate ?? 0) * 100) }}%</div><div class="metric-foot">{{ backendOverview?.metrics?.human_takeover_conversation_count ?? 0 }} / {{ backendOverview?.metrics?.ai_processed_conversation_count ?? 0 }} 个已处理会话</div></article><article class="metric-card"><div class="metric-top"><span>正式工单</span></div><div class="metric-value">{{ backendOverview?.metrics?.tickets_created ?? createdTicketCount }}</div><div class="metric-foot">客服确认创建的工单</div></article></section><section class="panel module-card"><div class="panel-header"><div><h2>会话响应与问题分布</h2><span class="subtle-text">按首条客户消息统计 · 当前授权范围</span></div></div><div class="ticket-analytics-grid"><article><span>未响应会话</span><strong>{{ conversationAnalytics?.unresponded_conversation_count || 0 }}</strong></article><article><span>平均首响</span><strong>{{ formatDuration(conversationAnalytics?.average_first_response_seconds == null ? null : conversationAnalytics.average_first_response_seconds * 1000) }}</strong></article><article><span>重复咨询会话</span><strong>{{ conversationAnalytics?.repeated_consultation_count || 0 }}</strong></article><article><span>客户满意度</span><strong>{{ conversationAnalytics?.satisfaction_average == null ? '—' : `${conversationAnalytics.satisfaction_average} / 5` }}</strong><small>{{ conversationAnalytics?.satisfaction_count || 0 }} 条明确评价</small></article><article><span>平均解决时间</span>
-          <strong>{{ conversationAnalytics?.average_resolution_seconds == null ? '—' : formatDuration(conversationAnalytics.average_resolution_seconds * 1000) }}</strong>
+          <div class="view-tabs report-tabs" aria-label="分析分类">
+            <button v-for="name in reports" :key="name" :aria-pressed="report === name" @click="report = name">{{ name }}</button>
+          </div>
+
+          <div class="report-group" v-show="report === '综合概览'">
+
+          <section class="panel module-card analytics-scope"><strong>统计范围</strong><span>当前批次累计</span><span v-if="backendOverview?.window">已处理 {{ backendOverview.metrics?.ai_processed_conversation_count || 0 }} 个会话</span><span>自动回复和人工接管分别统计，同一会话可能同时计入。</span></section><section class="metrics-grid"><article class="metric-card"><div class="metric-top"><span>会话量</span></div><div class="metric-value">{{ backendOverview?.metrics?.conversation_count ?? conversations.length }}</div><div class="metric-foot">有客户消息的会话数</div></article><article class="metric-card"><div class="metric-top"><span>自动回复率</span></div><div class="metric-value">{{ sampleRate(backendOverview?.metrics?.auto_reply_rate, backendOverview?.metrics?.ai_processed_conversation_count) }}</div><div class="metric-foot">{{ backendOverview?.metrics?.auto_reply_conversation_count ?? 0 }} / {{ backendOverview?.metrics?.ai_processed_conversation_count ?? 0 }} 个已处理会话</div></article><article class="metric-card"><div class="metric-top"><span>人工接管率</span></div><div class="metric-value">{{ sampleRate(backendOverview?.metrics?.human_takeover_rate, backendOverview?.metrics?.ai_processed_conversation_count) }}</div><div class="metric-foot">{{ backendOverview?.metrics?.human_takeover_conversation_count ?? 0 }} / {{ backendOverview?.metrics?.ai_processed_conversation_count ?? 0 }} 个已处理会话</div></article><article class="metric-card"><div class="metric-top"><span>正式工单</span></div><div class="metric-value">{{ backendOverview?.metrics?.tickets_created ?? newTickets.length }}</div><div class="metric-foot">客服确认创建的工单</div></article></section>
+</div>
+          <div class="report-group" v-show="report === '会话分析'">
+<section class="panel module-card"><div class="panel-header"><div><h2>会话响应与问题分布</h2><span class="subtle-text">按首条客户消息统计 · 当前授权范围</span></div></div><div class="ticket-analytics-grid"><article><span>未响应会话</span><strong>{{ conversationAnalytics?.unresponded_conversation_count || 0 }}</strong></article><article><span>平均首响</span><strong>{{ serviceTime(conversationAnalytics?.average_first_response_seconds) }}</strong></article><article><span>重复咨询会话</span><strong>{{ conversationAnalytics?.repeated_consultation_count || 0 }}</strong></article><article><span>客户满意度</span><strong>{{ conversationAnalytics?.satisfaction_average == null ? '—' : `${conversationAnalytics.satisfaction_average} / 5` }}</strong><small>{{ conversationAnalytics?.satisfaction_count || 0 }} 条明确评价</small></article><article><span>平均解决时间</span>
+          <strong>{{ conversationAnalytics?.average_resolution_seconds == null ? '—' : serviceTime(conversationAnalytics.average_resolution_seconds) }}</strong>
           <small>首条消息至会话结束 · 仅含有结束记录的会话</small>
         </article></div>
         <ServiceCharts :stats="conversationAnalytics" @drill="drillAnalytics" />
         </section>
-        <section class="panel module-card"><div class="panel-header"><div><h2>近 7 日趋势</h2><span class="subtle-text">按北京时间自然日统计 · 合成演示批次</span></div><select v-model="analyticsTrendMetric" aria-label="趋势指标" @change="loadAnalyticsTrend"><option value="conversations">客户会话</option><option value="runs">AI 处理次数</option><option value="tickets">正式工单</option></select><button class="button button-secondary" @click="compareAnalyticsPeriods">比较上一周期</button></div><div class="trend-bars"><button v-for="point in analyticsTrend?.items || []" :key="point.date" class="trend-day" :disabled="analyticsTrendMetric === 'runs'"
-          @click="drillAnalytics({kind:analyticsTrendMetric, from:point.date, to:point.date})"><div class="trend-bar-value">{{ point.value }}</div><div class="trend-bar-track"><div class="trend-bar-fill" :style="{ height: `${Math.max(point.value ? 8 : 0, point.value / trendMax * 100)}%` }"></div></div><small>{{ point.date.slice(5) }}</small></button></div><div v-if="analyticsComparison" class="analytics-comparison"><strong>对比上一周期</strong><span v-for="(change, key) in analyticsComparison.changes" :key="key">{{ { conversation_count: '会话', ai_processed_conversation_count: 'AI 处理', auto_reply_conversation_count: '自动回复', human_takeover_conversation_count: '人工接管', tickets_created: '工单', estimated_cost_cny: '成本估算' }[key] }} {{ change.difference > 0 ? '+' : '' }}{{ typeof change.difference === 'number' ? change.difference.toFixed(key === 'estimated_cost_cny' ? 4 : 0) : change.difference }}</span></div></section><section class="panel module-card"><div class="panel-header"><div><h2>工单与 SLA</h2><span class="subtle-text">当前授权范围 · 截止时间以模拟时钟为准</span></div></div><div class="ticket-analytics-grid"><button class="button button-secondary" @click="drillAnalytics({ kind: 'tickets', sla: 'soon' })">30 分钟内到期 · {{ ticketAnalytics?.due_soon_count || 0 }}</button>
+          </div>
+
+          <div class="report-group" v-show="report === '综合概览'">
+        <section class="panel module-card"><div class="panel-header"><div><h2>近 7 日趋势</h2><span class="subtle-text">按北京时间自然日统计</span></div><select v-model="analyticsTrendMetric" aria-label="趋势指标" @change="loadAnalyticsTrend"><option value="conversations">客户会话</option><option value="runs">AI 处理次数</option><option value="tickets">正式工单</option></select><button class="button button-secondary" @click="compareAnalyticsPeriods">比较上一周期</button></div><div class="trend-bars"><button v-for="point in analyticsTrend?.items || []" :key="point.date" class="trend-day" :disabled="analyticsTrendMetric === 'runs'"
+          @click="drillAnalytics({kind:analyticsTrendMetric, from:point.date, to:point.date})"><div class="trend-bar-value">{{ point.value }}</div><div class="trend-bar-track"><div class="trend-bar-fill" :style="{ height: `${Math.max(point.value ? 8 : 0, point.value / trendMax * 100)}%` }"></div></div><small>{{ point.date.slice(5) }}</small></button></div><div v-if="analyticsComparison" class="analytics-comparison"><strong>对比上一周期</strong><span v-for="(change, key) in analyticsComparison.changes" :key="key">{{ { conversation_count: '会话', ai_processed_conversation_count: 'AI 处理', auto_reply_conversation_count: '自动回复', human_takeover_conversation_count: '人工接管', tickets_created: '工单', estimated_cost_cny: '成本估算' }[key] }} {{ change.difference > 0 ? '+' : '' }}{{ typeof change.difference === 'number' ? change.difference.toFixed(key === 'estimated_cost_cny' ? 4 : 0) : change.difference }}</span></div></section></div>
+          <div class="report-group" v-show="report === '工单分析'">
+<section class="panel module-card"><div class="panel-header"><div><h2>工单与 SLA</h2><span class="subtle-text">当前授权范围 · 截止时间以批次时钟为准</span></div></div><div class="ticket-analytics-grid"><button class="button button-secondary" @click="drillAnalytics({ kind: 'tickets', sla: 'soon' })">30 分钟内到期 · {{ ticketAnalytics?.due_soon_count || 0 }}</button>
           <button class="button button-secondary" @click="drillAnalytics({ kind: 'tickets', sla: 'overdue' })">已逾期未解决 · {{ ticketAnalytics?.overdue_count || 0 }}</button>
           <button class="button button-secondary" @click="drillAnalytics({ kind: 'tickets', sla: 'due' })">
             按时解决率 · {{ ticketAnalytics?.due_count ? Math.round(ticketAnalytics.on_time_resolution_rate * 100) + '%（' + ticketAnalytics.on_time_resolved_count + '/' + ticketAnalytics.due_count + '）' : '暂无到期工单' }}
           </button>
-          <article><span>平均解决时间</span><strong>{{ ticketAnalytics?.average_resolution_seconds == null ? '—' : formatDuration(ticketAnalytics.average_resolution_seconds * 1000) }}</strong></article>
+          <article><span>平均解决时间</span><strong>{{ ticketAnalytics?.average_resolution_seconds == null ? '—' : serviceTime(ticketAnalytics.average_resolution_seconds) }}</strong></article>
         </div>
         <ServiceCharts :tickets="ticketAnalytics" :status-name="ticketStatus" :owner-name="ticketAssignee" @drill="drillAnalytics" />
         </section>
-        <section ref="drillPanel" class="panel module-card"><div class="panel-header"><div><h2>会话与工单明细</h2><span class="subtle-text">按客户、渠道、状态和问题类型筛选，结果遵循当前角色的资源范围。</span></div></div><form class="analytics-drilldown-filters" @submit.prevent="loadAnalyticsDrilldown(1)"><select v-model="analyticsDrilldownFilters.kind" @change="resetDrilldown" aria-label="明细类型"><option value="conversations">会话</option><option value="tickets">正式工单</option></select><input v-model="analyticsDrilldownFilters.from" type="date" aria-label="开始日期" /><input v-model="analyticsDrilldownFilters.to" type="date" aria-label="结束日期" /><select v-model="analyticsDrilldownFilters.channel" aria-label="渠道"><option value="">全部渠道</option><option value="web">网页</option><option value="wecom">企业微信</option></select><select v-model="analyticsDrilldownFilters.customer_tier" aria-label="客户等级"><option value="">全部客户等级</option><option value="key">重点</option><option value="standard">标准</option><option value="new">新客户</option></select><input v-model="analyticsDrilldownFilters.status" aria-label="状态筛选" placeholder="状态值，可留空" /><input v-model="analyticsDrilldownFilters.intent" aria-label="问题类型筛选" placeholder="问题类型，可留空" /><select v-if="analyticsDrilldownFilters.kind === 'tickets'" v-model="analyticsDrilldownFilters.sla" aria-label="SLA 筛选"><option value="">全部 SLA</option><option value="due">已到期</option><option value="soon">30 分钟内到期</option><option value="overdue">已逾期未解决</option></select><input v-model="analyticsDrilldownFilters.assignee" aria-label="负责人筛选" placeholder="负责人编号或 unassigned" />
+          </div>
+        <section v-show="['综合概览', '会话分析', '工单分析'].includes(report)" ref="drillPanel"  class="panel module-card"><div class="panel-header"><div><h2>会话与工单明细</h2><span class="subtle-text">按客户、渠道、状态和问题类型筛选，结果遵循当前角色的资源范围。</span></div></div><form class="analytics-drilldown-filters" @submit.prevent="loadAnalyticsDrilldown(1)"><select v-model="analyticsDrilldownFilters.kind" @change="resetDrilldown" aria-label="明细类型"><option value="conversations">会话</option><option value="tickets">正式工单</option></select><input v-model="analyticsDrilldownFilters.from" type="date" aria-label="开始日期" /><input v-model="analyticsDrilldownFilters.to" type="date" aria-label="结束日期" /><select v-model="analyticsDrilldownFilters.channel" aria-label="渠道"><option value="">全部渠道</option><option value="web">网页</option><option value="wecom">企业微信</option></select><select v-model="analyticsDrilldownFilters.customer_tier" aria-label="客户等级"><option value="">全部客户等级</option><option value="key">重点</option><option value="standard">标准</option><option value="new">新客户</option></select><input v-model="analyticsDrilldownFilters.status" aria-label="状态筛选" placeholder="状态值，可留空" /><input v-model="analyticsDrilldownFilters.intent" aria-label="问题类型筛选" placeholder="问题类型，可留空" /><select v-if="analyticsDrilldownFilters.kind === 'tickets'" v-model="analyticsDrilldownFilters.sla" aria-label="SLA 筛选"><option value="">全部 SLA</option><option value="due">已到期</option><option value="soon">30 分钟内到期</option><option value="overdue">已逾期未解决</option></select><input v-model="analyticsDrilldownFilters.assignee" aria-label="负责人筛选" placeholder="负责人编号或 unassigned" />
           <select v-if="analyticsDrilldownFilters.kind === 'tickets'" v-model="analyticsDrilldownFilters.date_basis" aria-label="工单日期口径">
             <option value="created">按创建日期</option><option value="closed">按关闭日期</option>
           </select>
@@ -1115,14 +1363,20 @@ refreshBackendState()
           <button type="button" class="button button-secondary" @click="resetDrilldown">清空条件</button>
           <button class="button button-primary">查询明细</button></form><div v-if="analyticsDrilldown" class="analytics-drilldown-list"><p>共 {{ analyticsDrilldown.total }} 条 · 第 {{ analyticsDrilldown.page }} 页</p><button v-for="item in analyticsDrilldown.items" :key="item.id" class="customer-link"
             @click="analyticsDrilldown.kind === 'tickets' ? focusTicket(item.id) : openReferencedConversation(item.id)">
-            <span>{{ item.id }} · {{ item.customer_name || '访客' }} · {{ item.channel === 'web' ? '网页' : '企业微信' }} · {{ states[item.status] || ticketStatus(item.status) }} · {{ ticketAssignee(item.assignee_id) }}</span>
+            <span>{{ item.id }} · {{ customerLabel(item.customer_name) || '访客' }} · {{ item.channel === 'web' ? '网页' : '企业微信' }} · {{ states[item.status] || ticketStatus(item.status) }} · {{ ticketAssignee(item.assignee_id) }}</span>
             <small v-if="analyticsDrilldown.kind === 'tickets'">{{ item.title }} · {{ intents[item.intent] || '未分类' }} · 来源 {{ item.conversation_id }} · 截止 {{ formatDate(item.sla_due_at) }}</small>
-            <small v-else>{{ formatDate(item.first_message_at) }} · 首次意图 {{ intents[item.intent] || '未分类' }} · 首响 {{ item.first_response_seconds == null ? '未响应' : formatDuration(item.first_response_seconds * 1000) }}
-              · 解决 {{ item.resolution_seconds == null ? '—' : formatDuration(item.resolution_seconds * 1000) }} · {{ item.has_ticket ? '已转工单' : '无关联工单' }} · 满意度 {{ item.satisfaction ?? '—' }}</small>
-          </button><div class="analytics-drilldown-pages"><button class="button button-secondary" :disabled="analyticsDrilldown.page <= 1" @click="loadAnalyticsDrilldown(analyticsDrilldown.page - 1)">上一页</button><button class="button button-secondary" :disabled="analyticsDrilldown.page * analyticsDrilldown.page_size >= analyticsDrilldown.total" @click="loadAnalyticsDrilldown(analyticsDrilldown.page + 1)">下一页</button></div></div></section><IssueAnalysis :key="simulatedNow" :review="aiEffectiveness" :knowledge="knowledgeEffectiveness" @open="openReferencedConversation" />
-          <section class="panel module-card"><div class="panel-header"><div><h2>AI 回复建议效果</h2><span class="subtle-text">只统计客服完成审核的建议。未完成审核的建议不计入分母。</span></div></div><div class="ticket-analytics-grid"><article><span>原样采用并发送</span><strong>{{ aiEffectiveness?.direct_adoption_rate == null ? '—' : `${Math.round(aiEffectiveness.direct_adoption_rate * 100)}%` }}</strong><small>{{ aiEffectiveness?.directly_adopted_count || 0 }} / {{ aiEffectiveness?.completed_review_count || 0 }}</small></article><article><span>修改后发送</span><strong>{{ aiEffectiveness?.modified_send_rate == null ? '—' : `${Math.round(aiEffectiveness.modified_send_rate * 100)}%` }}</strong><small>{{ aiEffectiveness?.modified_and_sent_count || 0 }} 条</small></article><article><span>拒绝建议</span><strong>{{ aiEffectiveness?.rejection_rate == null ? '—' : `${Math.round(aiEffectiveness.rejection_rate * 100)}%` }}</strong><small>{{ aiEffectiveness?.rejected_count || 0 }} 条</small></article><article><span>待审核</span><strong>{{ aiEffectiveness?.pending_review_count || 0 }}</strong></article></div></section><section class="panel module-card"><div class="panel-header"><div><h2>知识检索效果</h2><span class="subtle-text">仅统计实际记录到检索结果的查询，缺少历史明细的记录单列为未知。</span></div></div><div class="ticket-analytics-grid"><article><span>知识查询</span><strong>{{ knowledgeEffectiveness?.query_count || 0 }}</strong></article><article><span>公开知识命中率</span><strong>{{ knowledgeEffectiveness?.hit_rate == null ? '—' : `${Math.round(knowledgeEffectiveness.hit_rate * 100)}%` }}</strong><small>{{ knowledgeEffectiveness?.hit_count || 0 }} / {{ knowledgeEffectiveness?.measured_query_count || 0 }}</small></article><article><span>无命中</span><strong>{{ knowledgeEffectiveness?.miss_count || 0 }}</strong></article><article><span>检索降级</span><strong>{{ knowledgeEffectiveness?.degraded_query_count || 0 }}</strong></article><article><span>结果未知</span><strong>{{ knowledgeEffectiveness?.unknown_query_count || 0 }}</strong></article><article><span>内部参考命中</span><strong>{{ knowledgeEffectiveness?.staff_query_count ? knowledgeEffectiveness.staff_hit_count + ' / ' + knowledgeEffectiveness.staff_query_count : '暂无样本' }}</strong></article>
+            <small v-else>{{ formatDate(item.first_message_at) }} · 首次意图 {{ intents[item.intent] || '未分类' }} · 首响 {{ item.first_response_seconds == null ? '未响应' : serviceTime(item.first_response_seconds) }}
+              · 解决 {{ item.resolution_seconds == null ? '—' : serviceTime(item.resolution_seconds) }} · {{ item.has_ticket ? '已转工单' : '无关联工单' }} · 满意度 {{ item.satisfaction ?? '—' }}</small>
+          </button><div class="analytics-drilldown-pages"><button class="button button-secondary" :disabled="analyticsDrilldown.page <= 1" @click="loadAnalyticsDrilldown(analyticsDrilldown.page - 1)">上一页</button><button class="button button-secondary" :disabled="analyticsDrilldown.page * analyticsDrilldown.page_size >= analyticsDrilldown.total" @click="loadAnalyticsDrilldown(analyticsDrilldown.page + 1)">下一页</button></div></div></section>
+
+          <div class="report-group" v-show="report === 'AI 分析'">
+          <AIDaily v-if="isManager && can('cost:read')" :costs="rollingBudget" :config="backendAIConfig" />
+          <IssueAnalysis :key="simulatedNow" :review="aiEffectiveness" @open="openReferencedConversation" />
+          <section class="panel module-card"><div class="panel-header"><div><h2>AI 回复建议效果</h2><span class="subtle-text">只统计客服完成审核的建议。未完成审核的建议不计入分母。</span></div></div><div class="ticket-analytics-grid"><article><span>原样采用并发送</span><strong>{{ aiEffectiveness?.direct_adoption_rate == null ? '—' : `${Math.round(aiEffectiveness.direct_adoption_rate * 100)}%` }}</strong><small>{{ aiEffectiveness?.directly_adopted_count || 0 }} / {{ aiEffectiveness?.completed_review_count || 0 }}</small></article><article><span>修改后发送</span><strong>{{ aiEffectiveness?.modified_send_rate == null ? '—' : `${Math.round(aiEffectiveness.modified_send_rate * 100)}%` }}</strong><small>{{ aiEffectiveness?.modified_and_sent_count || 0 }} 条</small></article><article><span>拒绝建议</span><strong>{{ aiEffectiveness?.rejection_rate == null ? '—' : `${Math.round(aiEffectiveness.rejection_rate * 100)}%` }}</strong><small>{{ aiEffectiveness?.rejected_count || 0 }} 条</small></article><article><span>待审核</span><strong>{{ aiEffectiveness?.pending_review_count || 0 }}</strong></article></div></section></div>
+          <div class="report-group" v-show="report === '知识分析'">
+<section class="panel module-card"><div class="panel-header"><div><h2>知识检索效果</h2><span class="subtle-text">仅统计实际记录到检索结果的查询，缺少历史明细的记录单列为未知。</span></div></div><div class="ticket-analytics-grid"><article><span>知识查询</span><strong>{{ knowledgeEffectiveness?.query_count || 0 }}</strong></article><article><span>公开知识命中率</span><strong>{{ knowledgeEffectiveness?.hit_rate == null ? '—' : `${Math.round(knowledgeEffectiveness.hit_rate * 100)}%` }}</strong><small>{{ knowledgeEffectiveness?.hit_count || 0 }} / {{ knowledgeEffectiveness?.measured_query_count || 0 }}</small></article><article><span>无命中</span><strong>{{ knowledgeEffectiveness?.miss_count || 0 }}</strong></article><article><span>检索降级</span><strong>{{ knowledgeEffectiveness?.degraded_query_count || 0 }}</strong></article><article><span>结果未知</span><strong>{{ knowledgeEffectiveness?.unknown_query_count || 0 }}</strong></article><article><span>内部参考命中</span><strong>{{ knowledgeEffectiveness?.staff_query_count ? knowledgeEffectiveness.staff_hit_count + ' / ' + knowledgeEffectiveness.staff_query_count : '暂无样本' }}</strong></article>
 <article><span>审核回复沿用草稿引用</span><strong>{{ knowledgeEffectiveness?.draft_citation_adoption_rate == null ? '暂无样本' : Math.round(knowledgeEffectiveness.draft_citation_adoption_rate * 100) + '%' }}</strong><small>{{ knowledgeEffectiveness?.draft_citation_adoption_count }} / {{ knowledgeEffectiveness?.draft_citation_send_count }} 条已发送的含引用草稿</small></article>
-<article v-for="item in knowledgeEffectiveness?.by_intent || []" :key="item.intent"><span>{{ item.intent }} 命中率</span><strong>{{ Math.round(item.hit_rate * 100) }}%</strong></article></div>
+<article v-for="item in knowledgeEffectiveness?.by_intent || []" :key="item.intent"><span>{{ intents[item.intent] || item.intent }} 命中率</span><strong>{{ item.hit_rate == null ? '—' : Math.round(item.hit_rate * 100) + '%' }}</strong></article></div>
 <details v-if="knowledgeEffectiveness"><summary>版本使用与检索耗时</summary>
 <p class="subtle-text">仅统计成功发送的消息。同条消息引用同一版本多段时计一次。</p>
 <div class="ticket-analytics-grid">
@@ -1130,29 +1384,16 @@ refreshBackendState()
 <article v-for="(t, mode) in knowledgeEffectiveness.search_latency" :key="mode"><span>{{ mode }} · {{ t.count }} 次</span><small>P50 / P95 · {{ t.p50_ms }} / {{ t.p95_ms }} ms</small></article>
 <article><span>向量检索降级率</span><strong>{{ knowledgeEffectiveness.vector_degraded_rate == null ? '暂无样本' : Math.round(knowledgeEffectiveness.vector_degraded_rate * 100) + '%' }}</strong></article>
 <article v-if="knowledgeEffectiveness.rerank"><span>重排回退率 · 跳过 {{ knowledgeEffectiveness.rerank.skipped }} 次</span><strong>{{ knowledgeEffectiveness.rerank.fallback_rate == null ? '暂无样本' : Math.round(knowledgeEffectiveness.rerank.fallback_rate * 100) + '%' }}</strong><small v-if="knowledgeEffectiveness.rerank.count">P50 / P95 · {{ knowledgeEffectiveness.rerank.p50_ms }} / {{ knowledgeEffectiveness.rerank.p95_ms }} ms</small></article>
-</div></details></section><section class="panel module-card"><div class="panel-header"><div><h2>客户服务分析</h2><span class="subtle-text">仅显示当前授权范围内有服务记录的客户。订单数量按米统计，未提供成交金额。</span></div><select v-model="customerAnalyticsTier" aria-label="客户等级筛选" @change="loadCustomerAnalytics"><option value="">全部客户等级</option><option value="key">重点客户</option><option value="standard">标准客户</option><option value="new">新客户</option></select></div><div class="customer-analytics-list"><button v-for="item in customerAnalytics?.items || []" :key="item.customer_id" class="customer-link" @click="openCustomerProfile(item.customer_id)"><span>{{ item.name }} · {{ item.customer_id }} · {{ item.tier }}</span><small>会话 {{ item.conversation_count }} · 工单逾期 {{ item.overdue_ticket_count }} · 满意度 {{ item.satisfaction_average == null ? '—' : `${item.satisfaction_average}/5` }}（{{ item.satisfaction_count }}）· 最近服务 {{ formatDate(item.last_service_at) }}</small></button><p v-if="!customerAnalytics?.items?.length" class="empty-note">当前筛选没有客户服务记录。</p></div></section></template>
-        <template v-else-if="activeView === 'ai'"><section v-if="can('config:write')" class="panel module-card ai-preview-panel"><div class="panel-header"><div><h2>规则预览</h2><span class="subtle-text">Mock · 已保存策略 v{{ policy.version }} · 访客身份，只读查询当前批次</span></div><span class="status-chip">不调用模型</span></div><form class="ai-preview-form" @submit.prevent="runAIPreview"><label for="ai-preview-message">合成客户咨询</label><textarea id="ai-preview-message" v-model="aiPreviewInput" maxlength="2000" rows="3" placeholder="输入一条测试咨询" required></textarea><div class="ai-preview-actions"><small>仅返回意图、路由、规则草稿和公开依据。不会发送消息、创建工单或计入运营指标。</small><button class="button button-primary" :disabled="aiPreviewBusy || !aiPreviewInput.trim()">{{ aiPreviewBusy ? '预览中…' : '运行 Mock 预览' }}</button></div></form><div v-if="aiPreviewResult" class="ai-preview-result"><div class="customer-insights"><article><span>识别意图</span><strong>{{ intents[aiPreviewResult.intent] }}</strong></article><article><span>处理路由</span><strong>{{ routes[aiPreviewResult.route] }}</strong></article><article><span>风险级别</span><strong>{{ risks[aiPreviewResult.risk_level] || '—' }}</strong></article></div><p v-if="aiPreviewResult.policy_reason">{{ reasons[aiPreviewResult.policy_reason] }}</p>
-          <div v-if="aiPreviewResult.reply_draft" class="ai-preview-draft"><strong>规则草稿</strong><p>{{ aiPreviewResult.reply_draft }}</p></div><div class="ai-preview-evidence"><strong>公开依据</strong><p v-for="(item, index) in aiPreviewResult.evidence" :key="`${item.reference || item.kind}-${index}`">{{ {knowledge:'知识库',stock:'库存',order:'订单'}[item.kind] }} · {{ item.title || ({ok:'已核实',stale:'已过期',not_found:'待核实',timeout:'超时',scope_denied:'待核实'})[item.status] }} {{ item.reference }}</p><p v-if="!aiPreviewResult.evidence.length" class="empty-note">本次预览没有公开依据。</p></div></div></section><section class="panel module-card"><div class="panel-header"><div><h2>AI 模型与演示策略</h2><span class="subtle-text">由服务端统一执行</span></div><span class="mode-chip">{{ modelStatusLabel }}</span></div><div class="config-list"><div class="config-row"><span><strong>后端模型配置</strong><small>{{ modelStatusLabel }}。{{ backendAIConfig?.configured ? '已配置密钥，尚未验证云端连通性。' : '默认使用 Mock 规则，可在后端 .env 中启用 DeepSeek。' }} {{ backendAIConfig?.budget_configured ? '每条客户消息最高预留 ¥' + backendAIConfig.message_budget_cny + ' 模型费用。' : '未配置单条消息预算或人民币单价时，服务端会阻止云端模型请求。' }}</small></span></div><div class="config-row"><span><strong>DeepSeek 回复草稿</strong><small>首版自由生成内容需要客服审核。库存回复保持固定数量和更新时间。</small></span><span class="status-chip warning">确认后发送</span></div><div class="config-row"><span><strong>质量、交期、售后和赔付类</strong><small>固定进入客服审核，不允许自动发送</small></span><span class="status-chip warning">人工审核</span></div></div><form v-if="can('config:write')" class="modal-body" @submit.prevent="updateWorkspace({auto_intents: policy.auto_intents, auto_paused: policy.auto_paused, suggest_only: policy.suggest_only,
-              stock_max_age_minutes: policy.stock_max_age_minutes, intent_confidence: policy.intent_confidence,
-              knowledge_min_lexical_score: policy.knowledge_min_lexical_score})">
-            <h3>自动回复策略 v{{ policy.version }}</h3>
-            <small>固定提示词或规则版本 {{ backendAIConfig?.prompt_version }} · 检索前 {{ backendAIConfig?.knowledge_top_k }} 条 · 模型等待上限 {{ backendAIConfig?.timeout_seconds }} 秒</small>
-            <div class="queue-filters">
-              <label>模型意图最低置信度（0.8–1）<input v-model.number="policy.intent_confidence" type="number" min="0.8" max="1" step="any" required /></label>
-              <label>关键词最低覆盖率（大于 0，最高 1）<input v-model.number="policy.knowledge_min_lexical_score" type="number" min="0.000001" max="1" step="any" required /></label>
-              <label>库存有效分钟数（1–30）<input v-model.number="policy.stock_max_age_minutes" type="number" min="1" max="30" required /></label>
-            </div>
-            <small>置信度仅用于已开启的模型意图识别。Mock 预览使用关键词检索，不验证模型置信度。</small>
-            <label><input type="checkbox" v-model="policy.auto_paused"/> 暂停自动回复（开启会使待审核草稿失效）</label>
-            <label><input type="checkbox" v-model="policy.suggest_only"/> 只生成建议</label>
-            <h3>允许自动回复的低风险意图</h3><p class="module-disclaimer">策略只作用于新消息。质量、交期、售后和赔付仍由服务端强制转人工审核。</p><label><input v-model="policy.auto_intents" type="checkbox" value="spec" /> 规格问答</label><label><input v-model="policy.auto_intents" type="checkbox" value="stock" /> 明确库存查询</label><label><input v-model="policy.auto_intents" type="checkbox" value="greeting" /> 问候</label><label><input v-model="policy.auto_intents" type="checkbox" value="order" /> 订单进度查询</label><button class="button button-primary" :disabled="workspaceBusy">保存自动回复策略</button></form><p v-else class="module-disclaimer">当前角色可以查看策略，只有获授权的管理层可以修改。</p></section>
-          <EvaluationReview v-if="can('config:read')" />
-        </template>
+</div></details></section></div>
+          <div class="report-group" v-show="report === '客户分析'">
+<section class="panel module-card"><div class="panel-header"><div><h2>客户服务分析</h2><span class="subtle-text">仅显示当前授权范围内有服务记录的客户。订单数量按米统计，未提供成交金额。</span></div><select v-model="customerAnalyticsTier" aria-label="客户等级筛选" @change="loadCustomerAnalytics"><option value="">全部客户等级</option><option value="key">重点客户</option><option value="standard">标准客户</option><option value="new">新客户</option></select></div><div class="customer-analytics-list"><button v-for="item in customerAnalytics?.items || []" :key="item.customer_id" class="customer-link" @click="openCustomerProfile(item.customer_id)"><span>{{ customerLabel(item.name) }} · {{ item.customer_id }} · {{ tierNames[item.tier] || item.tier }}</span><small>会话 {{ item.conversation_count }} · 工单逾期 {{ item.overdue_ticket_count }} · 满意度 {{ item.satisfaction_average == null ? '—' : `${item.satisfaction_average}/5` }}（{{ item.satisfaction_count }}）· 最近服务 {{ formatDate(item.last_service_at) }}</small></button><p v-if="!customerAnalytics?.items?.length" class="empty-note">当前筛选没有客户服务记录。</p></div></section></div></template>
+        <AISettings v-else-if="activeView === 'ai'" :config="backendAIConfig" :batch-id="me.batch_id"
+          @refresh="refreshBackendState" @notice="toast" />
         <UserAdmin v-else-if="activeView === 'users' && me.system_access" />
         <section v-else-if="activeView === 'settings'" class="panel module-card">
-          <h2>模拟渠道与权限</h2>
-          <p>网页、企业微信均写入模拟收件箱 · {{ me.scope }}</p>
-          <p>北京时间 {{ formatDate(template.clock_now || template.initial_time) }} · 策略 v{{ policy.version }}</p>
+          <h2>渠道与权限</h2>
+          <p>网页、企业微信 · {{ me.scope }}</p>
+          <p>批次时钟 {{ formatDate(template.clock_now || template.initial_time) }}（北京时间） · 策略 v{{ policy.version }}</p>
           <form v-if="can('config:write')" class="modal-body" @submit.prevent="updateWorkspace({high_hours: policy.high_hours, normal_hours: policy.normal_hours})">
             <h2>新工单 SLA</h2>
             <label>高优先级及紧急（小时）<input v-model.number="policy.high_hours" type="number" min="1" max="720" required /></label>
@@ -1162,27 +1403,25 @@ refreshBackendState()
           <form v-if="can('config:write')" class="modal-body" @submit.prevent="updateWorkspace({advance_minutes: advanceMinutes})">
             <label>推进时间（分钟）<input v-model.number="advanceMinutes" type="number" min="1" max="43200" required /></label>
             <small>本批次时间只能向前推进，库存、知识有效期和工单提醒会同步更新。</small>
-            <button class="button button-secondary" :disabled="workspaceBusy">推进模拟时钟</button>
+            <button class="button button-secondary" :disabled="workspaceBusy">推进批次时钟</button>
           </form>
-          <form v-if="can('config:write')" class="modal-body" @submit.prevent="updateWorkspace({auto_paused: policy.auto_paused, suggest_only: policy.suggest_only, receipt_mode: policy.receipt_mode})">
-            <h2>自动回复控制</h2>
-            <label><input v-model="policy.auto_paused" type="checkbox" /> 暂停自动回复</label>
-            <label><input v-model="policy.suggest_only" type="checkbox" /> 只生成草稿建议</label>
-            <label>模拟渠道回执<select v-model="policy.receipt_mode"><option value="success">成功</option><option value="unknown">未知，待核对</option><option value="failed">失败</option></select></label>
-            <small>保存前生成的旧草稿不会补发。恢复后只影响新的客户消息。</small>
-            <button class="button button-secondary" :disabled="workspaceBusy">保存自动回复策略</button>
+          <form v-if="can('config:write')" class="modal-body" @submit.prevent="updateWorkspace({receipt_mode: policy.receipt_mode})">
+            <h2>渠道回执</h2>
+            <label>渠道回执<select v-model="policy.receipt_mode"><option value="success">成功</option><option value="unknown">未知，待核对</option><option value="failed">失败</option></select></label>
+            <button class="text-button primary" type="button" @click="activeView = 'ai'">前往 AI 配置管理回复策略</button>
+            <button class="button button-secondary" :disabled="workspaceBusy">保存渠道回执</button>
           </form>
           <div v-if="can('cost:read')" class="modal-body">
-            <h2>演示批次</h2>
-            <small>当前批次 {{ me.batch_id }} · 重新演示后，本工作区所有成员刷新即可进入新批次。历史费用保留，运营指标独立统计。</small>
+            <h2>批次管理</h2>
+            <small>当前批次 {{ me.batch_id }} · 开启新批次后，本工作区所有成员刷新即可进入新批次。历史费用保留，运营指标独立统计。</small>
             <div class="heading-actions">
               <button class="button button-secondary" @click="showDemoHistory">历史批次费用</button>
-              <button v-if="can('batch:restart')" class="button button-secondary" :disabled="workspaceBusy" @click="restartDemo">重新演示</button>
+              <button v-if="can('batch:restart')" class="button button-secondary" :disabled="workspaceBusy" @click="restartDemo">开启新批次</button>
             </div>
             <small v-if="previousDemos?.length === 0">暂无历史批次</small>
             <small v-for="item in previousDemos" :key="item.batch_id">{{ formatDate(item.created_at) }} · {{ item.batch_id }} · 已估算 ¥{{ item.estimated_cost_cny }}<template v-if="Number(item.legacy_estimated_cost_usd)"> · 旧版费用 USD {{ item.legacy_estimated_cost_usd }}</template></small>
           </div>
-          <div class="panel-header"><h2>个人信息</h2><span class="status-chip info">{{ me.demo ? '演示账号' : '密码登录' }}</span></div>
+          <div class="panel-header"><h2>个人信息</h2><span class="status-chip info">{{ me.demo ? '快捷登录' : '密码登录' }}</span></div>
           <div class="settings-grid">
             <div><small>用户名</small><strong>{{ me.username }}</strong></div>
             <div><small>业务身份</small><strong>{{ me.display_name }} · {{ me.user_id }}</strong></div>
@@ -1196,6 +1435,12 @@ refreshBackendState()
         </section>
       </div>
     </main>
+    <nav class="mobile-links" aria-label="常用功能" v-if="activeView !== 'inbox' || pane === 'queue'">
+      <button v-for="link in mobileLinks" :key="link.id" :aria-current="activeView === link.id ? 'page' : undefined" @click="navigate(link.id)">
+        <component :is="link.icon" :size="18" />{{ mobileNames[link.id] }}
+      </button>
+      <button @click="navigationOpen = true"><Menu :size="18" />更多</button>
+    </nav>
     <div v-if="modal" class="modal-backdrop open" @click.self="modal = ''">
       <form v-if="modal === 'password'" class="modal auth-form" @submit.prevent="changePassword">
         <header class="modal-header"><h2>修改密码</h2><button type="button" class="icon-button" @click="modal = ''">×</button></header>
@@ -1207,7 +1452,7 @@ refreshBackendState()
         </div>
         <footer class="modal-footer"><button class="button button-primary">确认修改</button></footer>
       </form>
-      <section v-else-if="modal === 'send'" class="modal" role="dialog" aria-modal="true"><header class="modal-header"><div><span class="eyebrow">SEND CONFIRMATION</span><h2>确认发送这条回复</h2></div><button class="icon-button" @click="modal = ''">×</button></header><div class="modal-body"><p class="confirm-copy">确认后会将当前文本写入当前批次的模拟对话。没有真实渠道发送。</p><blockquote>{{ modalText }}</blockquote>
+      <section v-else-if="modal === 'send'" class="modal" role="dialog" aria-modal="true"><header class="modal-header"><div><span class="eyebrow">SEND CONFIRMATION</span><h2>确认发送这条回复</h2></div><button class="icon-button" @click="modal = ''">×</button></header><div class="modal-body"><p class="confirm-copy">确认后将回复保存到当前会话。</p><blockquote>{{ modalText }}</blockquote>
             <div v-if="warnings.length" class="draft-alert" role="alert">
               <strong>发送前需核实</strong>
               <p v-for="warning in warnings" :key="warning">{{ warning }}</p>
@@ -1217,13 +1462,22 @@ refreshBackendState()
             :unchanged="current.draftVersion === 1 && current.replyDraft === modalText"
             v-model="selectedCitations" @ready="citationsReady = $event" /><p class="module-disclaimer">请确认内容没有未经核实的质量结论、交期承诺或赔付承诺。</p></div><footer class="modal-footer"><button class="button button-secondary" @click="modal = ''">返回修改</button><button class="button button-primary" @click="confirmSend" :disabled="!citationsReady || sendingReply || (warnings.length && !checkedWarnings)">确认发送</button></footer></section>
       <section v-else-if="modal === 'candidate'" class="modal" role="dialog" aria-modal="true">
-        <header class="modal-header"><h2>提交内部知识候选</h2></header>
+        <header class="modal-header"><h2>保存工单经验</h2></header>
         <div class="modal-body"><label>解决方案<textarea v-model="candidate.solution" rows="5" maxlength="3000" placeholder="概括排查步骤和处理结论，移除客户信息和订单号"></textarea></label>
-          <label><input type="checkbox" v-model="candidate.checked">我已核对并脱敏，提交后由管理层审核</label></div>
+          <label><input type="checkbox" v-model="candidate.checked">我已核对并脱敏，保存后仅供内部使用</label></div>
         <footer class="modal-footer"><button class="button" @click="modal = ''">取消</button>
-          <button class="button button-primary" :disabled="candidate.busy || !candidate.checked || candidate.solution.trim().length < 4" @click="saveCandidate">提交候选</button></footer>
+          <button class="button button-primary" :disabled="candidate.busy || !candidate.checked || candidate.solution.trim().length < 4" @click="saveCandidate">保存经验</button></footer>
       </section>
-      <section v-else-if="modal === 'ticket'" class="modal" role="dialog" aria-modal="true"><header class="modal-header"><div><span class="eyebrow">TICKET DRAFT</span><h2>{{ ticketForm.draftId ? `编辑工单草稿 v${ticketForm.baseVersion}` : '保存工单草稿' }}</h2></div><button class="icon-button" @click="modal = ''">×</button></header><div class="modal-body"><label>工单标题<input v-model="ticketForm.title" /></label><label>问题描述<textarea v-model="ticketForm.note" rows="4"></textarea></label><label>建议优先级<select v-model="ticketForm.priority"><option value="normal">普通</option><option value="high">高</option><option value="urgent">紧急</option></select></label><p class="module-disclaimer">保存后仍是草稿。下一步需要客服单独确认创建，之后再单独分派。</p></div><footer class="modal-footer"><button class="button button-secondary" @click="modal = ''">取消</button><button class="button button-primary" @click="saveTicketDraft">保存草稿</button></footer></section>
+      <section v-else-if="modal === 'ticket'" class="modal" role="dialog" aria-modal="true"><header class="modal-header"><div><span class="eyebrow">TICKET DRAFT</span><h2>{{ ticketForm.draftId ? `编辑工单草稿 v${ticketForm.baseVersion}` : '保存工单草稿' }}</h2></div><button class="icon-button" @click="modal = ''">×</button></header><div class="modal-body"><label>关联订单
+          <select v-model="ticketForm.orderId" aria-label="关联订单">
+            <option value="">不关联订单</option>
+            <option v-for="o in ticketOrders" :key="o.id" :value="o.id">{{ o.id }} · {{ o.product_id }} · {{ o.color_code }}</option>
+          </select>
+        </label>
+        <p v-if="!ticketForm.draftId && ticketForm.orderId && ticketForm.orderId === relatedOrder?.id" class="order-source">
+          {{ suggestedOrder.previous ? '来自前文，请核对' : '来自本轮消息' }} · {{ suggestedOrder.text }}
+        </p>
+        <label>工单标题<input v-model="ticketForm.title" /></label><label>问题描述<textarea v-model="ticketForm.note" rows="4"></textarea></label><label>建议优先级<select v-model="ticketForm.priority"><option value="normal">普通</option><option value="high">高</option><option value="urgent">紧急</option></select></label><p class="module-disclaimer">保存后仍是草稿。下一步需要客服单独确认创建，之后再单独分派。</p></div><footer class="modal-footer"><button class="button button-secondary" @click="modal = ''">取消</button><button class="button button-primary" @click="saveTicketDraft">保存草稿</button></footer></section>
       <section v-else-if="modal === 'assign'" class="modal" role="dialog" aria-modal="true"><header class="modal-header"><div><span class="eyebrow">ASSIGN TICKET</span><h2>单独分派工单</h2></div><button class="icon-button" @click="modal = ''">×</button></header><div class="modal-body"><p>工单 {{ modalText }} 已由客服确认创建。请选择协作负责人。</p><label>负责人<select v-model="assignTo"><option v-for="user in template.users" :key="user.id" :value="user.id">{{ roles[user.role] }} · {{ user.display_name }}</option></select></label></div><footer class="modal-footer"><button class="button button-secondary" @click="modal = ''">取消</button><button class="button button-primary" @click="confirmAssign">确认分派</button></footer></section>
       <section v-else-if="modal === 'trace'" class="modal trace-modal" role="dialog" aria-modal="true" aria-labelledby="trace-title" @keydown.esc="modal = ''">
         <header class="modal-header">
@@ -1239,7 +1493,7 @@ refreshBackendState()
             </select>
           </label>
           <TracePanel v-if="selectedRound" :key="selectedTraceId" :trace="selectedRound.trace" :question="selectedRound.text" @reload="loadRunTrace(selectedRound.trace, true)" />
-          <p v-else class="empty-note">暂无 AI 执行记录。运行一条模拟客户消息后即可查看。</p>
+          <p v-else class="empty-note">暂无 AI 执行记录。</p>
           <details v-if="current.localActions.length" class="trace-actions">
             <summary>本页会话操作 · {{ current.localActions.length }} 条</summary>
             <p v-for="(action, i) in current.localActions" :key="i">{{ traceNodeLabel(action.node) }} · {{ action.detail }}</p>
@@ -1248,6 +1502,6 @@ refreshBackendState()
         <footer class="modal-footer"><button class="button button-secondary" @click="modal = ''">关闭</button></footer>
       </section>
     </div>
-    <div v-if="showToast" class="toast show"><span>✓</span><span>{{ toastText }}</span></div>
+    <div v-if="showToast && !ticketDrawer" class="toast show"><span>✓</span><span>{{ toastText }}</span></div>
   </div>
 </template>

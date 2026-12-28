@@ -15,8 +15,9 @@ test('review queue distinguishes unsent drafts, confirmed replies, and human own
   assert.equal(conversationQueueStatus(conversation), '待接管')
 })
 
-test('completed automatic routes stay clearly marked as demos', () => {
-  assert.equal(conversationQueueStatus({ route: 'auto', ownerMode: 'ai', messages: [] }), '演示样例')
+test('automatic routes and unprocessed conversations have distinct labels', () => {
+  assert.equal(conversationQueueStatus({ route: 'auto', ownerMode: 'ai', messages: [] }), '自动回复')
+  assert.equal(conversationQueueStatus({ ownerMode: 'ai', messages: [] }), '待处理')
 })
 
 test('human-only routes never masquerade as a normal automated demo', () => {

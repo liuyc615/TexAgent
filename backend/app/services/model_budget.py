@@ -1,9 +1,10 @@
-from datetime import datetime, timedelta, timezone
+from datetime import datetime, timedelta
 from decimal import Decimal
 
 from sqlalchemy import func, select, text
 from sqlalchemy.exc import SQLAlchemyError
 
+from app.core.timezone import SHANGHAI
 from app.db.models import ModelBudgetReservation
 from app.db.session import SessionLocal
 
@@ -17,7 +18,7 @@ def reserve(run_id: str, message_limit: Decimal | None, rolling_limit: Decimal |
     try:
         with SessionLocal.begin() as db:
             db.execute(text("SELECT pg_advisory_xact_lock(:lock_id)"), {"lock_id": _LOCK_ID})
-            cutoff = datetime.now(timezone.utc) - timedelta(days=WINDOW_DAYS)
+            cutoff = datetime.now(SHANGHAI) - timedelta(days=WINDOW_DAYS)
             used = db.scalar(select(func.coalesce(func.sum(ModelBudgetReservation.amount_cny), 0)).where(
                 ModelBudgetReservation.created_at >= cutoff,
             )) or Decimal(0)
@@ -46,14 +47,14 @@ def finalize(run_id: str, calls: list[dict[str, object]]) -> None:
             if reservation is not None:
                 if actual is not None:
                     reservation.amount_cny = actual
-                reservation.finalized_at = datetime.now(timezone.utc)
+                reservation.finalized_at = datetime.now(SHANGHAI)
     except SQLAlchemyError:
         # An unresolved reservation remains at its conservative amount.
         return
 
 
 def snapshot(rolling_limit: Decimal | None) -> dict[str, object]:
-    cutoff = datetime.now(timezone.utc) - timedelta(days=WINDOW_DAYS)
+    cutoff = datetime.now(SHANGHAI) - timedelta(days=WINDOW_DAYS)
     try:
         with SessionLocal() as db:
             used = db.scalar(select(func.coalesce(func.sum(ModelBudgetReservation.amount_cny), 0)).where(

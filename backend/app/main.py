@@ -17,12 +17,14 @@ from app.api.health import router as health_router
 from app.api.evaluations import router as evaluations_router
 from app.api.agent import router as agent_router
 from app.api.demo import router as demo_router
+from app.api.knowledge_management import jobs_router as knowledge_jobs_router
 from app.api.knowledge_management import router as knowledge_management_router
 from app.api.knowledge_imports import router as knowledge_import_router
 from app.api.human import router as human_router
 from app.api.analytics import router as analytics_router
 from app.api.ticket_attachments import router as ticket_attachment_router
 from app.core.config import get_settings
+from app.api.models import router as models_router
 from app.core.logging import configure_logging
 from app.core.request_id import request_id_var
 from app.db import models  # noqa: F401
@@ -128,9 +130,12 @@ app.include_router(user_router, prefix=settings.api_prefix, dependencies=[Depend
 app.include_router(health_router, prefix=settings.api_prefix)
 app.include_router(demo_router, prefix=settings.api_prefix, dependencies=[Depends(current_actor)])
 app.include_router(knowledge_management_router, prefix=settings.api_prefix, dependencies=[Depends(current_actor)])
+app.include_router(knowledge_jobs_router, prefix=settings.api_prefix, dependencies=[Depends(current_actor)])
 app.include_router(knowledge_import_router, prefix=settings.api_prefix, dependencies=[Depends(current_actor)])
 app.include_router(evaluations_router, prefix=settings.api_prefix)
 app.include_router(agent_router, prefix=settings.api_prefix, dependencies=[Depends(current_actor)])
 app.include_router(human_router, prefix=settings.api_prefix, dependencies=[Depends(current_actor)])
 app.include_router(analytics_router, prefix=settings.api_prefix, dependencies=[Depends(current_actor)])
 app.include_router(ticket_attachment_router, prefix=settings.api_prefix, dependencies=[Depends(current_actor)])
+
+app.include_router(models_router, prefix=settings.api_prefix, dependencies=[Depends(current_actor)])

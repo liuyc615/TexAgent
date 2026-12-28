@@ -5,5 +5,5 @@ export function conversationQueueStatus(item) {
   if (['review', 'handoff', 'human_only'].includes(item.route)) {
     return item.messages.some(message => message.direction === 'outbound' && !message.auto) ? '已回复' : '需人工审核'
   }
-  return '演示样例'
+  return item.route === 'auto' ? '自动回复' : '待处理'
 }

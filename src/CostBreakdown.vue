@@ -29,9 +29,9 @@ const pricingIssues = computed(() => Math.max(
       <div>
         <div class="eyebrow">TOKEN USAGE &amp; COST</div>
         <h2 id="cost-breakdown-title">AI Token 使用与成本</h2>
-        <p>当前演示批次累计。估算金额与全局预算分开统计。</p>
+        <p>当前批次累计。估算金额与全局预算分开统计。</p>
       </div>
-      <span class="cost-mode" :class="config?.ai_mode === 'live' ? 'live' : 'mock'">{{ config?.ai_mode === 'live' ? 'DeepSeek Live' : 'Mock' }}</span>
+      <span class="cost-mode" :class="config?.ai_mode === 'live' ? 'live' : 'mock'">{{ config?.ai_mode === 'live' ? 'DeepSeek Live' : '本地规则' }}</span>
     </header>
 
     <div class="cost-summary-grid">
@@ -72,7 +72,7 @@ const pricingIssues = computed(() => Math.max(
     </div>
 
     <p v-if="pricingIssues" class="cost-warning">有 {{ tokens(pricingIssues) }} 次调用的用量或价格信息不完整，不能计入完整人民币费用。历史美元调用也不会折算到人民币。</p>
-    <p class="cost-method-note">估算公式为非缓存输入 Token × 输入单价，加缓存输入 Token × 缓存单价，再加输出 Token × 输出单价，除以 1,000,000。每次调用保存当时的价格快照。没有外部模型调用的 Mock 运行不产生供应商费用，真实账单金额目前不可读取。</p>
+    <p class="cost-method-note">估算公式为非缓存输入 Token × 输入单价，加缓存输入 Token × 缓存单价，再加输出 Token × 输出单价，除以 1,000,000。每次调用保存当时的价格快照。未调用外部模型时不产生供应商费用，真实账单金额目前不可读取。</p>
   </section>
 </template>
 

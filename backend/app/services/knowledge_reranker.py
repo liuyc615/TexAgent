@@ -25,21 +25,70 @@ class Ranking:
     fingerprint: str
 
 
+class _OnnxRanker:
+    """Local single-logit sequence classifier, with bounded CPU and batch sizes."""
+    def __init__(self, path: Path):
+        import onnxruntime as ort
+        from tokenizers import Tokenizer
+
+        options = ort.SessionOptions()
+        options.intra_op_num_threads = 3
+        options.inter_op_num_threads = 1
+        options.enable_cpu_mem_arena = False
+        self.session = ort.InferenceSession(str(path / "model_int8.onnx"), options,
+                                            providers=["CPUExecutionProvider"])
+        self.tokenizer = Tokenizer.from_file(str(path / "tokenizer.json"))
+        self.tokenizer.no_truncation()
+        self.tokenizer.enable_padding(pad_id=self.tokenizer.token_to_id("<pad>"), pad_token="<pad>")
+
+    def predict_pairs(self, pairs, deadline):
+        import numpy as np
+
+        scores = []
+        for offset in range(0, len(pairs), 4):
+            if monotonic() >= deadline:
+                raise RerankError("RERANKER_TIMEOUT")
+            encoded = self.tokenizer.encode_batch(pairs[offset:offset + 4])
+            if any(len(item.ids) > 512 for item in encoded):
+                raise RerankError("RERANKER_INPUT_TOO_LONG")
+            arrays = {"input_ids": "ids", "attention_mask": "attention_mask", "token_type_ids": "type_ids"}
+            feed = {arg.name: np.asarray([getattr(item, arrays[arg.name]) for item in encoded], dtype=np.int64)
+                    for arg in self.session.get_inputs()}
+            logits = self.session.run(None, feed)[0].reshape(-1)
+            if not np.isfinite(logits).all():
+                raise RerankError("RERANKER_INVALID_OUTPUT")
+            scores.extend(1 / (1 + np.exp(-np.clip(logits, -80, 80))))
+        return scores
+
+
+def model_directory(directory: str) -> Path:
+    path = Path(directory)
+    return path if path.is_absolute() else Path(__file__).resolve().parents[3] / path
+
+
+def configured(settings: Settings) -> bool:
+    if settings.embedding_mode != "local" or settings.reranker_mode != "local" or not settings.reranker_model_path:
+        return False
+    path = model_directory(settings.reranker_model_path)
+    return ((path / "model_int8.onnx").is_file() and (path / "tokenizer.json").is_file()
+            or (path / "config.json").is_file() and any(path.glob("*.safetensors")))
+
+
 @lru_cache(maxsize=1)
 def _load(directory: str) -> tuple[Any, str]:
-    path = Path(directory)
-    if not path.is_absolute():
-        path = Path(__file__).resolve().parents[3] / path
+    path = model_directory(directory)
     if not directory or not path.is_dir():
         raise RerankError("RERANKER_UNAVAILABLE")
     try:
-        from sentence_transformers import CrossEncoder
-
-        model = CrossEncoder(str(path), device="cpu", local_files_only=True)
+        if (path / "model_int8.onnx").is_file():
+            model = _OnnxRanker(path)
+        else:
+            from sentence_transformers import CrossEncoder
+            model = CrossEncoder(str(path), device="cpu", local_files_only=True)
         # Compute once when loading the model, never during subsequent queries.
         digest = hashlib.sha256(b"knowledge-crossencoder-v1")
         for file in sorted(path.iterdir()):
-            if file.suffix in {".json", ".safetensors", ".bin", ".model", ".txt"} and file.is_file():
+            if file.suffix in {".onnx", ".json", ".safetensors", ".bin", ".model", ".txt"} and file.is_file():
                 digest.update(file.name.encode())
                 with file.open("rb") as stream:
                     digest.update(hashlib.file_digest(stream, "sha256").digest())
@@ -51,14 +100,17 @@ def _load(directory: str) -> tuple[Any, str]:
 def _predict(directory: str, query: str, candidates: dict[str, str], deadline: float) -> Ranking:
     model, fingerprint = _load(directory)
     pairs = [(query, text) for text in candidates.values()]
-    limit = min(getattr(model, "max_length", None) or 512, model.tokenizer.model_max_length)
-    for question, text in pairs:
-        if monotonic() >= deadline:
-            raise RerankError("RERANKER_TIMEOUT")
-        ids = model.tokenizer(question, text, truncation=False)["input_ids"]
-        if len(ids) > limit:
-            raise RerankError("RERANKER_INPUT_TOO_LONG")
-    values = model.predict(pairs, show_progress_bar=False)
+    if isinstance(model, _OnnxRanker):
+        values = model.predict_pairs(pairs, deadline)
+    else:
+        limit = min(getattr(model, "max_length", None) or 512, model.tokenizer.model_max_length)
+        for question, text in pairs:
+            if monotonic() >= deadline:
+                raise RerankError("RERANKER_TIMEOUT")
+            ids = model.tokenizer(question, text, truncation=False)["input_ids"]
+            if len(ids) > limit:
+                raise RerankError("RERANKER_INPUT_TOO_LONG")
+        values = model.predict(pairs, show_progress_bar=False)
     if len(values) != len(pairs):
         raise RerankError("RERANKER_INVALID_OUTPUT")
     scores = {key: float(value) for key, value in zip(candidates, values, strict=True)}

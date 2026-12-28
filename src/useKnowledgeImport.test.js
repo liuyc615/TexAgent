@@ -113,25 +113,16 @@ test('a stale preview is reloaded and requires a new group selection', async () 
   assert.equal(calls.at(-1), '/batches/B-1/knowledge/imports/IMP-1')
 })
 
-test('existing versions require matching product and color and cannot target a draft', async () => {
-  const docs = [
-    { id: 'KF-1', product_id: 'JX-220', color_code: '007', version: 3 },
-    { id: 'KF-2', product_id: 'JX-220', color_code: '008', version: 4 },
-    { id: 'KF-3', product_id: 'JX-180', color_code: '007', version: 2 },
-  ]
-  const { state, calls } = fixture({ docs, drafts: [{ id: 'KF-2' }] })
+test('confirm sends tags and visibility without a manual target', async () => {
+  const { state, calls } = fixture()
   state.choose(new File(['abc'], 'test.csv'))
   await state.parse()
-  assert.equal(state.matches(docs[0], state.group.value), true)
-  assert.equal(state.matches(docs[1], state.group.value), false)
-  assert.equal(state.matches(docs[2], state.group.value), false)
-  state.targets.value['1'] = 'KF-1'
-  state.targets.value['2'] = 'KF-2'
-  assert.equal(state.canSave.value, false)
-  state.checked.value = ['1']
-  assert.equal(state.canSave.value, true)
+  state.tagsText.value = '色卡，规格, 色卡'
+  state.visibility.value = 'public'
   await state.confirm()
-  assert.deepEqual(calls[1][2].groups, [{ group_id: '1', document_id: 'KF-1', expected_version: 3 }])
+  assert.deepEqual(calls[1][2].groups, [{ group_id: '1' }, { group_id: '2' }])
+  assert.deepEqual(calls[1][2].tags, ['色卡', '规格'])
+  assert.equal(calls[1][2].visibility, 'public')
 })
 
 test('overlarge files are rejected locally before upload', () => {

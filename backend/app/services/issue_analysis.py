@@ -2,11 +2,11 @@
 from collections import Counter, defaultdict
 from datetime import timedelta
 from decimal import Decimal
-from zoneinfo import ZoneInfo
 
 from sqlalchemy import select
 from sqlalchemy.orm import Session, aliased
 
+from app.core.timezone import SHANGHAI
 from app.db.models import AiRun, AuditLog, Conversation, Customer, Message, Ticket, TraceEvent
 from app.dependencies.auth import Actor
 from app.services.authorization import conversation_filter, ticket_filter
@@ -56,10 +56,9 @@ def issues(db: Session, actor: Actor) -> dict:
     costs = defaultdict(Counter)
     calls = 0
     labels = {}
-    tz = ZoneInfo("Asia/Shanghai")
-    today = actor.batch.clock_now.astimezone(tz).date()
+    today = actor.batch.clock_now.astimezone(SHANGHAI).date()
     for run, at, status, channel, customer, name in rows:
-        day, intent = at.astimezone(tz).date(), run.intent
+        day, intent = at.astimezone(SHANGHAI).date(), run.intent
         counts[intent] += 1
         topics[day][intent] += 1
         converted[intent] += run.message_id in ticket_sources

@@ -11,7 +11,7 @@ from sqlalchemy.orm import Session
 
 from app.core.config import Settings
 from app.core.security import COOKIE, digest, now
-from app.db.models import Account, AuditLog, CustomerOrder, LoginSession
+from app.db.models import Account, AuditLog, CustomerOrder, LoginSession, User
 from app.db.session import engine, get_db
 from app.main import app
 from app.services.accounts import NewAccount, add_account, workspace
@@ -39,6 +39,92 @@ class AuthTests(unittest.TestCase):
         self.batch = workspace(self.db, "test-" + uuid4().hex)
         self.prefix = f"{API}/batches/{self.batch.id}"
         self.admin_id, self.admin = self.member("manager", True)
+
+    def test_model_library(self):
+        from cryptography.fernet import Fernet
+        from app.db.models import ModelLibrary
+        from app.services.model_library import resolve_models
+
+        url = API + "/ai/models"
+        _, agent = self.member("agent")
+        self.assertEqual(agent.get(url).status_code, 403)
+        self.assertEqual(len(self.admin.get(url).json()["items"]), 3)
+        cfg = Settings(_env_file=None, model_encryption_key=Fernet.generate_key().decode())
+        secret = "sk-" + uuid4().hex
+        profile = dict(provider="openai", kind="chat", name="test", model="demo", key=secret,
+                       endpoint="https://api.openai.com/v1", input_price=1, output_price=2,
+                       message_budget=1, rolling_budget=10)
+        def send(action, revision, key="", **kwargs):
+            return self.admin.post(url, json=dict(action=action, revision=revision, id=key, **kwargs))
+
+        with patch("app.api.models.get_settings", return_value=cfg):
+            self.assertEqual(send("save", 0, profile={**profile, "endpoint": "http://localhost"}).status_code, 422)
+            key = send("save", 0, profile=profile).json()["id"]
+            self.assertNotIn(secret, str(self.db.get(ModelLibrary, self.batch.id).profiles))
+            listing = self.admin.get(url)
+            self.assertNotIn(secret, listing.text)
+            self.assertNotIn("encrypted", listing.text)
+            item = next(p for p in listing.json()["items"] if p["id"] == key)
+            self.assertEqual(item["masked_key"], "sk-******" + secret[-4:])
+            self.assertEqual(send("toggle", 0, key).status_code, 409)
+            self.assertEqual(send("toggle", 1, key).status_code, 200)
+            self.assertEqual(send("default", 2, key, confirm=True).status_code, 422)
+            self.assertEqual(send("toggle", 2, key).status_code, 200)
+            self.assertEqual(send("default", 3, key, confirm=True).status_code, 200)
+            runtime = resolve_models(self.db, self.batch.id, cfg)
+            self.assertEqual(runtime.deepseek_api_key.get_secret_value(), secret)
+            self.assertEqual(runtime.deepseek_model, "demo")
+            self.assertEqual(runtime.ai_mode, "mock")
+            self.assertEqual(send("delete", 4, key).status_code, 409)
+            self.assertEqual(send("toggle", 4, key).status_code, 409)
+            vector = dict(provider="ollama", kind="embedding", name="vector", model="demo",
+                          endpoint="http://127.0.0.1:11434/v1")
+            vid = send("save", 4, profile=vector).json()["id"]
+            with patch("app.api.models.encode_texts", return_value=None):
+                self.assertEqual(send("default", 5, vid, confirm=True).status_code, 409)
+            self.assertEqual(send("delete", 5, vid).status_code, 200)
+
+    def test_switch_vector_reindexes_published_knowledge(self):
+        from app.db.models import KnowledgeDocument, KnowledgeVersion
+        from app.services.model_library import resolve_models
+
+        bid = self.batch.id
+        self.db.add(KnowledgeDocument(batch_id=bid, id="model_doc", title="test"))
+        self.db.flush()
+        doc = KnowledgeVersion(batch_id=bid, id="model_version", document_id="model_doc",
+            version=1, status="published", visibility="public", valid_from=self.batch.initial_time, body="test")
+        self.db.add(doc)
+        self.db.commit()
+        url = API + "/ai/models"
+        profile = dict(provider="ollama", kind="embedding", name="local", model="test",
+                       endpoint="http://127.0.0.1:11434/v1")
+        response = self.admin.post(url, json=dict(action="save", revision=0, profile=profile))
+        payload = dict(action="default", revision=1, id=response.json()["id"], confirm=True)
+        vector = [1.] + [0.] * 511
+        with patch("app.api.models.encode_texts", return_value=[vector]), patch(
+                "app.services.knowledge_index.encode_texts", side_effect=lambda texts, settings: [vector]*len(texts)):
+            response = self.admin.post(url, json=payload)
+            self.assertEqual(response.status_code, 200, response.text)
+        self.db.refresh(doc)
+        self.assertEqual(doc.embedding_model, "ollama/test")
+        self.assertEqual(resolve_models(self.db, bid, Settings(_env_file=None)).embedding_model, doc.embedding_model)
+        self.assertEqual(len(doc.embedding), 512)
+
+    def test_shanghai_calendar_windows(self):
+        from datetime import datetime
+
+        self.assertEqual(self.db.connection().exec_driver_sql("SHOW timezone").scalar(), "Asia/Shanghai")
+        self.batch.initial_time = datetime.fromisoformat("2026-12-31T16:00:00Z")
+        self.batch.configuration = {**self.batch.configuration, "clock_now": "2027-01-01T16:00:00Z"}
+        self.db.flush()
+        url = self.prefix + "/analytics/"
+        result = self.admin.get(url + "trends")
+        self.assertEqual(result.json()["window"], {"from": "2027-01-01", "to": "2027-01-02"})
+        for end, expected in [("2027-01-01", "23:59:59.999999"), ("2027-01-01T00:00:00", "00:00:00")]:
+            response = self.admin.get(url + "overview", params={"from": "2026-12-31T16:00:00Z", "to": end})
+            window = response.json()["window"]
+            self.assertEqual(datetime.fromisoformat(window["from"]).isoformat(), "2027-01-01T00:00:00+08:00")
+            self.assertEqual(datetime.fromisoformat(window["to"]).isoformat(), f"2027-01-01T{expected}+08:00")
 
     def client(self):
         client = TestClient(app, base_url="http://localhost", client=("127.0.0.1", 4100),
@@ -348,7 +434,7 @@ class AuthTests(unittest.TestCase):
         self.assertIn("rolling_budget_used_cny", payload)
         self.assertIn("rolling_budget_remaining_cny", payload)
 
-    def test_candidate_requires_redaction_and_review(self):
+    def test_ticket_knowledge_requires_redaction_and_stays_internal(self):
         from app.db.models import Ticket
         _, agent = self.member("agent")
         res = agent.post(self.prefix + "/conversations/V03/tickets:confirm", json={"action_id":"candidate", "confirm":True})
@@ -363,9 +449,9 @@ class AuthTests(unittest.TestCase):
         self.assertEqual(result.status_code,201,result.text)
         self.assertTrue(agent.post(path,json=dict(body,action_id="valid")).json()["duplicate"])
         base=self.prefix+"/knowledge/documents/"+result.json()["document_id"]+"/versions"
-        self.assertEqual(agent.get(base).json()["items"],[])
+        self.assertEqual(agent.get(base).json()["items"][0]["visibility"], "internal")
         self.assertEqual(self.admin.post(base+"/1:publish?visibility=public").status_code,409)
-        self.assertEqual(self.admin.post(base+"/1:publish").status_code,200)
+        self.assertEqual(result.json()["status"], "published")
         self.assertEqual(agent.get(base).json()["items"][0]["body"],body["solution"])
         self.assertEqual(agent.get(self.prefix+"/conversations/V03/context").status_code,200)
 
@@ -418,17 +504,21 @@ class AuthTests(unittest.TestCase):
             return [c for c in search(self.db, self.batch, "紫色样片复验", "JX-220", settings,
                                       scope=scope).hits if c.document.id == draft["id"]]
 
-        self.assertFalse(hits("internal"))
+        self.assertTrue(hits("internal"))
         self.assertFalse(hits("public"))
-        imported, = [row for row in self.admin.get(base + "/drafts").json()["items"]
-                     if row["id"] == draft["id"]]
+        imported, = [row for row in self.admin.get(base + "/documents").json()["items"]
+                     if row["document_id"] == draft["id"]]
         self.assertTrue(imported["imported"])
         self.assertEqual(imported["visibility"], "internal")
-        publish = base + "/documents/" + draft["id"] + "/versions/1:publish?visibility=public"
-        self.assertEqual(agent.post(publish).status_code, 403)
-        self.assertEqual(self.admin.post(publish).status_code, 200)
-        self.assertFalse(hits("internal"))
-        hit, = hits("public")
+        self.assertEqual(imported["status"], "published")
+        detail = self.admin.get(base + "/documents/" + draft["id"])
+        self.assertEqual(detail.status_code, 200, detail.text)
+        self.assertEqual(detail.json()["title"], draft["title"])
+        self.assertEqual(len(detail.json()["chunks"]), draft["chunk_count"])
+        self.assertEqual(imported["chunk_count"], len(detail.json()["chunks"]))
+        self.assertIn("text", detail.json()["chunks"][0])
+        hit, = hits("internal")
+        self.assertFalse(hits("public"))
         chunks = updated.json()["groups"][0]["chunks"]
         ordinal, = [i for i, chunk in enumerate(chunks) if "紫色样片" in chunk["text"]]
         self.assertEqual(hit.chunk.ordinal, ordinal)
@@ -440,7 +530,7 @@ class AuthTests(unittest.TestCase):
         self.assertEqual(hit.metadata(1)["source_spans"][-1]["locator"]["line"], 4)
         response = agent.post(base + "/search", json={
             "message_id": "M01", "query": "紫色样片复验", "product_id": "JX-220",
-            "top_k": 1, "scope": "public",
+            "top_k": 1, "scope": "internal",
         })
         self.assertEqual(response.status_code, 200, response.text)
         result, = response.json()["items"]
@@ -464,16 +554,13 @@ class AuthTests(unittest.TestCase):
         first = self.admin.post(base + "/imports", files=file, data={"action_id": str(uuid4())})
         self.assertEqual(first.status_code, 201, first.text)
         second = self.admin.post(base + "/imports", files=file, data={"action_id": str(uuid4())}).json()
-        self.assertTrue(second["warnings"])
+        self.assertFalse(second["warnings"])
         path = base + "/imports/" + second["import_id"] + ":confirm"
         body = {"preview_hash": second["preview_hash"], "groups": [{"group_id": "1"}]}
-        self.assertEqual(self.admin.post(path, json=body).status_code, 409)
-        body["acknowledge_warnings"] = True
         result = self.admin.post(path, json=body)
         self.assertEqual(result.status_code, 201, result.text)
         draft, = result.json()["drafts"]
-        publish = base + "/documents/" + draft["id"] + "/versions/1:publish"
-        self.assertEqual(self.admin.post(publish).status_code, 200)
+        self.assertEqual(draft["version"], 1)
         listed, = [doc for doc in self.admin.get(base + "/documents").json()["items"]
                    if doc["document_id"] == draft["id"]]
         self.assertEqual(listed["color_code"], "003")
@@ -498,12 +585,14 @@ class AuthTests(unittest.TestCase):
         self.assertEqual(uploaded.status_code, 201, uploaded.text)
         preview = uploaded.json()
         confirmed = self.admin.post(base + "/imports/" + preview["import_id"] + ":confirm", json={
-            "preview_hash": preview["preview_hash"], "groups": [{"group_id": "1"}],
+            "preview_hash": preview["preview_hash"], "groups": [{"group_id": "1"}], "visibility": "public",
         })
         self.assertEqual(confirmed.status_code, 201, confirmed.text)
         draft, = confirmed.json()["drafts"]
-        published = self.admin.post(base + f"/documents/{draft['id']}/versions/1:publish?visibility=public")
-        self.assertEqual(published.status_code, 200, published.text)
+        from app.db.models import KnowledgeVersion
+        imported = self.db.get(KnowledgeVersion, (self.batch.id, draft["id"] + "@1"))
+        self.assertEqual(imported.status, "published")
+        self.assertEqual(imported.visibility, "public")
 
         incoming = agent.post(self.prefix + "/messages:ingest", json={
             "channel": "web", "channel_account": "WEB-TRACE",
@@ -529,9 +618,8 @@ class AuthTests(unittest.TestCase):
         self.assertNotIn("KB-TRACE-PRIVATE-93", trace.text)
 
     def test_import_version_switch_preserves_scope_and_survives_index_failure(self):
-        from app.db.models import KnowledgeVersion
+        from app.db.models import KnowledgeChunk, KnowledgeVersion
         from app.services.knowledge_reranker import Ranking
-
         base = self.prefix + "/knowledge"
         config = Settings(_env_file=None, embedding_mode="local", reranker_mode="local")
         vector = [1.0] + [0.0] * 511
@@ -548,43 +636,22 @@ class AuthTests(unittest.TestCase):
         path, body = upload("JX-220,007,旧样")
         doc, = self.admin.post(path, json=body).json()["drafts"]
         doc_id = doc["id"]
-        versions = base + "/documents/" + doc_id + "/versions/"
-        self.assertEqual(self.admin.post(versions + "1:publish").status_code, 200)
-        path, body = upload("JX-220,008,异色\nJX-220,007,新样\nJX-220,007,复核报告")
-        target, = body["groups"]
-        target.update(document_id=doc_id, expected_version=1)
-        self.assertEqual(self.admin.post(path, json=body).status_code, 409)
-        target.update(group_id="2", expected_version=2)
-        self.assertEqual(self.admin.post(path, json=body).status_code, 409)
-        target["expected_version"] = 1
+        old = self.db.get(KnowledgeVersion, (self.batch.id, doc_id + "@1"))
+        self.assertEqual(old.status, "published")
+        path, body = upload("JX-220,007,新样\nJX-220,007,复核报告")
         saved = self.admin.post(path, json=body)
         self.assertEqual(saved.status_code, 201, saved.text)
         latest, = saved.json()["drafts"]
         self.assertEqual((latest["id"], latest["version"], latest["chunk_count"]), (doc_id, 2, 2))
-        old = self.db.get(KnowledgeVersion, (self.batch.id, doc_id + "@1"))
-        with patch("app.api.knowledge_management.get_settings", return_value=config), patch(
-            "app.services.knowledge_index.encode_texts", return_value=None
-        ):
-            failure = self.admin.post(versions + "2:publish?visibility=public")
-        self.assertEqual(failure.status_code, 409)
-        self.assertEqual(failure.json()["error"]["code"], "INDEX_NOT_READY")
-        self.db.refresh(old)
-        self.assertEqual(old.status, "published")
-        self.assertEqual(self.db.get(KnowledgeVersion, (self.batch.id, doc_id + "@2")).visibility, "internal")
-
-        for version in self.db.scalars(select(KnowledgeVersion).where(
-            KnowledgeVersion.batch_id == self.batch.id, KnowledgeVersion.status == "published",
-        )):
-            version.embedding = vector
-            version.embedding_model = config.embedding_model
-        self.db.commit()
-        with patch("app.api.knowledge_management.get_settings", return_value=config), patch(
-            "app.services.knowledge_index.encode_texts", return_value=[vector, vector]
-        ):
-            published = self.admin.post(versions + "2:publish?visibility=public")
-        self.assertEqual(published.status_code, 200, published.text)
         self.db.refresh(old)
         self.assertEqual(old.status, "disabled")
+        new_version = self.db.get(KnowledgeVersion, (self.batch.id, doc_id + "@2"))
+        self.assertEqual(new_version.status, "published")
+        for model in (KnowledgeVersion, KnowledgeChunk):
+            for row in self.db.scalars(select(model).where(model.batch_id == self.batch.id)):
+                row.embedding = vector
+                row.embedding_model = config.embedding_model
+        self.db.commit()
 
         def score(_path, _text, candidates, _deadline):
             return Ranking({k: float("复核报告" in v) for k, v in candidates.items()}, "fixture")
@@ -594,35 +661,216 @@ class AuthTests(unittest.TestCase):
         ), patch("app.services.knowledge_reranker._predict", side_effect=score) as predict:
             response = self.admin.post(base + "/search", json={
                 "message_id": "M01", "query": "新样", "product_id": "JX-220",
-                "color_code": "007", "top_k": 1, "scope": "public",
+                "color_code": "007", "top_k": 1, "scope": "internal",
             })
         self.assertEqual(response.status_code, 200, response.text)
-        self.assertEqual(response.json()["rerank_status"], "applied")
         result, = response.json()["items"]
+        self.assertEqual(response.json()["rerank_status"], "applied")
         self.assertEqual(result["chunk_id"], doc_id + "@2#1")
-        self.assertEqual(result["source_spans"][0]["locator"]["record"], 4)
-        self.assertNotIn("新样", result["snippet"])
-        candidates = predict.call_args.args[2]
-        self.assertIn(doc_id + "@2#0", candidates)
-        self.assertNotIn(doc_id + "@1#0", candidates)
+        self.assertEqual(result["source_spans"][0]["locator"]["record"], 3)
+        self.assertIn("复核报告", result["snippet"])
+        self.assertIn(doc_id + "@2#0", predict.call_args.args[2])
+        self.assertNotIn(doc_id + "@1#0", predict.call_args.args[2])
 
-    def test_reviewed_spec_fields_are_limited_to_original_text(self):
+        # Exercise the real task bodies inside this test's rollback transaction.
+        from contextlib import nullcontext
+        from app.tasks.knowledge import embed_chunk, finalize_job
+        from app.db.models import KnowledgeJobItem
+        path, body = upload("JX-220,007,异步覆盖")
+        with patch("app.api.knowledge_imports.get_settings", return_value=config), patch(
+            "app.api.knowledge_imports.enqueue_job", return_value={"status": "queued"}
+        ):
+            queued = self.admin.post(path, json=body)
+        self.assertEqual(queued.status_code, 201, queued.text)
+        job = queued.json()["jobs"][0]["id"]
+        item = self.db.scalar(select(KnowledgeJobItem).where(KnowledgeJobItem.job_id == job))
+        args = (str(self.batch.id), job)
+        with patch("app.tasks.knowledge.SessionLocal") as sessions:
+            sessions.begin.side_effect = sessions.side_effect = lambda: nullcontext(self.db)
+            with patch("app.tasks.knowledge.prepare_chunks", side_effect=ValueError("bad index")):
+                failed = embed_chunk.run(*args, item.id)
+            self.assertEqual(finalize_job.run([failed], *args)["status"], "failed")
+            self.db.commit()
+            self.db.refresh(new_version)
+            self.assertEqual(new_version.status, "published")
+            with patch("app.api.knowledge_management.enqueue_job", return_value={"status":"queued"}):
+                retry = self.admin.post(base + "/jobs/" + job + ":retry")
+            self.assertEqual(retry.status_code, 200, retry.text)
+            with patch("app.services.knowledge_index.encode_texts", return_value=[vector]):
+                done = embed_chunk.run(*args, item.id)
+            self.assertEqual(finalize_job.run([done], *args)["status"], "ready")
+            self.db.commit()
+            self.assertEqual(new_version.status, "disabled")
+            self.assertEqual(self.db.get(KnowledgeVersion, (self.batch.id, doc_id + "@3")).status, "published")
+
+    @patch("app.api.knowledge_management.get_settings", return_value=Settings(_env_file=None, embedding_mode="mock"))
+    def test_bulk_knowledge_settings(self, settings):
+        base = self.prefix + "/knowledge/documents"
+        _, agent = self.member("agent")
+        docs = []
+        for key in ("first", "second"):
+            response = self.admin.post(base, headers={"Idempotency-Key": key}, json={
+                "title": key, "body": "规格", "tags": ["原有"], "action_id": key})
+            self.assertEqual(response.status_code, 201, response.text)
+            docs.append(dict(document_id=response.json()["document_id"], version=1, expected_row_version=1))
+
+        def change(op, key, client=self.admin):
+            return client.post(base + "/bulk", headers={"Idempotency-Key": key}, json={
+                "action_id": key, "documents": docs, "operation": op,
+                "reason": "资料核查", "tags": ["规格", "规格"] if op.endswith("_tags") else []})
+
+        self.assertEqual(change("disable", "forbidden", agent).status_code, 403)
+        add = change("add_tags", "add")
+        self.assertEqual(add.status_code, 200, add.text)
+        self.assertEqual(add.json()["changed"], 2)
+        self.assertTrue(change("add_tags", "add").json()["duplicate"])
+        self.assertEqual(change("disable", "stale").status_code, 409)
+        for revision, op in enumerate(("disable", "enable", "remove_tags", "reindex"), 2):
+            for doc in docs:
+                doc["expected_row_version"] = revision
+            response = change(op, op)
+            self.assertEqual(response.status_code, 200, response.text)
+            self.assertEqual(response.json()["changed"], 2)
+            inactive = self.admin.get(self.prefix + "/knowledge/drafts?include_disabled=true").json()["items"]
+            ids = {row["id"] for row in inactive if row["status"] == "disabled"}
+            for doc in docs:
+                self.assertEqual(doc["document_id"] in ids, op == "disable")
+                detail = agent.get(base + "/" + doc["document_id"])
+                self.assertEqual(detail.status_code, 404 if op == "disable" else 200)
+        listed = self.admin.get(base + "?page_size=100").json()["items"]
+        for doc in docs:
+            row = next(d for d in listed if d["document_id"] == doc["document_id"])
+            self.assertEqual(row["tags"], ["原有"])
+            self.assertEqual(row["index_state"], "ready")
+
+        settings.return_value = Settings(_env_file=None, embedding_mode="local")
+        for doc in docs:
+            doc["expected_row_version"] = 6
+        with patch("app.api.knowledge_management.enqueue_job", return_value={"status": "queued"}) as enqueue:
+            queued = change("reindex", "async-index")
+            self.assertEqual(queued.status_code, 200, queued.text)
+            self.assertEqual(len(queued.json()["job_ids"]), 2)
+            self.assertTrue(change("reindex", "async-index").json()["duplicate"])
+            self.assertEqual(enqueue.call_count, 2)
+
+    def test_rerank_settings_are_scoped_and_reversible(self):
+        config = Settings(_env_file=None, embedding_mode="local", reranker_mode="local",
+                          reranker_model_path="fixture")
+        self.enterContext(patch("app.api.demo.get_settings", return_value=config))
+        self.enterContext(patch("app.api.demo.local_encoder", return_value=object()))
+        self.enterContext(patch("app.api.demo.configured", side_effect=lambda cfg: cfg.reranker_mode == "local"))
+        self.enterContext(patch("app.api.human.get_settings", return_value=config))
+        self.enterContext(patch("app.services.knowledge_reranker.configured", return_value=True))
+        endpoint = self.prefix + "/knowledge/search-options"
+        self.assertTrue(self.admin.get(endpoint).json()["rerank"])
+        for enabled in (False, True):
+            result = self.admin.post(self.prefix + "/workspace", json={
+                "action_id": str(uuid4()), "expected_version": self.batch.policy["version"],
+                "rerank_enabled": enabled, "reranker_timeout_ms": 4500, "reranker_top_n": 15,
+                "knowledge_min_cosine": 0.5, "retrieval_mode": "hybrid",
+            })
+            self.assertEqual(result.status_code, 200, result.text)
+            actual = self.admin.get(endpoint).json()
+            self.assertTrue(actual["rerank_available"])
+            self.assertEqual(actual["rerank"], enabled)
+            self.assertEqual(actual["reranker_timeout_ms"], 4500)
+            self.assertEqual(actual["reranker_top_n"], 15)
+            self.assertEqual(actual["min_cosine"], 0.5)
+        _, agent = self.member("agent")
+        self.assertEqual(agent.post(API + "/ai/reranker-test", json={}).status_code, 403)
+
+    def test_knowledge_trash_lifecycle(self):
+        from app.db.models import KnowledgeCitation, KnowledgeDocument, KnowledgeVersion
+        base = self.prefix + "/knowledge/documents"
+        _, agent = self.member("agent")
+        docs = []
+        for key in ("甲", "乙"):
+            reply = self.admin.post(base, headers={"Idempotency-Key": str(len(docs))}, json={
+                "action_id": str(len(docs)), "title": key, "body": "回收站验证短语", "visibility": "public"})
+            self.assertEqual(reply.status_code, 201, reply.text)
+            docs.append(dict(document_id=reply.json()["document_id"], expected_row_version=1, version=1))
+
+        def action(op, targets, client=self.admin, **extra):
+            key = str(uuid4())
+            return client.post(base + "/bulk", headers={"Idempotency-Key": key}, json={
+                "action_id": key, "operation": op, "documents": targets, **extra})
+
+        def search():
+            result = agent.post(self.prefix + "/knowledge/search", json={
+                "query": "回收站验证短语", "scope": "public", "mode": "keyword", "min_lexical": 1})
+            self.assertEqual(result.status_code, 200, result.text)
+            return {row["document_id"] for row in result.json()["items"]}
+
+        first, second = sorted(d["document_id"] for d in docs)
+        docs.sort(key=lambda d: d["document_id"])
+        self.assertEqual(search(), {first, second})
+        self.assertEqual(agent.get(base + "/trash/items").status_code, 403)
+        self.assertEqual(action("delete", docs, agent, reason="重复").status_code, 403)
+        self.assertEqual(action("delete", docs).status_code, 422)
+        self.assertEqual(action("purge", docs, confirmation="永久删除").status_code, 409)
+        self.db.rollback()
+        self.db.add(KnowledgeCitation(batch_id=self.batch.id, id=str(uuid4()), source_message_id="M01",
+                    version_id=second + "@1", reference=second + "@1", purpose="customer",
+                    prompt_included=False, draft_used=False, quote_snapshot={"title": "历史引用"}))
+        self.db.commit()
+        result = action("delete", docs, reason="重复")
+        self.assertEqual(result.status_code, 200, result.text)
+        self.assertEqual(result.json()["changed"], 2)
+        self.assertFalse(search())
+        self.assertEqual(self.admin.get(base + "/" + first).status_code, 404)
+        rows = self.admin.get(base + "/trash/items").json()["items"]
+        self.assertEqual({d["document_id"] for d in rows if d["cited"]}, {second})
+        self.assertTrue(all(d["reason"] == "重复" for d in rows))
+        for d in docs:
+            d["expected_row_version"] = 2
+        self.assertEqual(action("purge", docs).status_code, 422)
+        self.assertEqual(action("purge", docs, confirmation="永久删除").status_code, 409)
+        self.db.rollback()
+        self.assertEqual(len(self.admin.get(base + "/trash/items").json()["items"]), 2)
+        self.assertEqual(action("restore", docs[1:]).status_code, 200)
+        self.assertEqual(search(), {second})
+        self.assertEqual(action("purge", docs[:1], confirmation="永久删除").status_code, 200)
+        self.assertFalse(self.admin.get(base + "/trash/items").json()["items"])
+        self.assertIsNone(self.db.get(KnowledgeDocument, (self.batch.id, first)))
+        self.db.expire_all()
+        self.assertIsNone(self.db.get(KnowledgeVersion, (self.batch.id, first + "@1")))
+        self.assertTrue(self.db.scalar(select(AuditLog).where(AuditLog.batch_id == self.batch.id,
+                                                            AuditLog.action_type == "knowledge_bulk_purge")))
+
+    def test_independent_test_search_policy_and_scope(self):
+        base = self.prefix + "/knowledge/search"
+        self.batch.configuration = {**self.batch.configuration, "workspace": {**self.batch.policy, "knowledge_top_k": 1}}
+        self.db.commit()
+        body = {"query": "JX220 的成分和克重", "scope": "public", "mode": "keyword"}
+        result = self.admin.post(base, json=body)
+        self.assertEqual(result.status_code, 200, result.text)
+        self.assertEqual(result.json()["effective_top_k"], 1)
+        self.assertEqual(result.json()["items"][0]["product_id"], "JX-220")
+        self.assertEqual(self.admin.post(base, json={**body, "top_k": 3}).json()["effective_top_k"], 3)
+        self.assertEqual(self.admin.post(base, json={**body, "min_cosine": 2}).status_code, 422)
+        with patch("app.api.demo.get_settings", return_value=Settings(_env_file=None, embedding_mode="mock")):
+            for mode in ["vector", "hybrid"]:
+                self.assertEqual(self.admin.post(base, json={**body, "mode": mode}).status_code, 409)
+
+    def test_manual_knowledge_is_enabled_without_review_queue(self):
         base = self.prefix + "/knowledge/documents"
         reply = self.admin.post(base, headers={"Idempotency-Key": "spec"}, json={
             "title": "克重说明", "body": "克重 210 克/平方米。", "product_id": "JX-220",
             "visibility": "public", "action_id": "spec"})
-        path = base + "/" + reply.json()["document_id"] + "/versions/1:prepare"
-        def approve(field):
-            return self.admin.post(path, headers={"Idempotency-Key": field}, json={
-                "expected_row_version": 1, "approved_fields": [field], "action_id": field})
-        self.assertEqual(approve("width_cm").status_code, 422)
-        self.assertEqual(approve("weight_gsm").status_code, 200)
-        draft = next(d for d in self.admin.get(self.prefix + "/knowledge/drafts").json()["items"]
-                     if d["id"] == reply.json()["document_id"])
-        self.assertEqual(draft["facts"]["weight_gsm"]["value"], 210)
-        self.assertNotIn("width_cm", draft["facts"])
+        self.assertEqual(reply.status_code, 201, reply.text)
+        listed, = [item for item in self.admin.get(self.prefix + "/knowledge/documents").json()["items"]
+                   if item["document_id"] == reply.json()["document_id"]]
+        self.assertEqual(listed["status"], "published")
+        self.assertEqual(listed["tags"], [])
+        self.assertTrue(listed["created_at"])
+        self.assertTrue(listed["updated_at"])
+        detail = self.admin.get(base + "/" + listed["document_id"])
+        self.assertEqual(detail.status_code, 200, detail.text)
+        chunks = detail.json()["chunks"]
+        self.assertEqual(listed["chunk_count"], len(chunks))
+        self.assertEqual([chunk["text"] for chunk in chunks], [listed["body"]])
 
-    def test_manual_knowledge_review_replay_and_atomic_switch(self):
+    def test_manual_knowledge_creates_and_updates_without_review(self):
         _, agent = self.member("agent")
         base = self.prefix + "/knowledge/documents"
         data = {"title": "色卡说明", "body": "客服提供色卡。", "visibility": "public"}
@@ -638,29 +886,16 @@ class AuthTests(unittest.TestCase):
         self.assertTrue(write(base, data, key="create").json()["duplicate"])
         self.assertEqual(write(base, dict(data, body="不同"), key="create").status_code, 409)
         path = base + "/" + doc + "/versions"
-        draft = path + "/1"
-        self.assertEqual(agent.get(path).json()["items"], [])
-        self.assertEqual(self.admin.post(draft + ":publish").status_code, 409)
-        prep = write(draft + ":prepare", {"expected_row_version": 1}).json()
-        self.assertEqual(prep["index_state"], "ready")
-        def publish(url, prepared, key):
-            return write(url + ":publish", {"expected_row_version": prepared["row_version"],
-                "expected_published_version": prepared["expected_published_version"],
-                "reason": "已核对", "prepared_hash": prepared["prepared_hash"]}, key=key)
-        edited = write(draft, dict(data, expected_row_version=2, body="已修改的色卡说明"), "PATCH")
+        self.assertEqual(agent.get(path).json()["items"][0]["status"], "published")
+        published = path + "/1"
+        edited = write(published, dict(data, expected_row_version=1, body="已修改的色卡说明", tags=["色卡", "客服"]), "PATCH")
         self.assertEqual(edited.status_code, 200, edited.text)
-        self.assertEqual(publish(draft, prep, "stale").status_code, 409)
-        prep = write(draft + ":prepare", {"expected_row_version": 3}).json()
-        first = publish(draft, prep, "first")
-        self.assertEqual(first.status_code, 200, first.text)
-        new = write(path, dict(data, base_version=1, expected_row_version=5))
-        self.assertEqual(new.status_code, 201, new.text)
         self.assertEqual(agent.get(path).json()["items"][0]["body"], "已修改的色卡说明")
-        prep = write(path + "/2:prepare", {"expected_row_version": 6}).json()
-        self.assertEqual(publish(path + "/2", prep, "second").json()["disabled_version"], 1)
-        self.assertTrue(publish(path + "/2", prep, "second").json()["duplicate"])
-        self.assertEqual([v["version"] for v in agent.get(path).json()["items"]], [2])
-        off = write(path + "/2:disable", {"expected_row_version": 8, "reason": "需要补充"})
+        listed, = [item for item in self.admin.get(self.prefix + "/knowledge/documents").json()["items"]
+                   if item["document_id"] == doc]
+        self.assertEqual(listed["tags"], ["色卡", "客服"])
+        self.assertEqual(listed["creator_name"], self.db.get(User, (self.batch.id, self.admin_id)).display_name)
+        off = write(published + ":disable", {"expected_row_version": 2, "reason": "需要补充"})
         self.assertEqual(off.status_code, 200, off.text)
         self.assertEqual(agent.get(path).json()["items"], [])
 

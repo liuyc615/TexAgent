@@ -43,6 +43,22 @@ class KnowledgeTests(unittest.TestCase):
     def search(self, k=None):
         return search(self.db, self.batch, "JX-220 克重", "JX-220", self.config, top_k=k)
 
+    def test_independent_retrieval_modes(self):
+        self.config.reranker_mode = "off"
+        def run(mode, **options):
+            return search(self.db, self.batch, "克重", None, self.config, mode=mode, **options)
+        with patch("app.services.knowledge_search.encode_texts", side_effect=AssertionError):
+            self.assertEqual(run("keyword").hits[0].metadata(1)["score_type"], "lexical_coverage")
+        vector = run("vector", min_cosine=0.85)
+        self.assertEqual([c.ref for c in vector.hits], ["K1@1", "K2@1"])
+        self.assertEqual(vector.hits[1].metadata(2)["score_type"], "cosine")
+        self.assertAlmostEqual(vector.hits[1].metadata(2)["score"], 0.9)
+        hybrid = run("hybrid", min_cosine=0.85)
+        self.assertAlmostEqual(hybrid.hits[0].rrf, 2/61)
+        self.assertAlmostEqual(hybrid.hits[2].rrf, 1/63)
+        with patch("app.services.knowledge_search.encode_texts", return_value=None):
+            self.assertEqual(run("vector").hits, [])
+
     def test_config_and_request_validation(self):
         data = dict(query="规格", message_id="M1", scope="public")
         with patch("app.schemas.get_settings", return_value=Settings(_env_file=None, knowledge_top_k=8)):

@@ -24,6 +24,7 @@ from sqlalchemy.dialects.postgresql import JSONB, UUID as PGUUID
 from sqlalchemy.orm import Mapped, mapped_column
 from pgvector.sqlalchemy import Vector
 
+from app.core.timezone import TIME_ZONE, parse_time, shanghai_time
 from app.db.base import Base
 
 
@@ -42,7 +43,7 @@ class DemoBatch(Base):
     purpose: Mapped[str] = mapped_column(String, nullable=False, server_default="demo")
     is_synthetic: Mapped[bool] = mapped_column(Boolean, nullable=False, server_default=text("true"))
     initial_time: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
-    timezone: Mapped[str] = mapped_column(String, nullable=False, server_default="Asia/Shanghai")
+    timezone: Mapped[str] = mapped_column(String, nullable=False, server_default=TIME_ZONE)
     status: Mapped[str] = mapped_column(String, nullable=False, server_default="active")
     created_by: Mapped[str] = mapped_column(String, nullable=False, server_default="system")
     created_at: Mapped[datetime] = mapped_column(
@@ -54,7 +55,7 @@ class DemoBatch(Base):
     @property
     def clock_now(self):
         value = (self.configuration or {}).get("clock_now")
-        return datetime.fromisoformat(value) if value else self.initial_time
+        return parse_time(value) if value else shanghai_time(self.initial_time)
 
     @property
     def policy(self):
@@ -263,7 +264,11 @@ class KnowledgeDocument(Base):
     id: Mapped[str] = mapped_column(String, primary_key=True)
     title: Mapped[str] = mapped_column(String, nullable=False)
     row_version: Mapped[int] = mapped_column(Integer, nullable=False, server_default="1")
+    created_by: Mapped[str | None] = mapped_column(String)
+    trash: Mapped[dict | None] = mapped_column(JSONB(none_as_null=True))
+    tags: Mapped[list[str]] = mapped_column(JSONB, nullable=False, server_default="[]")
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, server_default=func.now())
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, server_default=func.now(), onupdate=func.now())
 
 
 class KnowledgeVersion(Base):
@@ -341,6 +346,55 @@ class KnowledgeImport(Base):
     status: Mapped[str] = mapped_column(String)
     confirmation: Mapped[dict | None] = mapped_column(JSONB)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+
+
+class KnowledgeJob(Base):
+    __tablename__ = "knowledge_jobs"
+    __table_args__ = (
+        ForeignKeyConstraint(["batch_id"], ["demo_batches.id"], ondelete="CASCADE"),
+        ForeignKeyConstraint(["batch_id", "document_id"], ["knowledge_documents.batch_id", "knowledge_documents.id"], ondelete="CASCADE"),
+        ForeignKeyConstraint(["batch_id", "version_id"], ["knowledge_versions.batch_id", "knowledge_versions.id"], ondelete="CASCADE"),
+        Index("ix_knowledge_jobs_batch_created", "batch_id", "created_at"),
+        Index("ix_knowledge_jobs_status", "status"),
+    )
+
+    batch_id: Mapped[UUID] = mapped_column(PGUUID(as_uuid=True), primary_key=True)
+    id: Mapped[str] = mapped_column(String, primary_key=True)
+    document_id: Mapped[str | None] = mapped_column(String)
+    version_id: Mapped[str | None] = mapped_column(String)
+    job_type: Mapped[str] = mapped_column(String, nullable=False)
+    status: Mapped[str] = mapped_column(String, nullable=False, server_default="queued")
+    total_items: Mapped[int] = mapped_column(Integer, nullable=False, server_default="0")
+    completed_items: Mapped[int] = mapped_column(Integer, nullable=False, server_default="0")
+    failed_items: Mapped[int] = mapped_column(Integer, nullable=False, server_default="0")
+    attempt: Mapped[int] = mapped_column(Integer, nullable=False, server_default="0")
+    error_code: Mapped[str | None] = mapped_column(String)
+    error_message: Mapped[str | None] = mapped_column(Text)
+    created_by: Mapped[str] = mapped_column(String, nullable=False)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+    started_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    finished_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+
+
+class KnowledgeJobItem(Base):
+    __tablename__ = "knowledge_job_items"
+    __table_args__ = (
+        ForeignKeyConstraint(["batch_id", "job_id"], ["knowledge_jobs.batch_id", "knowledge_jobs.id"], ondelete="CASCADE"),
+        ForeignKeyConstraint(["batch_id", "chunk_id"], ["knowledge_chunks.batch_id", "knowledge_chunks.id"], ondelete="CASCADE"),
+        UniqueConstraint("batch_id", "job_id", "chunk_id", name="uq_knowledge_job_chunk"),
+        Index("ix_knowledge_job_items_status", "job_id", "status"),
+    )
+
+    batch_id: Mapped[UUID] = mapped_column(PGUUID(as_uuid=True), primary_key=True)
+    id: Mapped[str] = mapped_column(String, primary_key=True)
+    job_id: Mapped[str] = mapped_column(String, nullable=False)
+    chunk_id: Mapped[str | None] = mapped_column(String)
+    status: Mapped[str] = mapped_column(String, nullable=False, server_default="queued")
+    attempt: Mapped[int] = mapped_column(Integer, nullable=False, server_default="0")
+    error_code: Mapped[str | None] = mapped_column(String)
+    error_message: Mapped[str | None] = mapped_column(Text)
+    started_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    finished_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
 
 
 class KnowledgeChunk(Base):
@@ -705,3 +759,11 @@ class MessageKnowledgeRef(Base):
     citation_id: Mapped[str] = mapped_column(String, primary_key=True)
     confirmed_by: Mapped[str] = mapped_column(String)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+
+
+class ModelLibrary(Base):
+    __tablename__ = "model_libraries"
+
+    batch_id: Mapped[UUID] = mapped_column(ForeignKey("demo_batches.id", ondelete="CASCADE"), primary_key=True)
+    revision: Mapped[int] = mapped_column(Integer, nullable=False)
+    profiles: Mapped[dict] = mapped_column(JSONB, nullable=False)

@@ -2,11 +2,11 @@
 import { useKnowledgeImport } from './useKnowledgeImport.js'
 import { sourceLocation } from './tracePresentation.js'
 
-const props = defineProps({ batchId: String, documents: Array, drafts: Array })
+const props = defineProps({ batchId: String })
 const emit = defineEmits(['saved'])
 const {
-  file, preview, busy, failure, checked, targets, acknowledged, current, chunkNumber, options,
-  extension, changed, group, chunk, selected, documents, matches, canSave,
+  file, preview, busy, failure, checked, tagsText, visibility, acknowledged, current, chunkNumber, options,
+  extension, changed, group, chunk, selected, canSave,
   choose, showGroup, parse, confirm,
 } = useKnowledgeImport(props, drafts => emit('saved', drafts))
 </script>
@@ -26,7 +26,7 @@ const {
           <button type="button" class="button button-secondary" @click="$refs.picker.click()">{{ file ? '更换文件' : '选择文件' }}</button>
           <input ref="picker" hidden type="file" accept=".pdf,.docx,.xlsx,.csv,.md,.markdown,.txt"
             @change="choose($event.target.files[0]); $event.target.value = ''" />
-          <span class="filename">{{ file?.name || '上传后先核对切片，保存草稿不会发布' }}</span>
+          <span class="filename">{{ file?.name || '选择文件后可预览文档分段' }}</span>
           <button v-if="file" type="button" class="text-button" @click="choose(null)">清除选择</button>
           <button class="button button-primary" :disabled="!file || (preview && !changed)">
             {{ preview ? '重新解析' : '上传并预览' }}
@@ -78,14 +78,7 @@ const {
           </div>
         </div>
         <div class="reading">
-          <label>保存到
-            <select v-model="targets[group.group_id]" :disabled="!checked.includes(group.group_id)">
-              <option value="">新建文档</option>
-              <option v-for="doc in documents.filter(d => matches(d, group))" :key="doc.id" :value="doc.id">
-                {{ doc.title }} · {{ doc.id }}@{{ doc.version }} 的新版本
-              </option>
-            </select>
-          </label>
+          <div class="replace-note">{{ group.title }}<small>同名文件按分组覆盖，索引完成后生效</small></div>
           <div class="bar">
             <strong>切片 {{ chunkNumber + 1 }} / {{ group.chunks.length }}</strong>
             <button class="text-button primary" :disabled="!chunkNumber" @click="chunkNumber--">上一段</button>
@@ -104,8 +97,10 @@ const {
         <label><input v-model="acknowledged" type="checkbox" />我已核对以上提示</label>
       </div>
       <div class="bar">
+        <label>标签 <input v-model="tagsText" maxlength="200" placeholder="逗号分隔，留空沿用原标签" /></label>
+        <label>可见范围 <select v-model="visibility"><option value="">沿用原范围，新文件仅内部</option><option value="internal">仅内部</option><option value="public">对客可见</option></select></label>
         <span>已选 {{ selected.length }} / {{ preview.groups.length }} 组，未选分组将跳过</span>
-        <button class="button button-primary" :disabled="!canSave" @click="confirm">保存为内部草稿</button>
+        <button class="button button-primary" :disabled="!canSave" @click="confirm">导入文档</button>
       </div>
     </fieldset>
   </section>
@@ -123,7 +118,7 @@ fieldset { min-width:0; border:0; margin:0; padding:0 }
 summary { color:#236f65; cursor:pointer }
 .fields { display:grid; grid-template-columns:repeat(auto-fit,minmax(min(204px,100%),1fr)); gap:12px; margin-top:12px }
 .fields label, .reading label { display:grid; gap:5px; min-width:0 }
-.fields input, select { width:100%; min-width:0; padding:8px; border:1px solid #d5dfe2; color:var(--ink); background:white; border-radius:5px }
+.fields input, .bar input, select { width:100%; min-width:0; padding:8px; border:1px solid #d5dfe2; color:var(--ink); background:white; border-radius:5px }
 .review { border-top:1px solid var(--line); padding-top:14px }
 .inspector { display:grid; grid-template-columns:minmax(180px,30%) minmax(0,1fr); margin:12px 0; border:1px solid var(--line); border-radius:6px; overflow:hidden }
 .groups { max-height:380px; overflow:auto; background:#f7f9fa }
@@ -133,6 +128,8 @@ summary { color:#236f65; cursor:pointer }
 input[type=checkbox] { margin:0; width:15px; height:15px; flex:none; accent-color:var(--teal) }
 .reading { display:grid; gap:10px; padding:14px; grid-template-columns:minmax(0,1fr) }
 .excerpt { margin:0; white-space:pre-wrap; line-height:1.8; max-height:180px; overflow:auto; font-size:13px }
+.replace-note { display:grid; gap:3px; padding:9px 11px; border-radius:5px; color:#236f65; background:#f0f8f5; }
+.replace-note small { color:#6e817d; font-size:11px; }
 .reading ul { max-height:110px; overflow:auto; padding-left:18px }
 .notice { padding:10px 12px; color:#865427; background:#fff6ea; border-radius:5px; margin:12px 0 }
 .notice p { margin:0 0 5px }

@@ -10,7 +10,8 @@ export function useKnowledgeImport(props, onSaved, api = { request, submit }) {
   const busy = ref(false)
   const failure = ref('')
   const checked = ref([])
-  const targets = ref({})
+  const visibility = ref('')
+  const tagsText = ref('')
   const acknowledged = ref(false)
   const current = ref(0)
   const chunkNumber = ref(0)
@@ -24,21 +25,12 @@ export function useKnowledgeImport(props, onSaved, api = { request, submit }) {
   const group = computed(() => preview.value?.groups[current.value])
   const chunk = computed(() => group.value?.chunks[chunkNumber.value])
   const selected = computed(() => preview.value?.groups.filter(g => checked.value.includes(g.group_id)) || [])
-  const documents = computed(() => props.documents.filter(d => !props.drafts.some(draft => draft.id === d.id)))
-  function matches(doc, g) {
-    return doc.product_id === g.product_id && (doc.color_code || null) === (g.color_code || null)
-  }
-  const selection = computed(() => selected.value.map(g => {
-    const id = targets.value[g.group_id]
-    if (!id) return { group_id: g.group_id }
-    const doc = documents.value.find(d => d.id === id && matches(d, g))
-    return { group_id: g.group_id, document_id: id, expected_version: doc?.version }
-  }))
+  const selection = computed(() => selected.value.map(g => ({ group_id: g.group_id })))
   const canSave = computed(() => !busy.value && preview.value && !changed.value && selection.value.length > 0
-    && selection.value.every(t => !t.document_id || t.expected_version)
     && (!preview.value.warnings.length || acknowledged.value))
 
   function choose(next) {
+    visibility.value = tagsText.value = ''
     file.value = next
     options.value = defaults()
     preview.value = null
@@ -64,7 +56,6 @@ export function useKnowledgeImport(props, onSaved, api = { request, submit }) {
     options.value = Object.fromEntries(Object.entries(data.options).map(([key, value]) => [key, value ?? '']))
     preview.value = data
     checked.value = data.groups.map(g => g.group_id)
-    targets.value = Object.fromEntries(data.groups.map(g => [g.group_id, '']))
     acknowledged.value = false
     showGroup(0)
   }
@@ -103,6 +94,8 @@ export function useKnowledgeImport(props, onSaved, api = { request, submit }) {
     const data = preview.value
     try {
       const result = await sendJson(path + '/' + data.import_id + ':confirm', {
+        visibility: visibility.value || null,
+        tags: tagsText.value.trim() ? [...new Set(tagsText.value.split(/[,，]/).map(t => t.trim()).filter(Boolean))] : null,
         preview_hash: data.preview_hash, groups: selection.value, acknowledge_warnings: acknowledged.value,
       })
       choose(null)
@@ -129,8 +122,8 @@ export function useKnowledgeImport(props, onSaved, api = { request, submit }) {
   }
 
   return {
-    file, preview, busy, failure, checked, targets, acknowledged, current, chunkNumber, options,
-    extension, changed, group, chunk, selected, documents, matches, canSave,
+    file, preview, busy, failure, checked, tagsText, visibility, acknowledged, current, chunkNumber, options,
+    extension, changed, group, chunk, selected, canSave,
     choose, showGroup, parse, confirm,
   }
 }

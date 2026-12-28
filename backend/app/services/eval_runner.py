@@ -19,7 +19,7 @@ import time
 import urllib.error
 import urllib.request
 from dataclasses import dataclass
-from datetime import datetime, timedelta, timezone
+from datetime import datetime, timedelta
 from pathlib import Path
 from typing import Any
 from uuid import uuid4
@@ -27,6 +27,7 @@ from uuid import uuid4
 from sqlalchemy import create_engine, select
 from sqlalchemy.orm import Session
 
+from app.core.timezone import SHANGHAI, TIME_ZONE
 from app.core.config import get_settings
 from app.db.models import DemoBatch, InventorySnapshot, KnowledgeVersion
 
@@ -73,7 +74,7 @@ def _knowledge_refs(values: list[str] | None) -> set[str]:
 
 def prepare_fixture(batch_id: str, fixture: str) -> None:
     """Apply isolated synthetic fault fixtures to this evaluation batch."""
-    engine = create_engine(get_settings().database_url)
+    engine = create_engine(get_settings().database_url, connect_args={"options": f"-c timezone={TIME_ZONE}"})
     try:
         with Session(engine) as db, db.begin():
             batch = db.get(DemoBatch, batch_id)
@@ -346,7 +347,7 @@ def main() -> int:
     )
     report = {
         "evaluation_run_id": evaluation_run_id,
-        "generated_at": datetime.now(timezone.utc).isoformat(),
+        "generated_at": datetime.now(SHANGHAI).isoformat(),
         "base_url": args.base_url,
         "dataset": {
             "path": Path(args.eval_file).as_posix(), "sha256": dataset_sha256, "total": len(cases),

@@ -3,10 +3,12 @@ from collections.abc import Generator
 from sqlalchemy import create_engine
 from sqlalchemy.orm import Session, sessionmaker
 
+from app.core.timezone import TIME_ZONE
 from app.core.config import get_settings
 
 engine = create_engine(
     get_settings().database_url,
+    connect_args={"options": f"-c timezone={TIME_ZONE}"},
     pool_pre_ping=True,
     pool_recycle=1800,
 )

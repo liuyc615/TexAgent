@@ -14,7 +14,7 @@ from uuid import uuid4
 import httpx
 from fastapi.testclient import TestClient
 from sqlalchemy import create_engine, delete, func, select
-from sqlalchemy.orm import Session
+from sqlalchemy.orm import Session, sessionmaker
 
 from app.core.config import Settings, get_settings
 from app.db.models import AiRun, AuditLog, Contact, ContactIdentity, Conversation, DemoBatch, Message, ModelBudgetReservation, Ticket, TicketDraft, TicketDraftVersion, TicketEvent, TraceEvent, User
@@ -69,6 +69,11 @@ class DeepSeekDatabaseTests(unittest.TestCase):
             patch("app.services.deepseek.DeepSeekClient", return_value=cloud_client),
             patch("app.services.knowledge_search.encode_texts", return_value=None),
         ]
+        # The production budget ledger commits separately. Keep offline calls inside
+        # the rollback fixture except for the explicit cross-session ledger test.
+        if self._testMethodName != "test_rolling_model_budget_is_atomic_cross_batch_and_refunds_unused_reserve":
+            ledger = sessionmaker(bind=self.connection, join_transaction_mode="create_savepoint")
+            self.patches.append(patch("app.services.model_budget.SessionLocal", ledger))
         for item in self.patches:
             item.start()
 
@@ -205,6 +210,85 @@ class DeepSeekDatabaseTests(unittest.TestCase):
         self.assertEqual(preview["policy_version"], payload["expected_version"] + 1)
         spec = self.manager.post("/api/v1/ai/preview", json={"message": "JX-220 门幅 abcdefgh"}).json()
         self.assertFalse(any(item.get("reference") for item in spec["evidence"]))
+
+    def test_ai_settings_draft_publication_and_history(self):
+        path = "/api/v1/ai/config"
+        batch = self.manager.get("/api/v1/demo-batches/current").json()
+        save = f"/api/v1/batches/{batch['batch_id']}/workspace"
+        original = self.manager.get(path).json()
+        self.assertEqual(self.client.get(path).status_code, 403)
+        options = {"auto_intents": [], "knowledge_top_k": 2, "temperature": 0.35,
+                   "reply_instructions": "仅用于此次发布", "auto_paused": False, "suggest_only": False}
+        draft = self.manager.post("/api/v1/ai/preview", json={"message": "你好", "options": options})
+        self.assertEqual(draft.json()["policy_reason"], "INTENT_NOT_ENABLED")
+        self.assertEqual(self.manager.get(path).json()["options"], original["options"])
+        payload = {"expected_version": original["policy_version"], "action_id": str(uuid4()), **options}
+        for invalid in [{"max_tokens": 5000}, {"knowledge_top_k": 12}, {"temperature": -1},
+                        {"auto_paused": True, "suggest_only": True}]:
+            self.assertEqual(self.manager.post(save, json={**payload, **invalid}).status_code, 422)
+        saved = self.manager.post(save, json=payload)
+        self.assertEqual(saved.status_code, 200, saved.text)
+        self.assertNotIn("仅用于此次发布", self.client.get("/api/v1/demo-batches/current").text)
+        current = self.manager.get(path).json()
+        self.assertEqual(current["options"]["reply_instructions"], options["reply_instructions"])
+        self.assertEqual(current["history"][0]["options"], current["options"])
+        self.assertEqual(current["history"][1]["options"], original["options"])
+        old = self.manager.post("/api/v1/ai/preview", json={"message": "你好", "expected_version": original["policy_version"]})
+        self.assertEqual(old.status_code, 409)
+        restored = self.manager.post(save, json={**original["options"], "action_id": str(uuid4()),
+                                                  "expected_version": current["policy_version"]})
+        self.assertEqual(restored.status_code, 200, restored.text)
+        self.assertEqual(self.manager.get(path).json()["options"], original["options"])
+
+    def test_connection_probe_uses_fixed_input_and_single_attempt(self):
+        def respond(request):
+            body = json.loads(request.content)
+            self.assertEqual(json.loads(body["messages"][1]["content"])["message"], "你好")
+            return httpx.Response(200, json={
+                "choices": [{"finish_reason": "stop", "message": {"content": json.dumps({
+                    "intent": "greeting", "entities": {}, "confidence": 1.0,
+                })}}],
+                "usage": {"prompt_tokens": 100, "completion_tokens": 20},
+            })
+
+        client = DeepSeekClient(self.config, httpx.MockTransport(respond))
+        with patch("app.api.agent.get_settings", return_value=self.config), \
+                patch("app.services.model_budget.reserve", return_value=(Decimal("0.1"), None)), \
+                patch("app.services.model_budget.finalize") as finalize, \
+                patch("app.services.deepseek.DeepSeekClient", return_value=client):
+            response = self.manager.post("/api/v1/ai/connection-test", json={"confirm_cost": True})
+            self.assertEqual(response.status_code, 200, response.text)
+            self.assertTrue(response.json()["verified"])
+            self.assertEqual(len(response.json()["calls"]), 1)
+            self.assertEqual(response.json()["calls"][0]["input_tokens"], 100)
+            finalize.assert_called_once()
+
+    def test_paid_diagnostics_require_confirmation_and_reserve_without_business_writes(self):
+        path = "/api/v1/ai/live-preview"
+        probe = "/api/v1/ai/connection-test"
+        payload = {"message": "JX-220 的门幅是多少？", "options": {"reply_instructions": "用短句回复", "generation_enabled": True,
+                                                             "understanding_enabled": False}}
+        self.assertEqual(self.manager.post(path, json=payload).status_code, 422)
+        payload["confirm_cost"] = True
+        self.assertEqual(self.client.post(path, json=payload).status_code, 403)
+        self.assertEqual(self.manager.post(probe, json={}).status_code, 422)
+        before = self.db.scalar(select(func.count()).select_from(AiRun))
+        with patch("app.api.agent.get_settings", return_value=self.config), \
+                patch("app.services.model_budget.reserve", return_value=(Decimal("0.1"), None)), \
+                patch("app.services.model_budget.finalize") as finalize:
+            response = self.manager.post(path, json=payload)
+            self.assertEqual(response.status_code, 200, response.text)
+            self.assertTrue(response.json()["calls"][0]["attempted"])
+            self.assertIn("用短句回复", json.loads(self.requests[0].content)["messages"][0]["content"])
+            self.assertNotIn("offline-integration-secret", response.text)
+            self.assertEqual(response.json()["route"], "review")
+            payload["options"]["generation_enabled"] = False
+            self.assertEqual(self.manager.post(path, json=payload).json()["calls"], [])
+            self.assertEqual(finalize.call_count, 2)
+            with patch("app.services.model_budget.reserve", return_value=(Decimal(0), "BUDGET_EXCEEDED")):
+                self.assertEqual(self.manager.post(probe, json={"confirm_cost": True}).status_code, 409)
+            self.assertEqual(len(self.requests), 1)
+        self.assertEqual(self.db.scalar(select(func.count()).select_from(AiRun)), before)
 
     def test_ai_preview_is_mock_only_and_does_not_persist_business_records(self):
         batch_id = self.manager.get("/api/v1/demo-batches/current").json()["batch_id"]

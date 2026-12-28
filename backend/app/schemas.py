@@ -1,19 +1,63 @@
 from datetime import date, datetime
 from decimal import Decimal
-from typing import Literal
+from typing import Annotated, Literal
 from uuid import UUID
 
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import AfterValidator, BaseModel, ConfigDict, Field, model_validator
 
+from app.core.timezone import shanghai_time
 from app.core.config import get_settings
+
+
+ShanghaiDateTime = Annotated[datetime, AfterValidator(shanghai_time)]
 
 
 class StrictRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
 
+class AIOptions(StrictRequest):
+    intent_confidence: float | None = Field(default=None, ge=0.8, le=1, allow_inf_nan=False)
+    stock_max_age_minutes: int | None = Field(default=None, ge=1, le=30)
+    knowledge_min_lexical_score: float | None = Field(default=None, gt=0, le=1, allow_inf_nan=False)
+    suggest_only: bool | None = None
+    auto_paused: bool | None = None
+    auto_intents: list[Literal["stock", "spec", "greeting", "order"]] | None = None
+    retrieval_mode: Literal["keyword", "vector", "hybrid"] | None = None
+    knowledge_min_cosine: float | None = Field(default=None, ge=-1, le=1, allow_inf_nan=False)
+    rerank_enabled: bool | None = Field(default=None, strict=True)
+    reranker_top_n: int | None = Field(default=None, ge=10, le=40, strict=True)
+    reranker_timeout_ms: int | None = Field(default=None, ge=100, le=30000, strict=True)
+    knowledge_top_k: int | None = Field(default=None, ge=1, le=10)
+    understanding_enabled: bool | None = None
+    generation_enabled: bool | None = None
+    temperature: float | None = Field(default=None, ge=0, le=2, allow_inf_nan=False)
+    max_tokens: int | None = Field(default=None, ge=64, le=4096)
+    timeout_seconds: float | None = Field(default=None, gt=0, le=120, allow_inf_nan=False)
+    retry_enabled: bool | None = None
+    reply_instructions: str | None = Field(default=None, max_length=1000)
+    intent_instructions: str | None = Field(default=None, max_length=1000)
+
+    @model_validator(mode="after")
+    def check_mode(self):
+        if self.auto_paused and self.suggest_only:
+            raise ValueError("暂停和仅建议不能同时启用")
+        return self
+
+
 class AIPreviewRequest(StrictRequest):
+    options: AIOptions | None = None
+    expected_version: int | None = Field(default=None, ge=1)
+
     message: str = Field(min_length=1, max_length=2000, pattern=r"\S")
+
+
+class LivePreviewRequest(AIPreviewRequest):
+    confirm_cost: Literal[True]
+
+
+class ConnectionTestRequest(StrictRequest):
+    confirm_cost: Literal[True]
 
 
 class EvaluationScores(StrictRequest):
@@ -90,7 +134,7 @@ class IngestMessageRequest(StrictRequest):
     channel_account: str = Field(min_length=1, max_length=100)
     external_contact_id: str = Field(min_length=1, max_length=200)
     source_message_id: str = Field(min_length=1, max_length=200)
-    received_at: datetime
+    received_at: ShanghaiDateTime
     content: str = Field(min_length=1, max_length=10000)
     attachments: list[str] = Field(default_factory=list, max_length=20)
 
@@ -117,9 +161,13 @@ class KnowledgeSearchRequest(StrictRequest):
     color_code: str | None = None
     top_k: int = Field(
         default_factory=lambda: get_settings().knowledge_top_k, strict=True, ge=1, le=10,
-        description="最终返回数量上限。省略时使用服务端 KNOWLEDGE_TOP_K，默认 5。",
+        description="最终返回数量上限。省略时跟随当前批次的检索策略。",
     )
-    message_id: str
+    message_id: str | None = Field(default=None, min_length=1)
+    mode: Literal["auto", "keyword", "vector", "hybrid"] = "auto"
+    min_cosine: float | None = Field(default=None, ge=-1, le=1, allow_inf_nan=False)
+    min_lexical: float | None = Field(default=None, ge=0, le=1, allow_inf_nan=False)
+    rerank: bool | None = None
 
 
 class KnowledgeHit(BaseModel):
@@ -137,7 +185,11 @@ class KnowledgeHit(BaseModel):
     purpose: Literal["customer", "staff"]
     rank: int
     score: float
-    score_type: Literal["lexical_coverage", "rrf"]
+    score_type: Literal["lexical_coverage", "rrf", "cosine"]
+    cosine_score: float | None = None
+    lexical_score: float = 0
+    product_id: str | None = None
+    color_code: str | None = None
     rrf_rank: int | None
     rerank_score: float | None
     usable: bool
@@ -146,7 +198,13 @@ class KnowledgeHit(BaseModel):
 class KnowledgeSearchResponse(BaseModel):
     items: list[KnowledgeHit]
     trace_id: str | None = None
-    search_mode: Literal["mock_keyword", "hybrid"]
+    search_mode: Literal["mock_keyword", "hybrid", "vector", "keyword"]
+    elapsed_ms: float
+    rerank_ms: float
+    candidate_count: int
+    product_id: str | None = None
+    color_code: str | None = None
+    error_code: str | None = None
     effective_top_k: int
     rerank_status: Literal["applied", "skipped", "fallback"]
     degraded: bool
@@ -161,6 +219,9 @@ class KnowledgeDocumentItem(BaseModel):
     title: str
     body: str
     imported: bool
+    chunk_count: int = 0
+    index_state: str = "pending"
+    source_type: str | None = None
     version: int
     status: str
     visibility: str
@@ -168,6 +229,11 @@ class KnowledgeDocumentItem(BaseModel):
     color_code: str | None = None
     valid_from: datetime
     valid_to: datetime | None
+    tags: list[str] = Field(default_factory=list)
+    allowed_roles: list[str] = Field(default_factory=list)
+    creator_name: str = "系统"
+    created_at: datetime
+    updated_at: datetime
 
 
 class KnowledgeDocumentListResponse(BaseModel):
@@ -353,18 +419,12 @@ class TicketAssignRequest(StrictRequest):
     role: Literal["quality", "sales", "planner"]
 
 
-class WorkspaceChange(StrictRequest):
+class WorkspaceChange(AIOptions):
     action_id: str = Field(min_length=1, max_length=100)
     expected_version: int = Field(ge=1)
     advance_minutes: int = Field(default=0, ge=0, le=43200)
     high_hours: int | None = Field(default=None, ge=1, le=720)
     normal_hours: int | None = Field(default=None, ge=1, le=720)
-    intent_confidence: float | None = Field(default=None, ge=0.8, le=1, allow_inf_nan=False)
-    stock_max_age_minutes: int | None = Field(default=None, ge=1, le=30)
-    knowledge_min_lexical_score: float | None = Field(default=None, gt=0, le=1, allow_inf_nan=False)
-    suggest_only: bool | None = None
-    auto_paused: bool | None = None
-    auto_intents: list[Literal["stock", "spec", "greeting", "order"]] | None = None
     receipt_mode: Literal["success", "unknown", "failed"] | None = None
 
 
@@ -382,6 +442,21 @@ class DeliveryReceiptRequest(StrictRequest):
     external_message_id: str | None = Field(default=None, max_length=200)
 
 
+class KnowledgeTarget(StrictRequest):
+    document_id: str = Field(min_length=1, max_length=200)
+    version: int = Field(ge=1)
+    expected_row_version: int = Field(ge=1)
+
+
+class KnowledgeBulkAction(StrictRequest):
+    action_id: str = Field(min_length=1, max_length=100)
+    operation: Literal["enable", "disable", "add_tags", "remove_tags", "reindex", "delete", "restore", "purge"]
+    confirmation: str = Field(default="", max_length=20)
+    documents: list[KnowledgeTarget] = Field(min_length=1, max_length=100)
+    tags: list[str] = Field(default_factory=list, max_length=20)
+    reason: str = Field(default="", max_length=200)
+
+
 class KnowledgeDocumentCreate(StrictRequest):
     action_id: str = Field(min_length=1, max_length=100)
     title: str = Field(min_length=1, max_length=180)
@@ -391,12 +466,13 @@ class KnowledgeDocumentCreate(StrictRequest):
     visibility: Literal["public", "internal"] = "internal"
     trust_level: Literal["authoritative", "guidance", "reference"] = "guidance"
     body: str = Field(min_length=1, max_length=30000)
-    valid_from: datetime | None = None
-    valid_to: datetime | None = None
+    valid_from: ShanghaiDateTime | None = None
+    valid_to: ShanghaiDateTime | None = None
     allowed_roles: list[Literal["agent", "manager", "quality", "sales", "planner"]] = Field(
         default_factory=lambda: ["agent", "manager"], max_length=5,
     )
     owner_id: str | None = None
+    tags: list[str] = Field(default_factory=list, max_length=20)
 
 
 class KnowledgeVersionChange(KnowledgeDocumentCreate):

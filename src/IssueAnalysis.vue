@@ -1,9 +1,10 @@
 <script setup>
+import { customerLabel } from './customerLabel.js'
 import { ref, onMounted, computed } from 'vue'
 import { request, viewer } from './session.js'
 import { routes, intents } from './tracePresentation.js'
 import { presentCost } from './costPresentation.js'
-defineProps({ review: Object, knowledge: Object })
+defineProps({ review: Object })
 defineEmits(['open'])
 const prefix = '/batches/' + viewer.value.batch_id + '/analytics/issues'
 const stats = ref(null), examples = ref(null), topic = ref(''), error = ref('')
@@ -12,7 +13,7 @@ const stock = { available:'有可用库存', zero:'零库存', stale:'已过期'
 const percent = n => n == null ? '—' : Math.round(n * 1000) / 10 + '%'
 const low = computed(() => stats.value.issues.filter(i => i.low).sort((a,b) => b.low - a.low))
 const rows = computed(() => stats.value.costs.filter(c => c.group === grouping.value))
-const delivery = { sent:'模拟发送成功', failed:'模拟发送失败', unknown:'回执待核对' }
+const delivery = { sent:'已记录回复', failed:'发送失败', unknown:'回执待核对' }
 const loading = ref(false)
 let serial = 0
 async function load(key = '', page = 1) {
@@ -72,7 +73,9 @@ onMounted(() => load())
         <button :disabled="!examples.has_next" @click="load(topic,examples.page + 1)">下一页</button>
         <button @click="examples = null; topic = ''">收起复查</button>
       </div>
-      <div class="panels">
+      <details>
+        <summary>库存查询、审核结果与低置信度记录</summary>
+        <div class="panels">
         <div><h3>库存查询结果</h3>
           <div class="row" v-for="(label,key) in stock" :key="key">{{ label }}
             <meter :value="stats.stock[key] || 0" :max="Math.max(1,...Object.values(stats.stock))"/>{{ stats.stock[key] || 0 }}
@@ -86,17 +89,12 @@ onMounted(() => load())
           <span v-if="!low.length">暂无低置信度记录</span>
           <button v-for="i in low" :key="i.intent" @click="load(i.intent)">{{ intents[i.intent] }} · {{ i.low }}</button>
         </div>
-        <div><h3>知识命中率排行</h3>
-          <div class="row" v-for="i in [...(knowledge?.by_intent || [])].sort((a,b) => b.hit_rate - a.hit_rate)" :key="i.intent">
-            {{ intents[i.intent] }}<meter :value="i.hit_rate || 0"/>{{ percent(i.hit_rate) }}
-          </div>
-          <span v-if="!knowledge?.by_intent?.length">暂无检索样本</span>
         </div>
-      </div>
+      </details>
       <details v-if="stats.costs">
         <summary>模型调用 {{ stats.calls }} 次 · 按渠道、客户或日期查看人民币估算</summary>
         <select v-model="grouping" aria-label="费用分组"><option value="channel">按渠道</option><option value="customer">按客户</option><option value="day">按日期</option></select>
-        <p v-for="r in rows" :key="r.key">{{ ({ web:'网页', wecom:'企业微信' })[r.label] || r.label }} · {{ r.calls }} 次
+        <p v-for="r in rows" :key="r.key">{{ ({ web:'网页', wecom:'企业微信' })[r.label] || customerLabel(r.label) }} · {{ r.calls }} 次
           · 已计价 {{ presentCost(r).amount }}
           <strong v-if="r.unpriced_call_count || r.legacy_usd_call_count">{{ presentCost(r).note }}</strong>
         </p>

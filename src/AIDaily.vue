@@ -1,4 +1,5 @@
 <script setup>
+import { timeZone } from './dateTime.js'
 import { computed, ref, watch } from 'vue'
 import { backendApi } from './backendApi.js'
 import { colors, count, dayDetails, dayMetrics, linePath, metrics, money, percent, score,
@@ -60,7 +61,7 @@ const cards = computed(() => metrics.map(m => {
   <section class="daily" aria-label="AI 服务与 Token 成本">
     <div class="headline">
       <div><h2>AI 服务与 Token 成本</h2>
-        <small v-if="rows.length">{{ rows[0].date }} 至 {{ rows.at(-1).date }} · 当前批次 · 北京时间</small>
+        <small v-if="rows.length">{{ rows[0].date }} 至 {{ rows.at(-1).date }} · 当前批次 · {{ timeZone }}</small>
       </div>
       <div v-if="day" class="choices" role="group" aria-label="统计范围">
         <button v-for="n in [7,14]" :key="n" :aria-pressed="days===n" @click="changeDays(n)">近 {{ n }} 天</button>
@@ -128,7 +129,7 @@ const cards = computed(() => metrics.map(m => {
     <details>
       <summary>指标口径与缺失数据</summary>
       <dl>
-        <dt>统计日期</dt><dd>截至本批次演示时钟、最近入站消息和相关评价登记时间中的最晚日期。无业务日数量为零，无样本的均值、比例显示为 —。</dd>
+        <dt>统计日期</dt><dd>截至批次时钟、最近入站消息和相关评价登记时间中的最晚日期。无业务日数量为零，无样本的均值、比例显示为 —。</dd>
         <dt>AI 处理量</dt><dd>按客户消息入站日统计，每条进入 AI 的消息计一次，含规则答复、澄清和人工辅助。纯人工消息不计。会话按日去重，模型重试单计调用。</dd>
         <dt>未能回答</dt><dd>按处理记录识别规格缺少依据、库存或订单无法核实、系统失败且未生成草稿等情况。每条只计一个主因。正常澄清、合规转审、转人工、回退后有可用答复及单纯发送失败均不计为未答。未答率以结果可判定的处理消息为分母。</dd>
         <dt>处理耗时</dt><dd>按有有效计时的 AI 工作流计算，不含人工等待。零值或缺失的历史耗时不参与平均值和 P95。</dd>

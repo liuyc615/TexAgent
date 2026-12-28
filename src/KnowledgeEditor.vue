@@ -1,4 +1,5 @@
 <script setup>
+import { timeZone } from './dateTime.js'
 import { reactive, ref } from 'vue'
 import { request } from './session.js'
 
@@ -12,16 +13,12 @@ const form = reactive({
   valid_from: original.valid_from || props.clock, valid_to: original.valid_to || '',
   allowed_roles: original.allowed_roles || ['agent', 'manager'],
 })
+const tagsText = ref((original.tags || []).join(', '))
 const error = ref('')
 const busy = ref(false)
-const reason = ref('')
-const prepared = ref(null)
-const approvedFields = ref(Object.keys(original.facts || {}))
-const names = { composition: '成分', weight_gsm: '克重', width_cm: '门幅', abrasion_cycles: '耐磨次数' }
 const base = '/batches/' + props.batchId + '/knowledge/documents'
-const versions = base + '/' + encodeURIComponent(original.id) + '/versions'
-const version = versions + '/' + original.version
-const titles = { create: '创建知识草稿', edit: '编辑知识草稿', revise: '创建新版草稿', publish: '审核发布', disable: '停用版本' }
+const version = base + '/' + encodeURIComponent(original.document_id) + '/versions/' + original.version
+const titles = { create: '创建知识文档', edit: '编辑知识文档' }
 let previous = ''
 let actionId
 async function write(url, data, method = 'POST') {
@@ -34,27 +31,12 @@ async function submit() {
   if (busy.value) return
   busy.value = true
   error.value = ''
-  const revision = { expected_row_version: original.row_version }
   try {
-    if (props.mode === 'publish') {
-      if (!prepared.value) {
-        prepared.value = await write(version + ':prepare', { ...revision, visibility: form.visibility, approved_fields: approvedFields.value })
-        emit('saved', false)
-        return
-      }
-      const { row_version, prepared_hash, expected_published_version } = prepared.value
-      await write(version + ':publish', { expected_row_version: row_version, prepared_hash,
-        expected_published_version, reason: reason.value.trim() })
-    } else if (props.mode === 'disable') {
-      await write(version + ':disable', { ...revision, reason: reason.value.trim() })
-    } else {
-      const data = { ...form, product_id: form.product_id.trim() || null, color_code: form.color_code.trim() || null,
+      const data = { ...form, tags: [...new Set(tagsText.value.split(/[,，]/).map(tag => tag.trim()).filter(Boolean))], product_id: form.product_id.trim() || null, color_code: form.color_code.trim() || null,
         valid_from: form.valid_from || null, valid_to: form.valid_to || null }
       if (props.mode === 'create') await write(base, data)
-      if (props.mode === 'edit') await write(version, { ...data, ...revision }, 'PATCH')
-      if (props.mode === 'revise') await write(versions, { ...data, ...revision, base_version: original.version })
-    }
-    emit('saved', true)
+      if (props.mode === 'edit') await write(version, { ...data, expected_row_version: original.row_version }, 'PATCH')
+    emit('saved')
   } catch (e) { error.value = e.message }
   finally { busy.value = false }
 }
@@ -64,42 +46,24 @@ async function submit() {
     <form class="modal kb-edit" role="dialog" aria-modal="true" @submit.prevent="submit">
       <header class="modal-header"><h2>{{ titles[mode] }}</h2><button type="button" class="icon-button" aria-label="关闭" :disabled="busy" @click="emit('close')">×</button></header>
       <div class="modal-body">
-        <p v-if="original.id">{{ original.id }} · 第 {{ original.version }} 版 · 修订号 {{ original.row_version }}</p>
-        <template v-if="mode === 'publish' || mode === 'disable'">
-          <strong>{{ original.title }}</strong>
-          <p>{{ original.product_id || '通用' }} · {{ original.color_code || '不限色号' }} · {{ original.valid_from }} 至 {{ original.valid_to || '长期' }}</p>
-          <blockquote>{{ original.body }}</blockquote>
-          <label v-if="mode === 'publish' && original.imported">发布范围<select v-model="form.visibility" :disabled="!!prepared"><option value="public">公开</option><option value="internal">内部</option></select></label>
-          <p v-else>{{ form.visibility === 'internal' ? '仅内部参考' : '对客公开' }}</p>
-          <fieldset v-if="mode === 'publish' && original.trust_level !== 'reference' && Object.keys(original.proposed_facts || {}).length">
-            <legend>逐项核准规格 · 未选字段不能用于规格结论</legend>
-            <label v-for="(fact, field) in original.proposed_facts" :key="field" class="fact">
-              <input v-model="approvedFields" type="checkbox" :value="field" :disabled="!!prepared" />
-              {{ names[field] }} · {{ fact.quote }}（原文 {{ fact.span.join('–') }}）
-            </label>
-          </fieldset>
-          <p v-if="prepared">{{ prepared.index_profile }} 索引就绪 · {{ prepared.chunk_count }} 段 · {{ prepared.expected_published_version ? '将替换第 ' + prepared.expected_published_version + ' 版' : '当前无在用版本' }}</p>
-          <label v-if="prepared || mode === 'disable'">{{ prepared ? '审核说明' : '停用原因' }}<textarea v-model="reason" required maxlength="500" rows="2" /></label>
-        </template>
-        <template v-else>
           <label>标题<input v-model.trim="form.title" required maxlength="180"></label>
           <div class="pair">
             <label>分类<input v-model.trim="form.category" required maxlength="50"></label>
             <label>可信等级<select v-model="form.trust_level"><option value="guidance">流程指导</option><option value="reference">内部参考</option><option value="authoritative">权威资料</option></select></label>
             <label>适用型号<input v-model="form.product_id" placeholder="留空表示通用"></label>
             <label>适用色号<input v-model="form.color_code" placeholder="留空不限"></label>
-            <label>生效时间（含时区）<input v-model="form.valid_from" placeholder="默认批次时钟"></label>
-            <label>失效时间（含时区）<input v-model="form.valid_to" placeholder="留空长期有效"></label>
+            <label>生效时间（默认 {{ timeZone }}）<input v-model="form.valid_from" placeholder="默认批次时钟"></label>
+            <label>失效时间（默认 {{ timeZone }}）<input v-model="form.valid_to" placeholder="留空长期有效"></label>
           </div>
           <label>可见范围<select v-model="form.visibility"><option value="internal">内部</option><option value="public">对客公开</option></select></label>
+          <label>标签<input v-model="tagsText" placeholder="例如：产品规格, 维护说明" maxlength="200" /><small>使用逗号分隔多个标签</small></label>
           <label v-if="form.visibility === 'internal'"><input type="checkbox" v-model="form.allowed_roles" value="agent" /> 允许客服查阅（管理层始终可查阅）</label>
           <label>正文<textarea v-model="form.body" rows="6" required maxlength="30000" /></label>
-          <small>保存后进入草稿。审核发布前，原版本继续生效。</small>
-        </template>
+          <small>保存后立即更新知识文档。请确认可见范围。</small>
         <p role="alert" v-if="error">{{ error }}</p>
       </div>
       <footer class="modal-footer"><button class="button button-secondary" type="button" :disabled="busy" @click="emit('close')">取消</button>
-        <button class="button button-primary" :disabled="busy">{{ busy ? '处理中…' : mode === 'publish' ? prepared ? '确认发布' : '校验并准备索引' : mode === 'disable' ? '确认停用' : '保存草稿' }}</button>
+        <button class="button button-primary" :disabled="busy">{{ busy ? '处理中…' : mode === 'edit' ? '保存修改' : '创建并启用' }}</button>
       </footer>
     </form>
   </div>

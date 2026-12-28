@@ -1,4 +1,5 @@
 <script setup>
+import { formatDateTime } from './dateTime.js'
 import { onMounted, ref } from 'vue'
 import { request, roles, submit, viewer } from './session.js'
 
@@ -60,7 +61,7 @@ onMounted(reload)
           <tr v-for="row in accounts" :key="row.account_id">
             <td><strong>{{ row.display_name }}</strong><small>{{ row.username }}</small></td>
             <td>{{ roles[row.role] }}</td><td>{{ row.system_access ? '已授权' : '—' }}</td>
-            <td>{{ row.last_login_at ? new Date(row.last_login_at).toLocaleString('zh-CN') : '从未登录' }}</td>
+            <td>{{ row.last_login_at ? formatDateTime(row.last_login_at) : '从未登录' }}</td>
             <td><span class="status-chip" :class="row.active ? 'success' : 'warning'">{{ row.active ? '已启用' : '已停用' }}</span></td>
             <td><span v-if="row.account_id === viewer.account_id">本人</span><button v-else class="button button-secondary" @click="edit(row)">编辑权限</button></td>
           </tr>
@@ -72,7 +73,7 @@ onMounted(reload)
     <header class="panel-header"><h2>最近的账号操作</h2></header>
     <p v-if="!changes.length" class="subtle-text">暂无操作记录</p>
     <div v-for="entry in changes" :key="entry.audit_id" class="module-row">
-      <span>{{ new Date(entry.created_at).toLocaleString('zh-CN') }}</span>
+      <span>{{ formatDateTime(entry.created_at) }}</span>
       <span>{{ accounts.find(a => a.user_id === entry.actor_id)?.display_name || entry.actor_id }} · {{ names[entry.action_type] }}</span>
       <span>{{ accounts.find(a => a.account_id === entry.resource_id)?.username }}</span>
     </div>

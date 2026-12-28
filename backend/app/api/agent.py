@@ -1,35 +1,40 @@
+import time as timer
+from contextlib import contextmanager
 from datetime import date, datetime, time, timedelta
-from zoneinfo import ZoneInfo
 from uuid import UUID, uuid4
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Header
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
+from app.core.timezone import SHANGHAI
 from app.core.config import get_settings
-from app.db.models import AuditLog, Conversation, AiRun, Message, TraceEvent, KnowledgeCitation, KnowledgeVersion, MessageKnowledgeRef
+from app.services.model_library import resolve_models
+from app.db.models import DemoBatch, AuditLog, Conversation, AiRun, Message, TraceEvent, KnowledgeCitation, KnowledgeVersion, MessageKnowledgeRef
 from app.db.session import get_db
 from app.services.agent_workflow import build_workflow, policy_block, run_message
-from app.services.deepseek import PROMPT_VERSION
+from app.services.deepseek import PROMPT_VERSION, understand
+from app.services import model_budget
+from app.services.knowledge_reranker import RerankError, configured, model_directory, rerank
+from app.services.ai_options import effective_options, merge_options, model_settings
 from app.dependencies.auth import Actor, require
 from app.services.authorization import conversation_filter, conversation_for, visible_run, trace_summary
 from app.services.citations import describe, source_entities
 from app.services.knowledge_search import search
-from app.schemas import AIPreviewRequest, AttachCitation, CitationFeedback
+from app.schemas import ConnectionTestRequest, LivePreviewRequest, AIPreviewRequest, AttachCitation, CitationFeedback
 
 router = APIRouter(tags=["AI workflow and traces"])
 
 
-@router.get("/ai/config", dependencies=[Depends(require("config:read"))], summary="查询脱敏的模型配置状态，不触发付费调用")
-def ai_config() -> dict:
-    settings = get_settings()
+def ai_config(settings=None) -> dict:
+    settings = settings or get_settings()
     has_key = bool(settings.deepseek_api_key.get_secret_value().strip())
     return {
         "ai_mode": settings.ai_mode,
         "prompt_version": PROMPT_VERSION if settings.ai_mode == "live" else "mock-rules-v1",
         "knowledge_min_lexical_score": settings.knowledge_min_lexical_score,
         "knowledge_top_k": settings.knowledge_top_k,
-        "provider": "deepseek" if settings.ai_mode == "live" else "mock",
+        "provider": settings.chat_provider if settings.ai_mode == "live" else "mock",
         "model": settings.deepseek_model if settings.ai_mode == "live" else None,
         "has_api_key": has_key,
         "configured": settings.ai_mode == "live" and has_key,
@@ -50,13 +55,103 @@ def ai_config() -> dict:
     }
 
 
-@router.post("/ai/preview",
-             summary="使用 Mock 规则预览 AI 路由和回复，不写入业务记录")
+@router.post("/ai/reranker-test", summary="测试本地重排序模型")
+def probe_reranker(actor: Actor = Depends(require("config:write")), db: Session = Depends(get_db)):
+    return test_rank(resolve_models(db, actor.batch.id, get_settings()))
+
+
+def test_rank(settings):
+    from time import monotonic
+
+    if not configured(settings):
+        raise HTTPException(409, {"code": "RERANK_UNAVAILABLE", "message": "请先配置本地重排序模型"})
+    start = monotonic()
+    try:
+        result = rerank("这款布的克重是多少？", {"spec": "面料克重为每平方米 220 克。", "other": "交期需要复核。"},
+                        settings.model_copy(update={"reranker_timeout_ms": 30000}))
+    except RerankError as exc:
+        raise HTTPException(503, {"code": str(exc), "message": "本地重排序测试未完成：" + str(exc)}) from exc
+    return {"elapsed_ms": round((monotonic() - start) * 1000), "matched": result.scores["spec"] > result.scores["other"]}
+
+
+@router.get("/ai/config", summary="查询模型状态和当前批次策略")
+def current_config(actor: Actor = Depends(require("config:read")), db: Session = Depends(get_db)) -> dict:
+    settings = resolve_models(db, actor.batch.id, get_settings())
+    batch = actor.batch
+    pending = db.scalar(select(func.count()).select_from(AiRun).where(
+        AiRun.batch_id == batch.id, AiRun.state == "waiting_review", AiRun.reply_draft.is_not(None),
+    ))
+    options = effective_options(batch, settings)
+    return {
+        **ai_config(settings), **model_budget.snapshot(settings.deepseek_rolling_budget_cny),
+        **{k: options[k] for k in ("knowledge_top_k", "knowledge_min_lexical_score",
+                                    "understanding_enabled", "timeout_seconds")},
+        "embedding_mode": settings.embedding_mode, "reranker_mode": settings.reranker_mode,
+        "embedding_model": settings.embedding_model, "rerank_available": configured(settings),
+        "reranker_model": model_directory(settings.reranker_model_path).name if configured(settings) else None,
+        "options": options, "policy_version": batch.policy["version"],
+        "history": batch.configuration.get("ai_revisions", []), "pending_drafts": pending,
+    }
+
+
+@contextmanager
+def _paid_test(actor: Actor, db: Session, kind: str, settings=None):
+    settings = settings or resolve_models(db, actor.batch.id, get_settings())
+    config = ai_config(settings)
+    if not config["configured"] or not config["budget_configured"]:
+        raise HTTPException(409, {"code": "MODEL_NOT_READY", "message": "请先配置云端模式、密钥、单价和两项预算"})
+    test_id = f"TEST-{uuid4().hex}"
+    reserved, error = model_budget.reserve(
+        test_id, settings.deepseek_message_budget_cny, settings.deepseek_rolling_budget_cny,
+    )
+    if error:
+        raise HTTPException(409, {"code": error, "message": "模型预算不足或暂不可用"})
+    # Leave the conservative reservation intact on unexpected interruptions.
+    calls = []
+    yield reserved, calls
+    model_budget.finalize(test_id, calls)
+    db.add(AuditLog(batch_id=actor.batch.id, action_id=test_id, actor_id=actor.user.id,
+                    actor_role=actor.user.role, action_type=kind, resource_type="ai_test",
+                    resource_id=test_id, result="failed" if any(c["error_code"] for c in calls) else "succeeded",
+                    details={"calls": calls, "policy_version": actor.batch.policy["version"]}))
+    db.commit()
+
+
+@router.post("/ai/connection-test", summary="用固定文本验证模型连接，计入全局预算")
+def connection_test(body: ConnectionTestRequest, actor: Actor = Depends(require("config:write")),
+                    db: Session = Depends(get_db)) -> dict:
+    settings = model_settings(resolve_models(db, actor.batch.id, get_settings()), actor.batch.policy)
+    return test_chat(actor, db, settings)
+
+
+def test_chat(actor, db, settings):
+    with _paid_test(actor, db, "model_connection", settings) as (reserved, calls):
+        call = understand("你好", {}, deadline=timer.perf_counter() + settings.deepseek_timeout_seconds,
+                          budget_remaining=reserved, settings=settings, retry=False)
+        calls.extend(call.attempts())
+    return {"verified": call.status == "succeeded", "calls": calls}
+
+
+@router.post("/ai/preview", summary="只读规则预览，不调用模型")
 def ai_preview(body: AIPreviewRequest, actor: Actor = Depends(require("config:write")),
                db: Session = Depends(get_db)) -> dict:
-    # Preview is deliberately isolated from run_message. force_mock remains
-    # effective even when the service is configured for live model calls.
-    batch = actor.batch
+    return _preview(body, actor, db)
+
+
+@router.post("/ai/live-preview", summary="按候选策略调试，模型调用计入全局预算")
+def live_preview(body: LivePreviewRequest, actor: Actor = Depends(require("config:write")),
+                 db: Session = Depends(get_db)) -> dict:
+    return _preview(body, actor, db, live=True)
+
+
+def _preview(body: AIPreviewRequest, actor: Actor, db: Session, live: bool = False) -> dict:
+    current = actor.batch
+    if body.expected_version is not None and current.policy["version"] != body.expected_version:
+        raise HTTPException(409, {"code": "POLICY_CHANGED", "message": "策略已更新，请重新加载后再预览"})
+    overrides = body.options.model_dump(exclude_none=True) if body.options else {}
+    _, config = merge_options(current, overrides)
+    # A transient copy prevents unsaved options from being flushed into the real batch.
+    batch = DemoBatch(id=current.id, initial_time=current.initial_time, configuration=config)
     message = Message(batch_id=batch.id, id="preview", conversation_id="preview",
                       channel="preview", channel_account="preview", direction="inbound",
                       status="received", content=body.message)
@@ -69,7 +164,14 @@ def ai_preview(body: AIPreviewRequest, actor: Actor = Depends(require("config:wr
         "risk_level": "medium", "required_queries": [], "evidence_refs": [],
         "staff_evidence_refs": [], "evidence": [], "trace_events": [], "llm_calls": [],
     }
-    result = build_workflow(db, force_mock=True).invoke(state)
+    started = timer.perf_counter()
+    if live:
+        with _paid_test(actor, db, "model_preview") as (reserved, calls):
+            state["live_budget_remaining"] = reserved
+            result = build_workflow(db).invoke(state)
+            calls.extend(result.get("llm_calls", []))
+    else:
+        result = build_workflow(db, force_mock=True).invoke(state)
     policy = batch.policy or {}
     policy_reason = policy_block(result["route"], result["intent"], policy, policy.get("version"))
     if policy_reason:
@@ -81,7 +183,12 @@ def ai_preview(body: AIPreviewRequest, actor: Actor = Depends(require("config:wr
         if item.get("visibility") != "internal" and item.get("kind") != "order"
     ]
     return {
-        "preview": True, "mode": "mock", "persisted": False,
+        "preview": True, "mode": "live" if live else "mock", "persisted": False,
+        "duration_ms": round((timer.perf_counter() - started) * 1000),
+        "calls": result.get("llm_calls", []),
+        "steps": [{"node": e["node"], "duration_ms": e["duration_ms"], "status": e["status"],
+                   "reason": e["output_summary"].get("reason_code") or e.get("error_code")}
+                  for e in result["trace_events"]],
         "intent": result["intent"], "additional_intents": result.get("additional_intents", []),
         "entities": result.get("entities", {}), "route": result["route"],
         "risk_level": result.get("risk_level"), "reply_draft": result.get("reply_draft"),
@@ -220,7 +327,7 @@ def attach_citation(batch_id: UUID, message_id: str, body: AttachCitation,
         raise HTTPException(409, {"code": "STALE_CONVERSATION", "message": "请刷新会话"})
     entities = source_entities(db, message)
     result = search(db, actor.batch, body.query.strip(), entities.get("product_id"),
-                    get_settings(), scope="public", color_code=entities.get("color_code"))
+                    model_settings(resolve_models(db, actor.batch.id, get_settings()), actor.batch.policy), scope="public", color_code=entities.get("color_code"))
     hit = next((h for h in result.hits if h.ref == body.reference), None)
     if result.error or hit is None:
         raise HTTPException(409, {"code": "EVIDENCE_STALE", "message": "该片段已失效或不适用，请重新搜索"})
@@ -251,7 +358,6 @@ def references(batch_id: UUID, document_id: str, version: int | None = Query(Non
                actor: Actor = Depends(require("conversation:read")), db: Session = Depends(get_db)) -> dict:
     if start and end and start > end:
         raise HTTPException(422, {"code": "INVALID_DATE_RANGE", "message": "结束日期须不早于开始日期"})
-    tz = ZoneInfo("Asia/Shanghai")
     stmt = (select(Message, KnowledgeCitation, MessageKnowledgeRef.confirmed_by)
             .join_from(Message, Conversation).join_from(Message, MessageKnowledgeRef)
             .join_from(MessageKnowledgeRef, KnowledgeCitation).join_from(KnowledgeCitation, KnowledgeVersion)
@@ -261,9 +367,9 @@ def references(batch_id: UUID, document_id: str, version: int | None = Query(Non
     if version:
         stmt = stmt.where(KnowledgeVersion.version == version)
     if start:
-        stmt = stmt.where(Message.created_at >= datetime.combine(start, time.min, tz))
+        stmt = stmt.where(Message.created_at >= datetime.combine(start, time.min, SHANGHAI))
     if end:
-        stmt = stmt.where(Message.created_at < datetime.combine(end + timedelta(days=1), time.min, tz))
+        stmt = stmt.where(Message.created_at < datetime.combine(end + timedelta(days=1), time.min, SHANGHAI))
     total = db.scalar(select(func.count()).select_from(stmt.subquery()))
     rows = db.execute(stmt.order_by(Message.created_at.desc(), Message.id, KnowledgeCitation.id)
                       .offset((page - 1) * page_size).limit(page_size))

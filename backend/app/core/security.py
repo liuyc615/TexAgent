@@ -1,4 +1,4 @@
-from datetime import UTC, datetime
+from datetime import datetime
 from hashlib import sha256
 from secrets import compare_digest
 
@@ -6,6 +6,7 @@ from argon2 import PasswordHasher
 from argon2.exceptions import VerificationError
 from fastapi import HTTPException, Request
 
+from app.core.timezone import SHANGHAI
 from app.core.config import get_settings
 
 COOKIE = "texagent_session"
@@ -15,7 +16,7 @@ LOCAL = {"127.0.0.1", "::1", "localhost"}
 
 
 def now() -> datetime:
-    return datetime.now(UTC)
+    return datetime.now(SHANGHAI)
 
 
 def digest(token: str) -> str:

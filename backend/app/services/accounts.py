@@ -80,7 +80,7 @@ def demo_account(db: Session, role: Role) -> Account:
                     account = entry
             db.flush()
     if not account or not account.active or account.password_hash is not None:
-        raise HTTPException(403, {"code": "DEMO_DISABLED", "message": "演示账号不可用"})
+        raise HTTPException(403, {"code": "DEMO_DISABLED", "message": "快捷登录账号不可用"})
     return account
 
 

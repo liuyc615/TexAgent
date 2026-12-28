@@ -4,6 +4,21 @@ TexAgent 是面向纺织行业的智能客服 Agent 演示项目，名称取自 
 
 面向面试展示的 AI 生成数据客服工作台，当前包含 Vue 3 前端和 FastAPI 后端。项目中的客户、产品、订单、库存、知识和消息均为合成演示数据，不代表锦祥纺织科技的真实业务数据。
 
+## 日期与时区
+
+前端展示、后端计算、日志和应用的 PostgreSQL 会话统一使用 `Asia/Shanghai`（北京时间）。带时区的时间戳按同一时刻换算，未指定时区的输入按北京时间解释。订单预计日期等纯日期字段保留原日期。
+
+运营统计按北京时间零点划分自然日。概览接口的 `to=2027-01-01` 包含当天全天，`to=2027-01-01T00:00:00` 则截止到当天零点。
+
+## AI 配置
+
+管理层可以在 `/ai` 调整当前批次的模型参数、回复策略、意图与回复补充提示词、知识检索条数和覆盖率。服务端仍管理模型名称、密钥、单价、预算及向量与重排序服务。请从 `backend` 目录启动后端以读取该目录的 `.env`。
+
+- 保存草稿只写入当前浏览器标签页，按批次和用户区分。发布只提交改动项，使用工作台版本号避免覆盖其他人的修改。版本记录保留最近 20 个配置快照，载入旧版后须重新发布才会生效。
+- 关闭自动回复时，选择“仅生成建议”可保留待审核草稿。选择“暂停自动回复”会作废当前待审核回复草稿，恢复旧版策略也不会恢复已作废草稿。
+- 规则测试使用访客身份和关键词检索，不调用模型。连接测试使用固定问候。模型测试运行单轮访客流程，支持试用未发布的配置。库存、问候等规则分支可能无需调用模型。
+- 连接和模型测试要求明确确认，沿用全局预算预留与结算，调用摘要记入审计。调试不创建会话、消息、工单或正式 AI 运行记录。
+
 ## 当前阶段
 
 - P0 项目基线、P1 后端底座、P2 模拟数据与查询接口已经完成。
@@ -15,11 +30,24 @@ TexAgent 是面向纺织行业的智能客服 Agent 演示项目，名称取自 
 
 ## 知识文件导入
 
-在 `backend` 目录运行 `uv run alembic upgrade head` 升级至当前迁移头。管理层登录后进入“知识库”，选择 PDF、DOCX、Excel（.xlsx）、CSV、Markdown 或 TXT，逐段核对正文与来源。勾选分组后保存为内部草稿，单独审核发布或停用版本后才可控制检索范围。扫描 PDF 需预先完成 OCR。
+在 `backend` 目录运行 `uv run alembic upgrade head` 升级至当前迁移头。管理层登录后进入“知识库”，选择 PDF、DOCX、Excel（.xlsx）、CSV、Markdown 或 TXT，逐段核对正文与来源。勾选分组后可设置标签和可见范围，索引成功后自动生效。新文件默认仅内部可见。同名文件按分组覆盖，默认沿用原范围。扫描 PDF 需预先完成 OCR。
 
-客服和管理层可在“知识库 → 知识试搜”选择客户消息、检索范围和本次 Top K，查看命中片段、来源位置、分数及重排状态。试搜不会生成或发送回复。
+客服和管理层可在“知识库 → 命中测试”独立输入问题或关联客户消息。参数仅用于本次测试，不会生成或发送回复。未指定型号的独立测试会识别问题中唯一的 JX 型号。全文检索按关键词覆盖率排序，向量检索使用余弦相似度，混合检索按各自阈值筛选两路候选后做 RRF 融合。融合分不能与相似度直接比较。
+
+### 本地向量检索
+
+1. 在仓库根目录运行 `uv sync --locked --package backend --extra local-embeddings`。重新同步环境时保留该选项。
+2. 将 `BAAI/bge-small-zh-v1.5` 的完整 Sentence Transformers 模型放在 `backend/models/bge-small-zh-v1.5`，包括分词器、model.safetensors、modules.json 和 1_Pooling/config.json。该目录不提交 Git。
+3. 在 `backend/.env` 设置 `EMBEDDING_MODE=local`、`EMBEDDING_MODEL_PATH=backend/models/bge-small-zh-v1.5`、`EMBEDDING_MODEL=BAAI/bge-small-zh-v1.5`。向量分支默认阈值 `KNOWLEDGE_MIN_COSINE=0.6`。运行 API 与 Celery 时均从 backend 目录启动并使用同一环境。
+4. 已有批次在 backend 目录执行 `uv run --extra local-embeddings python -m app.services.knowledge_index --batch-id <批次UUID>`，再重启 API 和知识任务进程。新建演示批次自动索引，导入文件由 Celery 处理。指定向量或混合测试时如遇模型不符、缺失向量或编码失败会报错，检查本地配置后在文档管理里重建索引。
 
 最终 Top K 由 `backend/.env` 中的 `KNOWLEDGE_TOP_K` 控制，默认 5，可设 1～10。关键词候选最低覆盖率由 `KNOWLEDGE_MIN_LEXICAL_SCORE` 控制，默认 0.1，低于阈值的词项候选不作为证据。混合检索与本地 Reranker 的启用步骤见[后端说明](backend/README.md)，切片规则和接口见[知识库实现设计](设计/15-知识库实现设计.md)。
+
+### 本地重排序
+
+当前本地部署使用 Xenova/bge-reranker-base 的 ONNX INT8 导出。将该仓库的 `onnx/model_int8.onnx` 和 `tokenizer.json` 放在同一个目录 `backend/models/bge-reranker-base`。模型和分词器的 SHA-256 分别为 `2059d8ef0b6e935b4845e11b38c9af9e9e2e7b91f69fc99efe03254e0a7da8d3` 和 `48564c5c7d3fa64d85d95e65414a542385f88b0f128fd8d4163fd7a57f2be05c`。
+
+在本地向量配置基础上，设置 `RERANKER_MODE=local` 和 `RERANKER_MODEL_PATH=backend/models/bge-reranker-base`，重启后端。管理层可在“AI 配置 → 知识检索”测试模型，设置默认模式、阈值、重排序开关、候选数和超时，发布后对当前批次生效。模型测试使用固定的两条本地样例，最长等待 30 秒。命中测试的高级设置可临时开关重排。混合检索至少有两个候选时，重排序器对问题和候选逐对打分，再取 Top K。模型异常、超时或输入超过 512 个标记时保留融合顺序并提示回退。
 
 ## P7 账号与权限
 
@@ -50,7 +78,7 @@ Trace 的按轮关联、执行详情、来源展示、权限脱敏和配置策�
 需要 Node.js 20+ 或 22+、uv 和 Docker Compose。uv 按 `.python-version` 使用 Python 3.12，并把后端虚拟环境放在项目根目录的 `.venv`。先启动 PostgreSQL 16 与 pgvector：
 
 ```powershell
-docker compose up -d db
+docker compose up -d db redis
 ```
 
 后端初始化和启动步骤见 [后端 README](backend/README.md)。前端在项目根目录执行：
@@ -61,6 +89,15 @@ npm run dev
 ```
 
 前端构建使用 `npm run build`。API 文档在服务启动后访问 `/docs`。
+
+文件的混合索引由 Celery 后台任务并发处理，关键词索引在导入时直接完成。启动 API 后，在另一个终端从 `backend` 目录启动 worker。Windows 本地使用线程池：
+
+```powershell
+Set-Location backend
+uv run celery -A app.celery_app:celery_app worker --queues knowledge --pool=threads --concurrency 4 --loglevel INFO
+```
+
+可通过 `KNOWLEDGE_TASK_CONCURRENCY` 调整默认并发数。索引任务在知识库页面展示进度和失败片段，失败任务可重试。没有 worker 时任务会保持排队状态，发布操作会等待索引完成。
 
 `设计/openapi.json` 是目标接口设计。`设计/openapi-implemented.json` 是当前 FastAPI 已实现接口快照，可在 `backend` 目录执行 `uv run python -m app.export_openapi` 更新。
 

@@ -1,12 +1,14 @@
 import json
 import logging
-from datetime import UTC, datetime
+from datetime import datetime
+
+from app.core.timezone import SHANGHAI
 
 
 class JsonFormatter(logging.Formatter):
     def format(self, record: logging.LogRecord) -> str:
         payload: dict[str, object] = {
-            "timestamp": datetime.now(UTC).isoformat(),
+            "timestamp": datetime.now(SHANGHAI).isoformat(),
             "level": record.levelname.lower(),
             "logger": record.name,
             "message": record.getMessage(),

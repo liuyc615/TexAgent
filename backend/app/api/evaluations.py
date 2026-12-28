@@ -65,9 +65,9 @@ def _report():
             "cases": cases,
         }
     except FileNotFoundError:
-        raise HTTPException(404, {"code": "NO_REPORT", "message": "尚无 Mock 评测报告或数据集"}) from None
+        raise HTTPException(404, {"code": "NO_REPORT", "message": "尚无 规则评测报告或数据集"}) from None
     except (ValueError, OSError, TypeError, KeyError, AttributeError):
-        raise HTTPException(503, {"code": "INVALID_REPORT", "message": "Mock 评测报告暂不可用"}) from None
+        raise HTTPException(503, {"code": "INVALID_REPORT", "message": "规则评测报告暂不可用"}) from None
 
 
 def _review(row):

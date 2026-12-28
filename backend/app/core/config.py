@@ -16,6 +16,15 @@ class Settings(BaseSettings):
     api_prefix: str = "/api/v1"
     log_level: str = "INFO"
     ai_mode: str = Field(default="mock", pattern="^(mock|live)$")
+    model_encryption_key: SecretStr = SecretStr("")
+    model_endpoints: str = "https://api.openai.com/v1,http://127.0.0.1:11434/v1"
+    chat_provider: str = "deepseek"
+    embedding_endpoint: str = ""
+    embedding_request_model: str = ""
+    embedding_key: SecretStr = SecretStr("")
+    embedding_price: Decimal | None = None
+    embedding_limit: Decimal | None = None
+    embedding_rolling: Decimal | None = None
     deepseek_api_key: SecretStr = Field(default_factory=lambda: SecretStr(""))
     deepseek_base_url: str = "https://api.deepseek.com"
     deepseek_model: str = Field(default="deepseek-flash", min_length=1, max_length=100)
@@ -46,16 +55,21 @@ class Settings(BaseSettings):
     @classmethod
     def empty_price_is_unconfigured(cls, value: object) -> object:
         return None if value == "" else value
+    celery_broker_url: str = "redis://127.0.0.1:6379/0"
+    celery_result_backend: str = "redis://127.0.0.1:6379/1"
+    knowledge_task_concurrency: int = Field(default=4, ge=1, le=32)
     database_url: str = "postgresql+psycopg://agent:agent_dev_only@localhost:5432/textile_agent"
     demo_template_path: str = "设计/样例/demo.json"
     embedding_mode: str = Field(default="mock", pattern="^(mock|local)$")
     embedding_model: str = "BAAI/bge-small-zh-v1.5"
     embedding_model_path: str | None = None
     knowledge_top_k: int = Field(default=5, ge=1, le=10)
+    knowledge_min_cosine: float = Field(default=0.6, ge=-1, le=1, allow_inf_nan=False)
     knowledge_min_lexical_score: float = Field(default=0.1, ge=0, le=1, allow_inf_nan=False)
     reranker_mode: str = Field(default="off", pattern="^(off|local)$")
     reranker_model_path: str | None = None
-    reranker_top_n: int = Field(default=20, ge=10)
+    retrieval_mode: str = Field(default="auto", pattern="^(auto|keyword|vector|hybrid)$")
+    reranker_top_n: int = Field(default=20, ge=10, le=40)
     reranker_timeout_ms: int = Field(default=3000, gt=0)
 
 

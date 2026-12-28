@@ -1,4 +1,6 @@
 import hashlib
+import re
+import time
 from datetime import timedelta
 from uuid import UUID, uuid4
 
@@ -19,8 +21,12 @@ from app.services.agent_workflow import run_message
 from app.dependencies.auth import Actor, current_actor, require
 from app.services.authorization import conversation_filter, conversation_for, knowledge_filter, ticket_filter, visible_run, record
 from app.core.config import get_settings
+from app.services.model_library import resolve_models
 from app.schemas import KnowledgeDocumentListResponse, KnowledgeSearchResponse
 from app.services.knowledge_search import search
+from app.services.ai_options import model_settings, default_retrieval
+from app.services.knowledge_reranker import configured
+from app.services.embeddings import local_encoder
 from app.services.specifications import supported, requested, TERMS
 from app.services.citations import source_entities, timeline_refs
 from app.api.knowledge_management import metadata
@@ -74,7 +80,7 @@ def restart_demo(body: RestartDemo, actor: Actor = Depends(require("batch:restar
     if source and source.status == "frozen" and source.configuration.get("restart_key") == key:
         return {"batch_id": source.configuration["next_demo"], "duplicate": True}
     if not source or source.id != actor.batch.id or source.status != "active":
-        raise HTTPException(409, {"code": "BATCH_CHANGED", "message": "演示批次已变化，请刷新页面"})
+        raise HTTPException(409, {"code": "BATCH_CHANGED", "message": "批次已变化，请刷新页面"})
     fresh, duplicate = create_batch(db, CreateBatchRequest(
         template_id=source.template_id, purpose="demo", mode="mock",
     ), key, creator=actor.user.id, commit=False)
@@ -110,7 +116,7 @@ def freeze_demo(batch_id: UUID, idempotency_key: str = Header(alias="Idempotency
         DemoBatch.purpose == "demo", DemoBatch.is_synthetic,
     ).with_for_update(of=DemoBatch))
     if source is None:
-        raise HTTPException(404, {"code": "BATCH_NOT_FOUND", "message": "演示批次不存在或不可访问"})
+        raise HTTPException(404, {"code": "BATCH_NOT_FOUND", "message": "批次不存在或不可访问"})
     operation = f"freeze_demo:{actor.account.id}:{batch_id}"
     request_hash = hashlib.sha256(str(batch_id).encode()).hexdigest()
     existing = db.scalar(select(IdempotencyRecord).where(
@@ -218,7 +224,7 @@ def customer_profile(batch_id: UUID, customer_id: str, actor: Actor = Depends(re
             "satisfaction_average": round(sum(item.rating for item in feedbacks) / len(feedbacks), 2) if feedbacks else None,
             "satisfaction_count": len(feedbacks),
             "transaction_amount_cny": None,
-            "transaction_amount_unavailable_reason": "演示订单未包含成交金额字段",
+            "transaction_amount_unavailable_reason": "订单未包含成交金额字段",
         },
     }
 
@@ -356,7 +362,13 @@ def available_inventory(batch_id: UUID, product_id: str | None = None, color_cod
             response_model=KnowledgeDocumentListResponse)
 def knowledge_documents(batch_id: UUID, page: int = 1, page_size: int = 20, actor: Actor = Depends(require("knowledge:read")), db: Session = Depends(get_db)) -> dict:
     offset, limit = page_bounds(page, page_size)
-    stmt = select(KnowledgeVersion, KnowledgeDocument, KnowledgeChunk.color_code, KnowledgeChunk.id).join(
+    chunk_counts = select(
+        KnowledgeChunk.batch_id.label("batch_id"),
+        KnowledgeChunk.version_id.label("version_id"),
+        func.count(KnowledgeChunk.id).label("chunk_count"),
+    ).group_by(KnowledgeChunk.batch_id, KnowledgeChunk.version_id).subquery()
+    stmt = select(KnowledgeVersion, KnowledgeDocument, KnowledgeChunk.color_code,
+                  KnowledgeChunk.id, chunk_counts.c.chunk_count).join(
         KnowledgeDocument,
         (KnowledgeDocument.batch_id == KnowledgeVersion.batch_id)
         & (KnowledgeDocument.id == KnowledgeVersion.document_id),
@@ -364,24 +376,35 @@ def knowledge_documents(batch_id: UUID, page: int = 1, page_size: int = 20, acto
         KnowledgeChunk,
         (KnowledgeChunk.batch_id == KnowledgeVersion.batch_id)
         & (KnowledgeChunk.version_id == KnowledgeVersion.id) & (KnowledgeChunk.ordinal == 0),
-    ).where(KnowledgeVersion.batch_id == batch_id, knowledge_filter(actor))
+    ).outerjoin(
+        chunk_counts,
+        (chunk_counts.c.batch_id == KnowledgeVersion.batch_id)
+        & (chunk_counts.c.version_id == KnowledgeVersion.id),
+    ).where(KnowledgeVersion.batch_id == batch_id, KnowledgeDocument.trash.is_(None), knowledge_filter(actor))
     total = db.scalar(select(func.count()).select_from(stmt.subquery())) or 0
     rows = db.execute(stmt.order_by(
         KnowledgeDocument.title, KnowledgeDocument.id, KnowledgeVersion.version.desc(),
     ).offset(offset).limit(limit)).all()
+    users = {user.id: user.display_name for user in db.scalars(select(User).where(
+        User.batch_id == batch_id, User.id.in_([doc.created_by for _, doc, *_ in rows if doc.created_by]),
+    ))}
     return {"items": [{"document_id": doc.id, "product_id": version.product_id,
                        "color_code": color or version.color_code, "body": version.body, "title": version.title_snapshot or doc.title,
                        "row_version": doc.row_version, "category": version.category, "trust_level": version.trust_level,
                        "version": version.version, "status": version.status,
                        "visibility": version.visibility, "valid_from": version.valid_from,
-                       "valid_to": version.valid_to, "imported": chunk_id is not None}
-                      for version, doc, color, chunk_id in rows], "page": page, "page_size": page_size, "total": total}
+                       "valid_to": version.valid_to, "imported": chunk_id is not None,
+                       "chunk_count": chunk_count or 1, "index_state": version.index_state,
+                       "tags": doc.tags or [], "allowed_roles": version.allowed_roles if actor.user.role == "manager" else [], "creator_name": users.get(doc.created_by, "系统"),
+                       "created_at": doc.created_at, "updated_at": doc.updated_at,
+                       "source_type": version.source_type}
+                      for version, doc, color, chunk_id, chunk_count in rows], "page": page, "page_size": page_size, "total": total}
 
 
 @router.get("/batches/{batch_id}/knowledge/archive", summary="管理层查看全部知识文档目录")
 def knowledge_archive(batch_id: UUID, actor: Actor = Depends(require("knowledge:publish")),
                       db: Session = Depends(get_db)) -> dict:
-    docs = db.scalars(select(KnowledgeDocument).where(KnowledgeDocument.batch_id == batch_id)
+    docs = db.scalars(select(KnowledgeDocument).where(KnowledgeDocument.batch_id == batch_id, KnowledgeDocument.trash.is_(None))
                       .order_by(KnowledgeDocument.title, KnowledgeDocument.id))
     return {"items": [{"id": d.id, "title": d.title} for d in docs]}
 
@@ -395,7 +418,67 @@ def knowledge_versions(batch_id: UUID, document_id: str, actor: Actor = Depends(
         stmt = stmt.where(knowledge_filter(actor))
     rows = db.scalars(stmt.order_by(KnowledgeVersion.version.desc())).all()
     doc = db.get(KnowledgeDocument, (batch_id, document_id))
+    if doc and doc.trash:
+        return {"items": []}
     return {"items": [{**(metadata(doc, r) if actor.user.role == "manager" else {}), "version": r.version, "status": r.status, "visibility": r.visibility, "valid_from": r.valid_from, "valid_to": r.valid_to, "body": r.body} for r in rows]}
+
+
+@router.get("/batches/{batch_id}/knowledge/documents/{document_id}", summary="读取文档正文与分段")
+def knowledge_document_detail(batch_id: UUID, document_id: str,
+                              actor: Actor = Depends(require("knowledge:read")),
+                              db: Session = Depends(get_db)) -> dict:
+    doc = db.get(KnowledgeDocument, (batch_id, document_id))
+    if not doc or doc.trash:
+        raise HTTPException(404, {"code": "NOT_FOUND", "message": "找不到文档"})
+    stmt = select(KnowledgeVersion).where(
+        KnowledgeVersion.batch_id == batch_id,
+        KnowledgeVersion.document_id == document_id,
+    )
+    if actor.user.role != "manager":
+        stmt = stmt.where(knowledge_filter(actor))
+    version = db.scalar(stmt.order_by(KnowledgeVersion.version.desc()).limit(1))
+    if not version:
+        raise HTTPException(404, {"code": "NOT_FOUND", "message": "没有可查看的文档内容"})
+    chunks = db.scalars(select(KnowledgeChunk).where(
+        KnowledgeChunk.batch_id == batch_id,
+        KnowledgeChunk.version_id == version.id,
+    ).order_by(KnowledgeChunk.ordinal)).all()
+    return {
+        "document_id": document_id,
+        "title": version.title_snapshot or doc.title,
+        "status": version.status,
+        "index_state": version.index_state,
+        "source_type": version.source_type,
+        "source_import_id": version.source_import_id,
+        "body": version.body,
+        "chunks": [{
+            "id": chunk.id,
+            "ordinal": chunk.ordinal,
+            "section_path": chunk.section_path,
+            "start_char": chunk.start_char,
+            "end_char": chunk.end_char,
+            "text": chunk.text,
+            "source_spans": chunk.source_spans,
+        } for chunk in chunks] or [{
+            "id": version.id, "ordinal": 0, "section_path": "正文", "start_char": 0,
+            "end_char": len(version.body), "text": version.body, "source_spans": [],
+        }],
+    }
+
+
+@router.get("/batches/{batch_id}/knowledge/search-options", summary="命中测试可用模式与当前批次参数")
+def search_options(batch_id: UUID, actor: Actor = Depends(require("conversation:read")), db: Session = Depends(get_db)):
+    settings = model_settings(resolve_models(db, batch_id, get_settings()), actor.batch.policy)
+    vector = settings.embedding_mode == "local" and (bool(settings.embedding_endpoint) or local_encoder(settings.embedding_model_path) is not None)
+    return {
+        "vector": vector, "model": settings.embedding_model if vector else None,
+        "mode": default_retrieval(settings) if vector else "keyword",
+        "rerank_available": vector and configured(resolve_models(db, batch_id, get_settings())),
+        "rerank": vector and configured(settings),
+        "reranker_top_n": settings.reranker_top_n, "reranker_timeout_ms": settings.reranker_timeout_ms,
+        "top_k": settings.knowledge_top_k, "min_cosine": settings.knowledge_min_cosine,
+        "min_lexical": actor.batch.policy.get("knowledge_min_lexical_score", settings.knowledge_min_lexical_score),
+    }
 
 
 @router.post(
@@ -408,32 +491,62 @@ def knowledge_search(
 ) -> dict:
     if body.scope == "internal":
         actor.require("knowledge:internal")
-    message = db.get(Message, (batch_id, body.message_id))
-    if message is None or message.direction != "inbound":
-        raise HTTPException(404, detail={"code": "SOURCE_MESSAGE_NOT_FOUND", "message": "关联的客户消息不存在"})
-    conversation_for(db, actor, message.conversation_id)
-    entities = source_entities(db, message)
-    product_id = entities.get("product_id")
-    color = entities.get("color_code")
-    if color and body.color_code and color != body.color_code:
-        raise HTTPException(409, {"code": "COLOR_MISMATCH", "message": "色号与关联消息不一致"})
-    if product_id and body.product_id and body.product_id != product_id:
-        raise HTTPException(409, detail={
-            "code": "PRODUCT_MISMATCH", "message": "查询型号与这条消息已确认的型号不一致",
-        })
+    actor.require("conversation:read")
+    product_id, color = body.product_id, body.color_code
+    if body.message_id:
+        message = db.get(Message, (batch_id, body.message_id))
+        if message is None or message.direction != "inbound":
+            raise HTTPException(404, detail={"code": "SOURCE_MESSAGE_NOT_FOUND", "message": "关联的客户消息不存在"})
+        conversation_for(db, actor, message.conversation_id)
+        entities = source_entities(db, message)
+        product_id = product_id or entities.get("product_id")
+        color = color or entities.get("color_code")
+        if entities.get("color_code") and body.color_code and entities["color_code"] != body.color_code:
+            raise HTTPException(409, {"code": "COLOR_MISMATCH", "message": "色号与关联消息不一致"})
+        if entities.get("product_id") and body.product_id and body.product_id != entities["product_id"]:
+            raise HTTPException(409, detail={"code": "PRODUCT_MISMATCH", "message": "查询型号与这条消息已确认的型号不一致"})
     query = body.query.strip()
     if not query:
         raise HTTPException(422, detail={"code": "VALIDATION_ERROR", "message": "查询内容不能为空"})
+    if not body.message_id and not product_id:
+        models = set(re.findall(r"(?<![A-Z0-9-])JX-?(\d{3})(?![A-Z0-9-])", query.upper()))
+        if len(models) == 1:
+            product_id = "JX-" + models.pop()
+    stored = model_settings(resolve_models(db, batch_id, get_settings()), actor.batch.policy)
+    model = body.mode
+    if model == "auto":
+        model = default_retrieval(stored)
+    if model in ("vector", "hybrid") and stored.embedding_mode != "local":
+        raise HTTPException(409, {"code": "VECTOR_UNAVAILABLE", "message": "本地向量模型尚未启用"})
+    if body.rerank and (model != "hybrid" or not configured(resolve_models(db, batch_id, get_settings()))):
+        raise HTTPException(409, {"code": "RERANK_UNAVAILABLE", "message": "本地重排模型尚未启用"})
+    effective = stored.model_copy(update={
+        "reranker_mode": stored.reranker_mode if body.rerank is None else "local" if body.rerank else "off",
+    })
+    started = time.perf_counter()
     result = search(
-        db, actor.batch, query, product_id or body.product_id, get_settings(),
-        scope=body.scope, top_k=body.top_k, color_code=color or body.color_code,
+        db, actor.batch, query, product_id, effective,
+        scope=body.scope, top_k=body.top_k if "top_k" in body.model_fields_set else actor.batch.policy.get("knowledge_top_k", body.top_k), color_code=color,
+        mode=model,
+        min_cosine=body.min_cosine,
+        min_lexical=body.min_lexical,
+        unrestricted_filters=body.message_id is None,
     )
+
+    if result.error and result.rerank_status != "fallback" and body.mode in ("vector", "hybrid"):
+        raise HTTPException(409, {"code": result.error, "message": "向量检索不可用，请检查本地模型并为缺失向量的文档重建索引。"})
     public = body.scope == "public"
     fields = requested(query) if any(term in query for words in TERMS.values() for term in words) else []
     return {
         **result.summary(), "trace_id": None,
+        "product_id": product_id, "color_code": color, "error_code": result.error,
+        "rerank_ms": result.elapsed_ms, "candidate_count": len(result.candidates),
+        "elapsed_ms": round((time.perf_counter() - started) * 1000, 2),
         "items": [
             {**hit.metadata(rank), "snippet": hit.text if hit.chunk else hit.text[:240],
+             "cosine_score": hit.cosine, "lexical_score": hit.lexical,
+             "product_id": hit.version.product_id,
+             "color_code": hit.chunk.color_code if hit.chunk and hit.chunk.color_code else hit.version.color_code,
              "purpose": "customer" if public else "staff", "supported_fields": list(supported(hit)),
              "usable": public and not result.error and set(fields).issubset(supported(hit))}
             for rank, hit in enumerate(result.hits, 1)
@@ -560,16 +673,31 @@ def assignees(batch_id: UUID, actor: Actor = Depends(require("ticket:assign")), 
 
 
 @router.get("/batches/{batch_id}/knowledge/drafts", summary="管理层待发布知识")
-def knowledge_drafts(batch_id: UUID, actor: Actor = Depends(require("knowledge:publish")),
+def knowledge_drafts(batch_id: UUID, include_disabled: bool = False, actor: Actor = Depends(require("knowledge:publish")),
                      db: Session = Depends(get_db)):
+    condition = KnowledgeVersion.status == "draft"
+    if include_disabled:
+        latest = select(KnowledgeVersion.document_id, func.max(KnowledgeVersion.version).label("number")).where(
+            KnowledgeVersion.batch_id == batch_id).group_by(KnowledgeVersion.document_id).subquery()
+        condition |= (KnowledgeVersion.status == "disabled") & select(latest).where(
+            latest.c.document_id == KnowledgeVersion.document_id,
+            latest.c.number == KnowledgeVersion.version,
+        ).exists()
     rows = db.execute(select(KnowledgeVersion, KnowledgeDocument, KnowledgeChunk.import_id).join(
         KnowledgeDocument, (KnowledgeDocument.batch_id == KnowledgeVersion.batch_id)
         & (KnowledgeDocument.id == KnowledgeVersion.document_id)
     ).outerjoin(KnowledgeChunk, (KnowledgeChunk.batch_id == KnowledgeVersion.batch_id)
                 & (KnowledgeChunk.version_id == KnowledgeVersion.id) & (KnowledgeChunk.ordinal == 0))
-    .where(KnowledgeVersion.batch_id == batch_id, KnowledgeVersion.status == "draft"))
-    return {"items": [{"id": doc.id, **metadata(doc, version), "body": version.body, "version": version.version,
+    .where(KnowledgeVersion.batch_id == batch_id, KnowledgeDocument.trash.is_(None), condition))
+    creators = dict(db.execute(select(User.id, User.display_name).where(User.batch_id == batch_id)).all())
+    return {"items": [{"id": doc.id, "status": version.status, "tags": doc.tags,
+                       "created_at": doc.created_at, "updated_at": doc.updated_at,
+                       "creator_name": creators.get(doc.created_by, "系统"), **metadata(doc, version), "body": version.body, "version": version.version,
                        "visibility": version.visibility, "product_id": version.product_id,
                        "category": version.category, "source_type": version.source_type,
                        "source_ticket_id": version.source_ticket_id,
+                       "chunk_count": db.scalar(select(func.count()).select_from(KnowledgeChunk).where(
+                           KnowledgeChunk.batch_id == version.batch_id,
+                           KnowledgeChunk.version_id == version.id,
+                       )) or 1,
                        "imported": imported is not None} for version, doc, imported in rows]}

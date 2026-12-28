@@ -1,3 +1,4 @@
+import { shanghaiDay } from './dateTime.js'
 export const priorities = { urgent: '紧急', high: '高', normal: '普通', low: '低' }
 export const states = { new: '新会话', ai_processing: 'AI 处理中', pending_agent: '待客服处理', agent_processing: '客服处理中', waiting_customer: '等待客户', closed: '已结束' }
 const order = Object.keys(priorities)
@@ -35,8 +36,7 @@ export function queueRows(conversations, tickets, filter, query) {
 
 export function ticketMatches(ticket, filters) {
   const owner = ticket.assigned_to || ticket.assignee_id || 'unassigned'
-  const due = new Date(Date.parse(ticket.sla_due_at) + 8 * 3600000)
-  const day = Number.isNaN(due.valueOf()) ? '' : due.toISOString().slice(0,10)
+  const day = shanghaiDay(ticket.sla_due_at)
   return (!filters.priority || ticket.priority === filters.priority) &&
     (!filters.owner || owner === filters.owner) &&
     (!filters.intent || (ticket.intent || 'unclassified') === filters.intent) &&

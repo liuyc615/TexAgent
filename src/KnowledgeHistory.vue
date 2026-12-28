@@ -1,4 +1,5 @@
 <script setup>
+import { formatDateTime } from './dateTime.js'
 import { ref, computed, watch } from 'vue'
 import { can, request } from './session.js'
 
@@ -93,7 +94,7 @@ function lines(row, other) {
     <div v-if="selected" class="columns">
       <article v-for="row in [selected, prior !== selected && prior].filter(Boolean)" :key="row.version">
         <strong>{{ row.title }} 第 {{ row.version }} 版 · {{ labels[row.status] }} · {{ row.visibility === 'public' ? '公开' : '内部' }}</strong>
-        <p>有效期 {{ row.valid_from }} 至 {{ row.valid_to || '长期' }}</p>
+        <p>有效期 {{ formatDateTime(row.valid_from) }} 至 {{ formatDateTime(row.valid_to) || '长期' }}</p>
         <span v-for="(l, i) in lines(row, row === selected ? prior : selected)" :key="i" :class="{ changed: l.changed }">{{ l.text }}</span>
       </article>
     </div>
@@ -106,7 +107,7 @@ function lines(row, other) {
       <template v-if="references">
         <p>授权范围内共 {{ references.total }} 条片段引用</p>
         <article v-for="r in references.items" :key="r.message_id + r.citation_id">
-          <strong>{{ r.reference }} · {{ r.sent_at }} · {{ r.confirmed_by }}</strong>
+          <strong>{{ r.reference }} · {{ formatDateTime(r.sent_at) }} · {{ r.confirmed_by }}</strong>
           <p>{{ r.content }}</p>
           <button class="text-button primary" @click="$emit('open', r.conversation_id)">打开会话</button>
           <button v-if="!notes[r.citation_id]" class="text-button" @click="notes[r.citation_id] = { rating: 'helpful', action_id: newAction() }">评价引用</button>

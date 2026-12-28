@@ -7,7 +7,7 @@ from uuid import UUID, uuid4
 
 from fastapi import APIRouter, Depends, File, Form, HTTPException, UploadFile
 from pydantic import BaseModel, ConfigDict, Field, ValidationError
-from sqlalchemy import select
+from sqlalchemy import select, func
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
@@ -17,6 +17,9 @@ from app.db.models import (
 from app.db.session import get_db
 from app.dependencies.auth import Actor, require
 from app.services.authorization import record
+from app.services.knowledge_jobs import create_index_job, enqueue_job
+from app.core.config import get_settings
+from app.services.model_library import resolve_models
 from app.services.knowledge_files import (
     FORMATS, MAX_FILE, InvalidFile, Options, TooLarge, parse_file,
 )
@@ -35,13 +38,13 @@ class PreviewRequest(BaseModel):
 class Target(BaseModel):
     model_config = ConfigDict(extra="forbid")
     group_id: str
-    document_id: str | None = Field(default=None, min_length=1)
-    expected_version: int | None = Field(default=None, ge=1)
 
 
 class ConfirmRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
     preview_hash: str
+    visibility: Literal["public", "internal"] | None = None
+    tags: list[str] | None = Field(default=None, max_length=20)
     groups: list[Target] = Field(min_length=1, max_length=100)
     acknowledge_warnings: bool = Field(default=False, strict=True)
 
@@ -69,7 +72,7 @@ class SavedDraft(BaseModel):
     title: str
     group_id: str
     chunk_count: int
-    visibility: Literal["internal"]
+    visibility: Literal["internal", "public"]
 
 
 class ImportPreview(BaseModel):
@@ -88,6 +91,7 @@ class ImportPreview(BaseModel):
 class ImportConfirmation(BaseModel):
     drafts: list[SavedDraft]
     duplicate: bool
+    jobs: list[dict] = Field(default_factory=list)
 
 
 def _hash(value) -> str:
@@ -110,12 +114,6 @@ def _parse(db, item, data, options):
                       if group["product_id"] and group["product_id"] not in known})
     if invalid:
         raise _error(422, "PRODUCT_NOT_FOUND", "批次中没有以下型号，请核对后再导入：" + "、".join(invalid[:5]))
-    duplicate = db.scalar(select(KnowledgeImport.id).where(
-        KnowledgeImport.batch_id == item.batch_id, KnowledgeImport.id != item.id,
-        KnowledgeImport.file_sha256 == item.file_sha256,
-    ).limit(1))
-    if duplicate:
-        manifest["warnings"].append("本批次已上传过相同内容，请确认是否需要再次导入。")
     item.manifest = manifest
     item.preview_hash = _hash([item.file_sha256, manifest])
     item.status = "ready"
@@ -204,70 +202,106 @@ def preview(batch_id: UUID, import_id: str, body: PreviewRequest, actor: Manager
     return _response(item)
 
 
-@router.post("/{import_id}:confirm", status_code=201, summary="将所选分组保存为内部草稿",
+@router.post("/{import_id}:confirm", status_code=201, summary="导入所选分组并自动建立索引",
              response_model=ImportConfirmation)
 def confirm(batch_id: UUID, import_id: str, body: ConfirmRequest, actor: Manager, db: Database):
+    from app.db.models import DemoBatch
+    db.execute(select(DemoBatch.id).where(DemoBatch.id == batch_id).with_for_update(read=True))
     item = _get(db, batch_id, import_id, lock=True)
     _check_preview(item, body.preview_hash)
     request_hash = _hash(body.model_dump())
     if item.confirmation:
         if item.confirmation["hash"] != request_hash:
             raise _error(409, "ALREADY_CONFIRMED", "该次导入已按其他选项确认。")
-        return {"drafts": item.confirmation["drafts"], "duplicate": True}
+        return {"drafts": item.confirmation["drafts"], "jobs": item.confirmation.get("jobs", []), "duplicate": True}
     if item.manifest["warnings"] and not body.acknowledge_warnings:
         raise _error(409, "REVIEW_REQUIRED", "请先核对并确认解析提示。")
     groups = {g["group_id"]: g for g in item.manifest["groups"]}
     selected = {t.group_id for t in body.groups}
-    existing = [t.document_id for t in body.groups if t.document_id]
-    if (not selected <= groups.keys() or len(selected) != len(body.groups)
-            or len(set(existing)) != len(existing)):
-        raise _error(422, "INVALID_GROUP", "分组或目标文档重复或不存在。")
-    drafts = []
-    for target in sorted(body.groups, key=lambda t: t.document_id or ""):
+    if not selected <= groups.keys() or len(selected) != len(body.groups):
+        raise _error(422, "INVALID_GROUP", "分组重复或不存在。")
+    # Serialize same-name confirmations, including concurrent first uploads.
+    db.execute(select(func.pg_advisory_xact_lock(func.hashtextextended(f"{batch_id}:{item.original_name}", 0))))
+    drafts, jobs = [], []
+    for target in sorted(body.groups, key=lambda t: t.group_id):
         group = groups[target.group_id]
-        doc_id = target.document_id
+        doc_id = db.scalar(select(KnowledgeVersion.document_id).join(KnowledgeImport,
+            (KnowledgeImport.batch_id == KnowledgeVersion.batch_id) &
+            (KnowledgeImport.id == KnowledgeVersion.source_import_id)
+        ).where(KnowledgeImport.batch_id == batch_id, KnowledgeImport.original_name == item.original_name,
+                KnowledgeVersion.source_group == target.group_id
+        ).order_by(KnowledgeImport.created_at.desc(), KnowledgeVersion.version.desc(), KnowledgeVersion.id).limit(1))
+        previous = None
+        title = group["title"]
         if doc_id:
             doc = db.scalar(select(KnowledgeDocument).where(
                 KnowledgeDocument.batch_id == batch_id, KnowledgeDocument.id == doc_id,
             ).with_for_update())
             if not doc:
                 raise _error(404, "NOT_FOUND", "目标文档不存在。")
+            if doc.trash:
+                raise _error(409, "DOCUMENT_TRASHED", "同名文档在回收站中，请先恢复或更改文件名。")
             latest = db.scalar(select(KnowledgeVersion).where(
                 KnowledgeVersion.batch_id == batch_id, KnowledgeVersion.document_id == doc_id,
             ).order_by(KnowledgeVersion.version.desc()).limit(1))
-            color = db.scalar(select(KnowledgeChunk.color_code).where(
-                KnowledgeChunk.batch_id == batch_id, KnowledgeChunk.version_id == latest.id,
-                KnowledgeChunk.ordinal == 0,
-            )) if latest else None
-            if (not latest or latest.status != "published" or latest.version != target.expected_version
-                    or latest.product_id != group["product_id"] or color != group["color_code"]):
-                raise _error(409, "KNOWLEDGE_VERSION_CONFLICT", "请核对目标型号、色号、当前版本和未发布的草稿。")
-            doc.row_version += 1
+            if not latest:
+                raise _error(409, "KNOWLEDGE_VERSION_CONFLICT", "找不到可替换的文档内容。")
+            previous = db.scalar(select(KnowledgeVersion).where(
+                KnowledgeVersion.batch_id == batch_id, KnowledgeVersion.document_id == doc_id,
+                KnowledgeVersion.status == "published"))
+            if latest.status == "draft":
+                latest.status = "disabled"
             number = latest.version + 1
-            title = doc.title
+            doc.row_version += 1
         else:
             doc_id, number, title = "KF-" + uuid4().hex[:12], 1, group["title"]
-            db.add(KnowledgeDocument(batch_id=batch_id, id=doc_id, title=title))
+            doc = KnowledgeDocument(batch_id=batch_id, id=doc_id, title=title, created_by=actor.user.id,
+                                    tags=["文件导入"])
+            db.add(doc)
             db.flush()
+        if body.tags is not None:
+            doc.tags = list(dict.fromkeys(t.strip() for t in body.tags if t.strip()))
+        visibility = body.visibility or (previous.visibility if previous else "internal")
         version_id = f"{doc_id}@{number}"
-        db.add(KnowledgeVersion(
+        version = KnowledgeVersion(
             batch_id=batch_id, id=version_id, document_id=doc_id, version=number,
             product_id=group["product_id"], body=group["body"], status="draft",
             title_snapshot=title, source_type="file", source_import_id=import_id,
             source_group=target.group_id, color_code=group["color_code"], owner_id=actor.user.id,
-            visibility="internal", valid_from=actor.batch.initial_time,
-        ))
+            visibility=visibility, allowed_roles=previous.allowed_roles if previous else ["agent", "manager"], valid_from=actor.batch.initial_time,
+        )
+        db.add(version)
         db.flush()
         for ordinal, chunk in enumerate(group["chunks"]):
             db.add(KnowledgeChunk(
                 batch_id=batch_id, version_id=version_id, id=f"{version_id}#{ordinal}",
                 import_id=import_id, ordinal=ordinal, color_code=group["color_code"], **chunk,
             ))
+        db.flush()
         drafts.append({"id": doc_id, "version": number, "title": title, "group_id": target.group_id,
-                       "chunk_count": len(group["chunks"]), "visibility": "internal"})
-    item.confirmation = {"hash": request_hash, "drafts": drafts}
+                       "chunk_count": len(group["chunks"]), "visibility": visibility})
+        profile = "hybrid" if resolve_models(db, batch_id, get_settings()).embedding_mode == "local" else "keyword"
+        if profile == "keyword":
+            if previous:
+                previous.status = "disabled"
+                db.flush()
+            version.index_state, version.status = "ready", "published"
+            version.index_profile = profile
+            version.published_by, version.published_at = actor.user.id, actor.batch.clock_now
+            doc.title = title
+            jobs.append({"document_id": doc_id, "version_id": version_id,
+                         "status": "ready", "total_items": len(group["chunks"]) or 1})
+        else:
+            job = create_index_job(db, doc, version, profile, actor.user.id)
+            jobs.append({"id": job.id, "document_id": doc_id, "version_id": version_id,
+                         "status": job.status, "total_items": job.total_items})
+    item.confirmation = {"hash": request_hash, "drafts": drafts, "jobs": jobs}
     item.status = "confirmed"
     record(db, actor, "knowledge_imported", "knowledge_import", item.id,
            {"versions": [f"{d['id']}@{d['version']}" for d in drafts]})
     db.commit()
-    return {"drafts": drafts, "duplicate": False}
+    dispatched = []
+    for job in jobs:
+        result = enqueue_job(batch_id, job["id"]) if job.get("id") else {"status": "ready"}
+        dispatched.append({**job, "status": result["status"], "error_message": result.get("error_message")})
+    return {"drafts": drafts, "jobs": dispatched, "duplicate": False}

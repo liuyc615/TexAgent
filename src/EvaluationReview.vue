@@ -1,4 +1,5 @@
 <script setup>
+import { formatDateTime as formatTime } from './dateTime.js'
 import { computed, onMounted, ref, watch } from 'vue'
 import { request, submit, viewer, can } from './session.js'
 import { intents, routes } from './tracePresentation.js'
@@ -23,7 +24,6 @@ const shown = computed(() => cases.value.filter(item =>
    (filter.value === 'unrated' && !item.reviews.length) ||
    (filter.value === 'rated' && item.reviews.length))))
 const selected = computed(() => shown.value.find(item => item.id === caseId.value) || shown.value[0])
-const formatTime = value => new Date(value).toLocaleString('zh-CN', { timeZone: 'Asia/Shanghai' })
 function reset() {
   draft.value = { action_id: crypto.randomUUID(), scores: {}, note: '' }
 }
@@ -57,8 +57,8 @@ onMounted(load)
 <template>
   <section class="panel module-card evaluation">
     <div class="panel-header">
-      <div><h2>Mock 评测与人工复核</h2>
-        <span class="subtle-text">已发布的合成数据报告 · 人工评分仅在当前工作区可见</span>
+      <div><h2>规则评测与人工复核</h2>
+        <span class="subtle-text">人工评分仅在当前工作区可见</span>
       </div>
       <button class="button button-secondary" :disabled="busy" @click="load">刷新报告</button>
     </div>

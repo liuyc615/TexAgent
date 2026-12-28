@@ -1,13 +1,17 @@
 import hashlib
 import json
 import re
-from datetime import timedelta
+from datetime import UTC, timedelta
 from uuid import UUID, uuid4
 
 from fastapi import APIRouter, Depends, HTTPException, Response, status
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
+from app.core.config import get_settings
+from app.services.model_library import resolve_models
+from app.services.ai_options import effective_options, merge_options, record_revision
+from app.core.timezone import shanghai_time
 from app.db.models import (
     AiRun, AuditLog, Contact, ContactIdentity, Conversation, Customer, CustomerFeedback, CustomerFollowup, CustomerOrder, User, Membership, IdempotencyRecord, Message, Ticket,
     TicketDraft, TicketDraftVersion, TicketEvent,
@@ -38,7 +42,7 @@ def start_customer_conversation(batch_id: UUID, customer_id: str, body: StartCus
         raise HTTPException(404, {"code": "BATCH_NOT_FOUND", "message": "批次不可用"})
     db.refresh(batch, with_for_update={"read": True})
     if batch.purpose != "demo" or not batch.is_synthetic or batch.mode != "mock" or batch.status != "active":
-        raise HTTPException(409, {"code": "SIMULATED_CHANNEL_UNAVAILABLE", "message": "仅活动中的合成模拟批次可发起模拟会话"})
+        raise HTTPException(409, {"code": "SIMULATED_CHANNEL_UNAVAILABLE", "message": "当前批次不支持发起会话"})
     customer = db.scalar(select(Customer).where(
         Customer.batch_id == batch_id, Customer.id == customer_id,
     ).with_for_update())
@@ -61,7 +65,7 @@ def start_customer_conversation(batch_id: UUID, customer_id: str, body: StartCus
         ContactIdentity.channel == body.channel, ContactIdentity.account == body.channel_account,
     ))
     if contact is None or identity is None:
-        raise HTTPException(422, {"code": "CONTACT_CHANNEL_IDENTITY_MISMATCH", "message": "联系人没有匹配的模拟渠道身份"})
+        raise HTTPException(422, {"code": "CONTACT_CHANNEL_IDENTITY_MISMATCH", "message": "联系人没有匹配的渠道身份"})
     payload = {"customer_id": customer_id, **body.model_dump()}
     existing = _action(actor, db, "start_customer_conversation", body.action_id, payload)
     if existing and existing.resource_id != "pending":
@@ -421,7 +425,7 @@ def send_reply(batch_id: UUID, run_id: str, body: ActionConfirmRequest, actor: A
     if body.expected_draft_version is not None and run.reply_draft_version != body.expected_draft_version:
         raise HTTPException(409, detail={"code": "STALE_DRAFT", "message": "回复草稿已更新，请重新核对并确认"})
     if run.route in {"auto", "clarify"} and db.get(Message, (batch_id, run.id + "-AI")):
-        raise HTTPException(409, {"code": "DELIVERY_EXISTS", "message": "已提交模拟发送，请在原消息核对回执"})
+        raise HTTPException(409, {"code": "DELIVERY_EXISTS", "message": "已提交发送，请在原消息核对回执"})
     if run.route in {"auto", "clarify"} or run.state != "waiting_review" or not run.reply_draft:
         raise HTTPException(409, detail={"code": "DRAFT_INVALIDATED", "message": "当前回复草稿已失效，请基于最新消息重新处理"})
     content = body.body or run.reply_draft
@@ -886,11 +890,13 @@ def create_ticket_knowledge_candidate(batch_id: UUID, ticket_id: str, body: Tick
     ):
         raise HTTPException(422, {"code": "REDACTION_REQUIRED", "message": "请移除客户、联系方式及订单标识"})
     document_id = f"KC-{uuid4().hex[:12]}"
-    db.add(KnowledgeDocument(batch_id=batch_id, id=document_id, title="处理经验 · " + body_text[:24]))
+    db.add(KnowledgeDocument(batch_id=batch_id, id=document_id, title="处理经验 · " + body_text[:24],
+                             created_by=actor.user.id, tags=["工单经验"]))
     db.flush()
     version = KnowledgeVersion(
         batch_id=batch_id, id=f"{document_id}@1", document_id=document_id, version=1,
-        product_id=None, visibility="internal", status="draft", valid_from=actor.batch.clock_now,
+        product_id=None, visibility="internal", status="published", index_state="ready", index_profile="keyword",
+        published_by=actor.user.id, published_at=actor.batch.clock_now, valid_from=actor.batch.clock_now,
         valid_to=None, body=body_text, category="case", source_type="ticket",
         source_ticket_id=ticket.id,
     )
@@ -904,9 +910,9 @@ def create_ticket_knowledge_candidate(batch_id: UUID, ticket_id: str, body: Tick
     _audit(db, batch_id=batch_id, action_id=body.action_id, actor=actor,
            action_type="knowledge_candidate_created", resource_type="knowledge",
            resource_id=version.id, result="succeeded",
-           details={"ticket_id": ticket.id, "status": "draft"})
+           details={"ticket_id": ticket.id, "status": "published"})
     db.commit()
-    return {"document_id": document_id, "version": 1, "status": "draft", "source_ticket_id": ticket.id, "duplicate": False}
+    return {"document_id": document_id, "version": 1, "status": "published", "source_ticket_id": ticket.id, "duplicate": False}
 
 
 @router.post("/batches/{batch_id}/workspace", summary="修改演示策略或推进模拟时间")
@@ -917,12 +923,19 @@ def update_workspace(batch_id: UUID, body: WorkspaceChange, actor: Actor = Depen
     if batch.status != "active":
         raise HTTPException(409, {"code": "BATCH_CHANGED", "message": "批次已冻结，请刷新工作台"})
     previous = batch.policy
-    if _action(actor, db, "workspace", body.action_id, body.model_dump()):
+    if _action(actor, db, "workspace", body.action_id, body.model_dump(exclude_none=True)):
         return {"workspace": previous, "clock_now": batch.clock_now, "duplicate": True}
     if previous["version"] != body.expected_version:
         raise HTTPException(409, {"code": "POLICY_CHANGED", "message": "设置已更新，请刷新后重试"})
     changes = body.model_dump(exclude_none=True, exclude={"expected_version", "action_id", "advance_minutes"})
-    policy = {**previous, **changes, "version": body.expected_version + 1}
+    from app.services.knowledge_reranker import configured
+    runtime = resolve_models(db, batch_id, get_settings())
+    if changes.get("rerank_enabled") and not configured(runtime):
+        raise HTTPException(409, {"code": "RERANK_UNAVAILABLE", "message": "本地重排序模型未配置"})
+    if changes.get("retrieval_mode") in ("vector", "hybrid") and runtime.embedding_mode != "local":
+        raise HTTPException(409, {"code": "VECTOR_UNAVAILABLE", "message": "向量模型未配置"})
+    before_options = effective_options(batch, runtime)
+    policy, config = merge_options(batch, {**changes, "version": body.expected_version + 1})
     invalidated_reply_drafts = 0
     if changes.get("auto_paused") is True and not previous["auto_paused"]:
         pending_runs = db.scalars(select(AiRun).where(
@@ -933,7 +946,9 @@ def update_workspace(batch_id: UUID, body: WorkspaceChange, actor: Actor = Depen
             invalidated_reply_drafts += 1
     before = batch.clock_now
     now = before + timedelta(minutes=body.advance_minutes)
-    batch.configuration = {**batch.configuration, "workspace": policy, "clock_now": now.isoformat()}
+    config["clock_now"] = now.isoformat()
+    batch.configuration = config
+    record_revision(config, before_options, effective_options(batch, runtime), actor.user.id, policy["version"])
     if now > before:
         tickets = db.scalars(select(Ticket).where(
             Ticket.batch_id == batch_id, Ticket.source_type == "created",
@@ -955,7 +970,8 @@ def update_workspace(batch_id: UUID, body: WorkspaceChange, actor: Actor = Depen
            details={"previous": previous, "new": policy, "minutes": body.advance_minutes,
                     "invalidated_reply_drafts": invalidated_reply_drafts})
     db.commit()
-    return {"workspace": policy, "clock_now": now, "duplicate": False}
+    return {"workspace": policy, "clock_now": now, "duplicate": False,
+            "invalidated_reply_drafts": invalidated_reply_drafts}
 
 
 def delivery_target(db, actor, message_id):
@@ -1015,7 +1031,9 @@ def retry_delivery(batch_id: UUID, message_id: str, body: RetryDeliveryRequest,
         ).order_by(InventorySnapshot.updated_at.desc()).limit(1))
         if (not snapshot or snapshot.updated_at < actor.batch.clock_now - timedelta(
                 minutes=actor.batch.policy["stock_max_age_minutes"])
-                or not any(ref.endswith(snapshot.updated_at.isoformat()) for ref in run.evidence_refs)):
+                or not any(ref.endswith((shanghai_time(snapshot.updated_at).isoformat(),
+                                         snapshot.updated_at.astimezone(UTC).isoformat()))
+                           for ref in run.evidence_refs)):
             raise HTTPException(409, {"code": "STOCK_STALE", "message": "库存已变化或过期，请重新核实"})
     message.status = simulated_status(actor.batch)
     message.delivery_attempt += 1

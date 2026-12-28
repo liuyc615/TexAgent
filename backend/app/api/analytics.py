@@ -1,14 +1,15 @@
 from collections import Counter, defaultdict
 from datetime import date, datetime, time, timedelta
 from decimal import Decimal
-from zoneinfo import ZoneInfo
 from uuid import UUID
-from typing import Literal
+from typing import Annotated, Literal
 
 from fastapi import APIRouter, Depends, Query
+from pydantic import BeforeValidator
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
+from app.core.timezone import SHANGHAI, TIME_ZONE, shanghai_time
 from app.db.models import AiRun, AuditLog, Conversation, Customer, CustomerFeedback, CustomerOrder, KnowledgeCitation, Message, MessageKnowledgeRef, Ticket, TicketEvent, TraceEvent
 from app.db.session import get_db
 from app.dependencies.auth import Actor, require
@@ -62,9 +63,8 @@ def analytics_drilldown(
         raise HTTPException(422, {"code": "INVALID_DATE_RANGE", "message": "明细日期范围最多 91 天"})
     if customer_tier and customer_tier not in {"key", "standard", "new"}:
         raise HTTPException(422, {"code": "INVALID_CUSTOMER_TIER", "message": "客户等级无效"})
-    beijing = ZoneInfo("Asia/Shanghai")
-    start_at = datetime.combine(from_date, time.min, tzinfo=beijing) if from_date else None
-    end_at = datetime.combine(to_date + timedelta(days=1), time.min, tzinfo=beijing) if to_date else None
+    start_at = datetime.combine(from_date, time.min, tzinfo=SHANGHAI) if from_date else None
+    end_at = datetime.combine(to_date + timedelta(days=1), time.min, tzinfo=SHANGHAI) if to_date else None
     offset = (page - 1) * page_size
 
     if sla and (kind != "tickets" or sla not in {"due", "overdue", "soon"}):
@@ -108,7 +108,7 @@ def analytics_drilldown(
             if end_at:
                 inbound = inbound.where(Message.created_at < end_at)
             if hour is not None:
-                inbound = inbound.where(func.extract("hour", func.timezone("Asia/Shanghai", Message.created_at)) == hour)
+                inbound = inbound.where(func.extract("hour", func.timezone(TIME_ZONE, Message.created_at)) == hour)
             stmt = stmt.where(inbound.exists())
         if response_bucket:
             seconds = func.extract("epoch", first_outbound.c.first_response_at - first_inbound.c.first_inbound_at)
@@ -195,8 +195,7 @@ def analytics_drilldown(
 def ticket_analytics(batch_id: UUID, actor: Actor = Depends(require("analytics:read")),
                      db: Session = Depends(get_db)) -> dict:
     now = actor.batch.clock_now
-    tz = ZoneInfo("Asia/Shanghai")
-    today = now.astimezone(tz).date()
+    today = now.astimezone(SHANGHAI).date()
     events = select(
         TicketEvent.ticket_id,
         func.min(TicketEvent.created_at).filter(TicketEvent.to_status == "resolved").label("resolved"),
@@ -212,9 +211,9 @@ def ticket_analytics(batch_id: UUID, actor: Actor = Depends(require("analytics:r
     totals = Counter()
     for status, start, deadline, owner, resolution, closure, intent in db.execute(stmt):
         statuses[status] += 1
-        created[start.astimezone(tz).date()] += 1
+        created[start.astimezone(SHANGHAI).date()] += 1
         if closure:
-            closed[closure.astimezone(tz).date()] += 1
+            closed[closure.astimezone(SHANGHAI).date()] += 1
         done = status in {"resolved", "closed"}
         completed = resolution or closure
         for counts in (totals, issues[intent or "unclassified"], owners[owner or "unassigned"]):
@@ -291,7 +290,7 @@ def conversation_analytics(batch_id: UUID, actor: Actor = Depends(require("analy
         func.count(CustomerFeedback.conversation_id), func.avg(CustomerFeedback.rating),
     ).where(CustomerFeedback.batch_id == batch_id,
              CustomerFeedback.conversation_id.in_(allowed))).one()
-    local_hour = func.extract("hour", func.timezone("Asia/Shanghai", Message.created_at))
+    local_hour = func.extract("hour", func.timezone(TIME_ZONE, Message.created_at))
     hourly = dict(db.execute(select(local_hour, func.count(func.distinct(Message.conversation_id))).where(
         Message.batch_id == batch_id, Message.conversation_id.in_(allowed), Message.direction == "inbound",
     ).group_by(local_hour)).all())
@@ -338,9 +337,8 @@ def ai_effectiveness(
 
     if from_date and to_date and (to_date < from_date or (to_date - from_date).days > 90):
         raise HTTPException(422, {"code": "INVALID_DATE_RANGE", "message": "AI 效果分析日期范围须为 1 至 91 天"})
-    beijing = ZoneInfo("Asia/Shanghai")
-    start_at = datetime.combine(from_date, time.min, tzinfo=beijing) if from_date else None
-    end_at = datetime.combine(to_date + timedelta(days=1), time.min, tzinfo=beijing) if to_date else None
+    start_at = datetime.combine(from_date, time.min, tzinfo=SHANGHAI) if from_date else None
+    end_at = datetime.combine(to_date + timedelta(days=1), time.min, tzinfo=SHANGHAI) if to_date else None
     allowed = select(Conversation.id).where(Conversation.batch_id == batch_id, conversation_filter(actor))
     run_stmt = select(AiRun).where(
         AiRun.batch_id == batch_id, AiRun.conversation_id.in_(allowed),
@@ -416,9 +414,8 @@ def knowledge_effectiveness(
 
     if from_date and to_date and (to_date < from_date or (to_date - from_date).days > 90):
         raise HTTPException(422, {"code": "INVALID_DATE_RANGE", "message": "知识效果分析日期范围须为 1 至 91 天"})
-    beijing = ZoneInfo("Asia/Shanghai")
-    start_at = datetime.combine(from_date, time.min, tzinfo=beijing) if from_date else None
-    end_at = datetime.combine(to_date + timedelta(days=1), time.min, tzinfo=beijing) if to_date else None
+    start_at = datetime.combine(from_date, time.min, tzinfo=SHANGHAI) if from_date else None
+    end_at = datetime.combine(to_date + timedelta(days=1), time.min, tzinfo=SHANGHAI) if to_date else None
     allowed = select(Conversation.id).where(Conversation.batch_id == batch_id, conversation_filter(actor))
     stmt = select(AiRun).where(
         AiRun.batch_id == batch_id, AiRun.conversation_id.in_(allowed),
@@ -540,11 +537,18 @@ def knowledge_effectiveness(
     }
 
 
+def _inclusive_end(value: object) -> object:
+    # A date alone includes the full Shanghai day. Explicit midnight stays midnight.
+    if isinstance(value, str) and len(value) == 10 and value[4] == value[7] == "-":
+        return datetime.combine(date.fromisoformat(value), time.max, SHANGHAI)
+    return value
+
+
 @router.get("/batches/{batch_id}/analytics/overview", summary="查询演示批次运营概览")
 def overview(
     batch_id: UUID,
     from_time: datetime | None = Query(default=None, alias="from"),
-    to_time: datetime | None = Query(default=None, alias="to"),
+    to_time: Annotated[datetime | None, BeforeValidator(_inclusive_end), Query(alias="to")] = None,
     actor: Actor = Depends(require("analytics:read")), db: Session = Depends(get_db),
 ) -> dict:
     batch = actor.batch
@@ -553,10 +557,12 @@ def overview(
     message_filters = [Message.batch_id == batch_id, Message.conversation_id.in_(allowed), Message.direction == "inbound"]
     ai_filters = [AiRun.batch_id == batch_id, AiRun.conversation_id.in_(allowed)]
     if from_time:
+        from_time = shanghai_time(from_time)
         message_filters.append(Message.created_at >= from_time)
         ai_filters.append(AiRun.created_at >= from_time)
         ticket_stmt = ticket_stmt.where(Ticket.created_at >= from_time)
     if to_time:
+        to_time = shanghai_time(to_time)
         message_filters.append(Message.created_at <= to_time)
         ai_filters.append(AiRun.created_at <= to_time)
         ticket_stmt = ticket_stmt.where(Ticket.created_at <= to_time)
@@ -615,10 +621,10 @@ def overview(
             "input_tokens": input_tokens,
             "output_tokens": output_tokens,
         }
-    clock_now = to_time or batch.initial_time
+    clock_now = to_time or batch.clock_now
     return {
         "batch_id": batch_id,
-        "window": {"from": from_time or batch.initial_time, "to": clock_now},
+        "window": {"from": from_time or shanghai_time(batch.initial_time), "to": clock_now},
         "metrics": {
             "conversation_count": conversation_count,
             "auto_reply_rate": round(auto_count / ai_session_count, 4) if ai_session_count else 0,
@@ -639,6 +645,7 @@ def costs(batch_id: UUID, actor: Actor = Depends(require("cost:read")),
           db: Session = Depends(get_db)) -> dict:
     from app.core.config import get_settings
     from app.services.model_budget import snapshot
+    from app.services.model_library import resolve_models
 
     data = overview(batch_id, from_time=None, to_time=None, actor=actor, db=db)
     metrics = data["metrics"]
@@ -693,7 +700,7 @@ def costs(batch_id: UUID, actor: Actor = Depends(require("cost:read")),
         "cost_is_complete": metrics.get("cost_is_complete", True),
         "unpriced_call_count": metrics.get("unpriced_call_count", 0),
         "legacy_usd_call_count": metrics.get("legacy_usd_call_count", 0),
-        **snapshot(get_settings().deepseek_rolling_budget_cny),
+        **snapshot(resolve_models(db, batch_id, get_settings()).deepseek_rolling_budget_cny),
     }
 
 
@@ -714,28 +721,27 @@ def trends(
 ) -> dict:
     batch = actor.batch
     allowed = select(Conversation.id).where(Conversation.batch_id == batch_id, conversation_filter(actor))
-    end_day = to_date or batch.clock_now.date()
-    start_day = from_date or max(batch.initial_time.date(), end_day - timedelta(days=6))
+    end_day = to_date or shanghai_time(batch.clock_now).date()
+    start_day = from_date or max(shanghai_time(batch.initial_time).date(), end_day - timedelta(days=6))
     if end_day < start_day or (end_day - start_day).days > 90:
         from fastapi import HTTPException
         raise HTTPException(422, {"code": "INVALID_TREND_RANGE", "message": "趋势日期范围须为 1 至 91 天"})
-    beijing = ZoneInfo("Asia/Shanghai")
-    start_at = datetime.combine(start_day, time.min, tzinfo=beijing)
-    end_at = datetime.combine(end_day + timedelta(days=1), time.min, tzinfo=beijing)
+    start_at = datetime.combine(start_day, time.min, tzinfo=SHANGHAI)
+    end_at = datetime.combine(end_day + timedelta(days=1), time.min, tzinfo=SHANGHAI)
     if metric == "conversations":
-        grouped_day = func.date(func.timezone("Asia/Shanghai", Message.created_at))
+        grouped_day = func.date(func.timezone(TIME_ZONE, Message.created_at))
         stmt = select(grouped_day.label("day"), func.count(func.distinct(Message.conversation_id))).where(
             Message.batch_id == batch_id, Message.conversation_id.in_(allowed), Message.direction == "inbound",
             Message.created_at >= start_at, Message.created_at < end_at,
         ).group_by(grouped_day)
     elif metric == "runs":
-        grouped_day = func.date(func.timezone("Asia/Shanghai", AiRun.created_at))
+        grouped_day = func.date(func.timezone(TIME_ZONE, AiRun.created_at))
         stmt = select(grouped_day.label("day"), func.count()).where(
             AiRun.batch_id == batch_id, AiRun.conversation_id.in_(allowed),
             AiRun.created_at >= start_at, AiRun.created_at < end_at,
         ).group_by(grouped_day)
     elif metric == "tickets":
-        grouped_day = func.date(func.timezone("Asia/Shanghai", Ticket.created_at))
+        grouped_day = func.date(func.timezone(TIME_ZONE, Ticket.created_at))
         stmt = select(grouped_day.label("day"), func.count()).where(
             Ticket.batch_id == batch_id, Ticket.source_type == "created", ticket_filter(actor),
             Ticket.created_at >= start_at, Ticket.created_at < end_at,
@@ -764,9 +770,8 @@ def compare_periods(
     days = (to_date - from_date).days + 1
     if days < 1 or days > 91:
         raise HTTPException(422, {"code": "INVALID_COMPARE_RANGE", "message": "比较周期须为 1 至 91 天"})
-    beijing = ZoneInfo("Asia/Shanghai")
-    current_start = datetime.combine(from_date, time.min, tzinfo=beijing)
-    current_end = datetime.combine(to_date + timedelta(days=1), time.min, tzinfo=beijing) - timedelta(microseconds=1)
+    current_start = datetime.combine(from_date, time.min, tzinfo=SHANGHAI)
+    current_end = datetime.combine(to_date + timedelta(days=1), time.min, tzinfo=SHANGHAI) - timedelta(microseconds=1)
     previous_start = current_start - timedelta(days=days)
     previous_end = current_start - timedelta(microseconds=1)
     current = overview(batch_id, current_start, current_end, actor, db)["metrics"]
@@ -811,9 +816,8 @@ def customer_analytics(
         raise HTTPException(422, {"code": "INVALID_DATE_RANGE", "message": "客户分析日期范围须为 1 至 91 天"})
     if customer_tier and customer_tier not in {"key", "standard", "new"}:
         raise HTTPException(422, {"code": "INVALID_CUSTOMER_TIER", "message": "客户等级无效"})
-    beijing = ZoneInfo("Asia/Shanghai")
-    start_at = datetime.combine(from_date, time.min, tzinfo=beijing) if from_date else None
-    end_at = datetime.combine(to_date + timedelta(days=1), time.min, tzinfo=beijing) if to_date else None
+    start_at = datetime.combine(from_date, time.min, tzinfo=SHANGHAI) if from_date else None
+    end_at = datetime.combine(to_date + timedelta(days=1), time.min, tzinfo=SHANGHAI) if to_date else None
 
     scoped_conversations = select(Conversation.id).where(
         Conversation.batch_id == batch_id, Conversation.customer_id == Customer.id,

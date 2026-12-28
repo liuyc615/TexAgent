@@ -1,6 +1,7 @@
 <script setup>
 import { computed } from 'vue'
-import { intents, formatDuration } from './tracePresentation.js'
+import { serviceTime as duration } from './workbenchPresentation.js'
+import { intents } from './tracePresentation.js'
 
 const props = defineProps({ stats: Object, tickets: Object, statusName: Function, ownerName: Function })
 const emit = defineEmits(['drill'])
@@ -24,12 +25,13 @@ const ring = computed(() => {
   }).join(',') + ')'
 })
 const maxTickets = computed(() => Math.max(1, ...(props.tickets?.trend || []).flatMap(d => [d.created,d.closed])))
-const duration = s => s == null ? '—' : formatDuration(s * 1000)
+
 const ranking = items => [...(items || [])].sort((a,b) => (b.on_time_resolution_rate ?? -1) - (a.on_time_resolution_rate ?? -1))
 </script>
 
 <template>
-  <div v-if="stats" class="charts">
+  <p v-if="stats?.conversation_count === 0" class="empty-note">暂无会话样本</p>
+  <div v-else-if="stats" class="charts">
     <div class="wide">
       <h3>入站高峰 · 北京时间</h3>
       <p>同一会话在每个小时内只计一次。问题按会话去重，一次会话可涉及多个类型。</p>
@@ -48,7 +50,8 @@ const ranking = items => [...(items || [])].sort((a,b) => (b.on_time_resolution_
       <p v-if="!rows.length">暂无记录</p>
     </div>
   </div>
-  <div v-if="tickets" class="charts">
+  <p v-if="tickets?.count === 0" class="empty-note">暂无正式工单</p>
+  <div v-else-if="tickets" class="charts">
     <div>
       <h3>工单状态</h3>
       <div class="distribution">

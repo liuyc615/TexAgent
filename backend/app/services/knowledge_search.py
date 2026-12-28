@@ -19,7 +19,8 @@ RECALL_LIMIT = 20
 
 
 def _normalize(text: str) -> str:
-    return (unicodedata.normalize("NFKC", text).casefold()
+    normalized = unicodedata.normalize("NFKC", text).casefold()
+    return (re.sub(r"(?<![a-z0-9-])jx(\d{3})(?![a-z0-9-])", r"jx-\1", normalized)
             .replace("幅宽", "门幅").replace("每平方米多少克", "克重"))
 
 
@@ -68,8 +69,8 @@ class Candidate:
             "start_char": self.chunk.start_char if self.chunk else 0,
             "end_char": self.chunk.end_char if self.chunk else len(self.text),
             **({"source_spans": self.chunk.source_spans if self.chunk else []} if sources else {}),
-            "score": self.rrf if self.rrf_rank else self.lexical,
-            "score_type": "rrf" if self.rrf_rank else "lexical_coverage",
+            "score": self.rrf if self.rrf_rank else self.cosine if self.cosine is not None else self.lexical,
+            "score_type": "rrf" if self.rrf_rank else "cosine" if self.cosine is not None else "lexical_coverage",
             "rrf_rank": self.rrf_rank, "rerank_score": self.rerank_score,
         }
 
@@ -113,7 +114,7 @@ def _vector_scores(db: Session, batch: DemoBatch, rows: list[Candidate],
                    query: str, settings: Settings) -> str | None:
     if any((c.chunk or c.version).embedding_model != settings.embedding_model for c in rows):
         return "EMBEDDING_MODEL_MISMATCH"
-    vectors = encode_texts([query])
+    vectors = encode_texts([query], settings)
     if not vectors or len(vectors) != 1 or len(vectors[0]) != 512:
         return "EMBEDDING_UNAVAILABLE"
     vector = vectors[0]
@@ -144,12 +145,12 @@ def _vector_scores(db: Session, batch: DemoBatch, rows: list[Candidate],
     return None
 
 
-def _fuse(rows: list[Candidate], lexical: list[Candidate], limit: int) -> list[Candidate]:
+def _fuse(rows: list[Candidate], lexical: list[Candidate], limit: int, minimum: float = -1) -> list[Candidate]:
     # The two rankings share the same objects. Equal scores keep the initial
     # order by product specificity, document and version.
-    vector = sorted(rows, key=lambda c: c.cosine, reverse=True)
+    vector = sorted((c for c in rows if c.cosine >= minimum), key=lambda c: c.cosine, reverse=True)
     for ranking in (lexical, vector):
-        for rank, item in enumerate(ranking[:RECALL_LIMIT], 1):
+        for rank, item in enumerate(ranking[:max(RECALL_LIMIT, limit)], 1):
             item.rrf += 1 / (60 + rank)
     merged = sorted((c for c in rows if c.rrf), key=lambda c: c.rrf, reverse=True)[:limit]
     for rank, item in enumerate(merged, 1):
@@ -160,10 +161,15 @@ def _fuse(rows: list[Candidate], lexical: list[Candidate], limit: int) -> list[C
 def search(
     db: Session, batch: DemoBatch, query: str, product_id: str | None, settings: Settings,
     *, scope: Literal["public", "internal"] = "public", top_k: int | None = None,
-    color_code: str | None = None,
+    color_code: str | None = None, mode: Literal["auto", "keyword", "vector", "hybrid"] = "auto",
+    min_cosine: float | None = None, min_lexical: float | None = None, unrestricted_filters: bool = False,
 ) -> SearchResult:
     """The caller authorizes the batch and scope. Each call searches one visibility only."""
     threshold = getattr(batch, "policy", {}).get("knowledge_min_lexical_score", settings.knowledge_min_lexical_score)
+    if min_cosine is None:
+        min_cosine = settings.knowledge_min_cosine
+    if min_lexical is not None:
+        threshold = min_lexical
     result = SearchResult(settings.knowledge_top_k if top_k is None else top_k,
                           min_lexical_score=threshold)
     clock = getattr(batch, "clock_now", batch.initial_time)
@@ -183,16 +189,22 @@ def search(
         (KnowledgeChunk.batch_id == KnowledgeVersion.batch_id)
         & (KnowledgeChunk.version_id == KnowledgeVersion.id),
     ).where(
-        KnowledgeChunk.color_code.is_(None) | (KnowledgeChunk.color_code == color_code),
-        KnowledgeVersion.color_code.is_(None) | (KnowledgeVersion.color_code == color_code),
+        KnowledgeDocument.trash.is_(None),
         KnowledgeVersion.batch_id == batch.id, KnowledgeVersion.status == "published",
         KnowledgeVersion.visibility == scope, KnowledgeVersion.valid_from <= clock,
         KnowledgeVersion.valid_to.is_(None) | (KnowledgeVersion.valid_to >= clock),
-        KnowledgeVersion.product_id.is_(None) | (KnowledgeVersion.product_id == product_id),
     ).order_by(
         KnowledgeVersion.product_id.is_(None), KnowledgeDocument.id, KnowledgeVersion.version.desc(),
         KnowledgeChunk.ordinal,
     )
+    # Independent tests can cover all products. Conversation searches keep strict entity scope.
+    if product_id or not unrestricted_filters:
+        stmt = stmt.where(KnowledgeVersion.product_id.is_(None) | (KnowledgeVersion.product_id == product_id))
+    if color_code or not unrestricted_filters:
+        stmt = stmt.where(
+            KnowledgeChunk.color_code.is_(None) | (KnowledgeChunk.color_code == color_code),
+            KnowledgeVersion.color_code.is_(None) | (KnowledgeVersion.color_code == color_code),
+        )
     if scope == "internal":
         stmt = stmt.where(KnowledgeVersion.allowed_roles.contains(["agent"]))
     terms = _search_terms(query)
@@ -205,16 +217,33 @@ def search(
     # Bigram coverage admits incidental overlap in long, mixed-intent prompts.
     # Require a modest fraction of query terms before keyword retrieval can
     # present a passage as evidence. Hybrid vector ranking retains its own branch.
-    lexical = sorted((c for c in rows if c.lexical >= threshold),
+    lexical = sorted((c for c in rows if c.lexical > 0 and c.lexical >= threshold),
                      key=lambda c: c.lexical, reverse=True)
     result.candidates = lexical[:RECALL_LIMIT]
-    if not rows or settings.embedding_mode != "local":
+    if mode == "auto" and settings.embedding_mode == "local":
+        mode = settings.retrieval_mode
+    if mode == "keyword" or (mode == "auto" and settings.embedding_mode != "local"):
+        if mode == "keyword":
+            result.mode = "keyword"
         return result
-    result.error = _vector_scores(db, batch, rows, query, settings)
+    if not rows:
+        result.mode = "hybrid" if mode == "auto" else mode
+        return result
+    result.error = (_vector_scores(db, batch, rows, query, settings)
+                    if settings.embedding_mode == "local" else "EMBEDDING_UNAVAILABLE")
     if result.error:
+        for candidate in rows:
+            candidate.cosine = None
+        if mode == "vector":
+            result.candidates = []
+        return result
+    if mode == "vector":
+        result.mode = "vector"
+        result.candidates = sorted((c for c in rows if c.cosine >= min_cosine),
+                                   key=lambda c: c.cosine, reverse=True)[:RECALL_LIMIT]
         return result
     result.mode = "hybrid"
-    result.candidates = _fuse(rows, lexical, settings.reranker_top_n)
+    result.candidates = _fuse(rows, lexical, settings.reranker_top_n, min_cosine)
     if settings.reranker_mode != "local" or len(result.candidates) < 2:
         return result
     started = time.monotonic()

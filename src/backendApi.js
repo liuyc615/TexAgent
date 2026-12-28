@@ -28,6 +28,18 @@ export const backendApi = {
     }
     return result
   },
+  async getKnowledgeDocument(documentId) {
+    return request(`/batches/${this.ensureBatch()}/knowledge/documents/${encodeURIComponent(documentId)}`)
+  },
+  async getKnowledgeJobs(limit = 30) {
+    return request(`/batches/${this.ensureBatch()}/knowledge/jobs?limit=${limit}`)
+  },
+  async getKnowledgeJob(jobId) {
+    return request(`/batches/${this.ensureBatch()}/knowledge/jobs/${encodeURIComponent(jobId)}`)
+  },
+  async retryKnowledgeJob(jobId) {
+    return request(`/batches/${this.ensureBatch()}/knowledge/jobs/${encodeURIComponent(jobId)}:retry`, { method: 'POST' })
+  },
   async disableKnowledge(documentId, version) {
     const batchId = this.ensureBatch()
     return request(`/batches/${batchId}/knowledge/documents/${encodeURIComponent(documentId)}/versions/${version}:disable`, { method: 'POST' })
@@ -263,9 +275,6 @@ export const backendApi = {
   },
   async getAIConfig() {
     return request('/ai/config')
-  },
-  async previewAI(message) {
-    return request('/ai/preview', { method: 'POST', body: JSON.stringify({ message }) })
   },
   async getTrace(traceId) {
     const batchId = this.ensureBatch()

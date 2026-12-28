@@ -1,3 +1,4 @@
+import { formatDate } from './dateTime.js'
 export function sourceLocation({ locator: loc }) {
   if (loc.page) return '第 ' + loc.page + ' 页 · 第 ' + loc.line + ' 行'
   if (loc.sheet) return loc.sheet + ' · 第 ' + loc.row + ' 行' + (loc.letters?.length ? ' · ' + loc.letters.join('、') + ' 列' : '')
@@ -9,12 +10,12 @@ export function sourceLocation({ locator: loc }) {
 
 const nodeLabels = {
   ingest: '接收消息', understand: '意图识别', route: '查询路由', query: '业务查询',
-  risk_check: '风险检查', compose: '生成回复', mock_send: '模拟渠道发送',
+  risk_check: '风险检查', compose: '生成回复', mock_send: '渠道发送',
   policy_check: '自动回复策略检查',
   stock_query: '可用库存查询', knowledge_search: '知识检索', order_query: '订单查询',
   order_scope_check: '订单归属校验', owner_check: '人工接管检查',
   human_review: '等待客服审核', human_takeover: '客服接管',
-  human_confirm_send: '客服确认发送', auto_send: '模拟自动回复',
+  human_confirm_send: '客服确认发送', auto_send: '自动回复',
   backend_langgraph: '后端工作流结果', backend_fallback: '离线回退',
   copilot_suggest: '内部辅助建议', copilot_toggle: '切换 AI 辅助', resume_ai: '交回 AI',
   ticket_draft_saved: '保存工单草稿', ticket_confirmed: '确认建单', ticket_assigned: '分派工单',
@@ -49,7 +50,7 @@ export const reasons = {
   BUDGET_NOT_CONFIGURED: '单条消息或滚动 30 天费用预算未配置，未调用云端模型',
   BUDGET_PRICE_UNCONFIGURED: '人民币模型单价未配置，未调用云端模型',
   BUDGET_EXCEEDED: '费用预算不足，未发起或未继续模型调用',
-  POLICY_CHANGED: '生成期间策略或模拟时间已变化，需重新核实',
+  POLICY_CHANGED: '生成期间策略或批次时间已变化，需重新核实',
   AUTO_PAUSED: '管理层已暂停自动回复', SUGGEST_ONLY: '当前仅生成建议，不自动发送',
   INTENT_NOT_ENABLED: '该意图未启用自动回复',
 }
@@ -72,7 +73,7 @@ export function traceOutcome(trace) {
   }
   if (trace.state === 'succeeded') {
     if (trace.route === 'clarify') return '已发出追问'
-    if (trace.route === 'auto') return '已模拟回复'
+    if (trace.route === 'auto') return '已自动回复'
     return '已完成'
   }
   return trace.state === 'invalidated' ? '已失效' : traceStatus(trace.state).label
@@ -84,10 +85,7 @@ function describeResult(row) {
   if (row.status === 'not_found') return name + '未匹配到记录'
   if (row.status !== 'ok') return join([name, row.status])
   if (row.kind === 'stock') {
-    const date = new Date(row.updated_at)
-    const time = row.updated_at && Number.isFinite(date.getTime())
-      ? new Intl.DateTimeFormat('zh-CN', { month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit', timeZone: 'Asia/Shanghai', hourCycle: 'h23' }).format(date)
-      : null
+    const time = formatDate(row.updated_at)
     return join([row.available_quantity != null ? '可用 ' + row.available_quantity + ' 米' : '库存已匹配', time && time + ' 更新'])
   }
   if (row.kind === 'knowledge') return join([row.title, row.section_path, row.reference || row.document_id + '@' + row.version])
@@ -118,7 +116,7 @@ function describeNode(node, input, output) {
     case 'copilot_suggest':
       return '仅客服可见，未自动发送'
     case 'mock_send':
-      return output.send_status === 'unknown' ? '发送结果待核对' : output.send_status === 'failed' ? '模拟发送失败，保留待处理记录' : '已写入模拟出站消息'
+      return output.send_status === 'unknown' ? '发送结果待核对' : output.send_status === 'failed' ? '发送失败，保留待处理记录' : '已记录回复'
     default:
       return '查看节点详情'
   }

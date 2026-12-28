@@ -16,13 +16,13 @@ function fixture(send) {
   return { props, state }
 }
 
-test('trial search uses only inbound messages and omits an unspecified Top K', async () => {
+test('linked tests use inbound messages and explicit temporary parameters', async () => {
   const calls = []
   const { state, props } = fixture(async (path, data) => { calls.push([path, data]); return { items: [] } })
   assert.deepEqual(state.messages.value.map(m => m.id), ['M3', 'M1'])
   await state.search()
   assert.deepEqual(calls[0], ['/batches/B-1/knowledge/search', {
-    query: '原问题', scope: 'public', message_id: 'M1',
+    query: '原问题', scope: 'public', message_id: 'M1', top_k: 5, mode: 'hybrid', min_cosine: 0.6, min_lexical: 0.1, rerank: false,
   }])
   state.topK.value = 3
   state.scope.value = 'internal'
@@ -32,7 +32,7 @@ test('trial search uses only inbound messages and omits an unspecified Top K', a
   assert.equal(state.result.value, null)
   await state.search()
   assert.deepEqual(calls[1][1], {
-    query: '克重', scope: 'internal', message_id: 'M1', product_id: 'JX-220', color_code: '007', top_k: 3,
+    query: '克重', scope: 'internal', message_id: 'M1', product_id: 'JX-220', color_code: '007', top_k: 3, mode: 'hybrid', min_cosine: 0.6, min_lexical: 0.1, rerank: false,
   })
   state.messageId.value = 'M3'
   await nextTick()
@@ -76,4 +76,13 @@ test('failed trial search can be retried and does not keep stale errors', async 
   await state.search()
   assert.equal(state.error.value, '')
   assert.deepEqual(state.result.value.items, [])
+})
+
+test('independent vector test needs no conversation or keyword settings', async () => {
+  let sent
+  const state = useKnowledgeSearch({ conversations: [], batchId: 'B' }, async (_, data) => { sent = data })
+  state.query.value = '缩水'
+  state.mode.value = 'vector'
+  await state.search()
+  assert.deepEqual(sent, { query: '缩水', scope: 'public', mode: 'vector', top_k: 5, min_cosine: 0.6, rerank: false })
 })

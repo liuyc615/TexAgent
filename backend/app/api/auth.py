@@ -95,7 +95,7 @@ def login(body: Login, request: Request, response: Response, db: Session = Depen
 def demo(body: DemoLogin, request: Request, response: Response, db: Session = Depends(get_db)):
     check_write(request)
     if not demo_enabled(request):
-        raise HTTPException(403, {"code": "DEMO_DISABLED", "message": "演示入口已关闭"})
+        raise HTTPException(403, {"code": "DEMO_DISABLED", "message": "快捷登录入口已关闭"})
     return issue(db, request, response, demo_account(db, body.role))
 
 
@@ -112,7 +112,7 @@ def change_password(body: ChangePassword, response: Response, actor: Actor = Dep
                     db: Session = Depends(get_db)):
     account = db.get(Account, actor.account.id, populate_existing=True, with_for_update=True)
     if not account.password_hash or not password_matches(account.password_hash, body.current_password.get_secret_value()):
-        raise HTTPException(403, {"code": "INVALID_PASSWORD", "message": "原密码不正确或为演示账号"})
+        raise HTTPException(403, {"code": "INVALID_PASSWORD", "message": "原密码不正确或该账号不支持修改密码"})
     if body.current_password == body.new_password:
         raise HTTPException(422, {"code": "UNCHANGED_PASSWORD", "message": "请设置与原密码不同的新密码"})
     account.password_hash = PASSWORDS.hash(body.new_password.get_secret_value())

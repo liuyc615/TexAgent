@@ -1,7 +1,7 @@
 import hashlib
 import json
 import logging
-from datetime import date, datetime, timedelta
+from datetime import date, timedelta
 from pathlib import Path
 from typing import Any
 from uuid import UUID, uuid4
@@ -11,6 +11,7 @@ from sqlalchemy import select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
+from app.core.timezone import TIME_ZONE, parse_time, shanghai_time
 from app.core.config import get_settings
 from app.db.models import (
     Contact,
@@ -43,7 +44,7 @@ def load_template() -> dict[str, Any]:
     except (OSError, json.JSONDecodeError) as exc:
         raise HTTPException(
             status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
-            detail={"code": "DEMO_TEMPLATE_UNAVAILABLE", "message": "演示模板不可读取"},
+            detail={"code": "DEMO_TEMPLATE_UNAVAILABLE", "message": "数据模板不可读取"},
         ) from exc
     validate_template(payload)
     return payload
@@ -53,12 +54,12 @@ def validate_template(payload: dict[str, Any]) -> None:
     if payload.get("synthetic") is not True:
         raise HTTPException(
             status_code=422,
-            detail={"code": "REAL_DATA_REJECTED", "message": "仅允许导入 AI 生成的模拟数据"},
+            detail={"code": "REAL_DATA_REJECTED", "message": "只能导入符合要求的内置数据模板"},
         )
     if payload.get("template_id") != "TEXTILE-DEMO-01":
         raise HTTPException(
             status_code=422,
-            detail={"code": "TEMPLATE_ID_UNSUPPORTED", "message": "演示模板标识不匹配"},
+            detail={"code": "TEMPLATE_ID_UNSUPPORTED", "message": "数据模板标识不匹配"},
         )
 
     checks = (
@@ -95,7 +96,7 @@ def validate_template(payload: dict[str, Any]) -> None:
     for item in payload["inventory"]:
         if item.get("product_id") not in products or float(item.get("available_quantity", -1)) < 0:
             raise HTTPException(status_code=422, detail={"code": "TEMPLATE_INVALID_INVENTORY", "message": "库存产品或可用数量无效"})
-        datetime.fromisoformat(item["updated_at"])
+        parse_time(item["updated_at"])
     for item in payload["knowledge"] + payload.get("knowledge_history", []):
         if item.get("product_id") is not None and item.get("product_id") not in products:
             raise HTTPException(status_code=422, detail={"code": "TEMPLATE_BROKEN_REFERENCE", "message": "知识产品引用无效"})
@@ -105,11 +106,11 @@ def validate_template(payload: dict[str, Any]) -> None:
         if item.get("order_id") and item["order_id"] not in orders:
             raise HTTPException(status_code=422, detail={"code": "TEMPLATE_BROKEN_REFERENCE", "message": "历史工单订单引用无效"})
     for item in payload["scenarios"]:
-        datetime.fromisoformat(item["received_at"])
+        parse_time(item["received_at"])
     actors = users | contacts
     for item in payload["actions"]:
         if item.get("scenario_id") not in scenarios or item.get("actor_id") not in actors:
-            raise HTTPException(status_code=422, detail={"code": "TEMPLATE_BROKEN_REFERENCE", "message": "演示操作引用无效"})
+            raise HTTPException(status_code=422, detail={"code": "TEMPLATE_BROKEN_REFERENCE", "message": "操作引用无效"})
 
 
 def _insert_template(db: Session, batch: DemoBatch, payload: dict[str, Any], *, include_operational_fixtures: bool = True) -> None:
@@ -151,7 +152,7 @@ def _insert_template(db: Session, batch: DemoBatch, payload: dict[str, Any], *, 
                 product_id=item["product_id"],
                 color_code=item["color_code"],
                 available_quantity=item["available_quantity"],
-                updated_at=datetime.fromisoformat(item["updated_at"]),
+                updated_at=parse_time(item["updated_at"]),
             )
             for item in payload["inventory"]
         ]
@@ -189,14 +190,19 @@ def _insert_template(db: Session, batch: DemoBatch, payload: dict[str, Any], *, 
                 product_id=item.get("product_id"),
                 visibility=item["visibility"],
                 status=item["status"],
-                valid_from=datetime.fromisoformat(item["valid_from"]),
-                valid_to=datetime.fromisoformat(item["valid_to"]) if item.get("valid_to") else None,
+                valid_from=parse_time(item["valid_from"]),
+                valid_to=parse_time(item["valid_to"]) if item.get("valid_to") else None,
                 body=item["body"],
             )
             for item in versions
         ]
     )
     db.flush()
+
+    if batch.purpose == "demo" and get_settings().embedding_mode == "local":
+        from app.services.knowledge_index import index_published
+        index_published(db, batch.id)
+        db.flush()
 
     identity_by_external = {
         (identity["channel"], identity["account"], identity["external_id"]): contact
@@ -212,7 +218,7 @@ def _insert_template(db: Session, batch: DemoBatch, payload: dict[str, Any], *, 
         matched_contact = identity_by_external.get((scenario["channel"], channel_account, scenario.get("external_id")))
         conversation_status = "pending_agent" if scenario["expected"]["route"] in {"review", "handoff"} else "waiting_customer"
         owner_mode = "pending_takeover" if conversation_status == "pending_agent" else "ai"
-        received_at = datetime.fromisoformat(scenario["received_at"])
+        received_at = parse_time(scenario["received_at"])
         db.add(
             Conversation(
                 batch_id=batch_id,
@@ -277,8 +283,8 @@ def _insert_template(db: Session, batch: DemoBatch, payload: dict[str, Any], *, 
                 priority=item["priority"],
                 status=item["status"],
                 assigned_to=item.get("assigned_to"),
-                sla_due_at=datetime.fromisoformat(item["created_at"]) + timedelta(hours=24),
-                created_at=datetime.fromisoformat(item["created_at"]),
+                sla_due_at=parse_time(item["created_at"]) + timedelta(hours=24),
+                created_at=parse_time(item["created_at"]),
                 source_type="fixture",
             )
         )
@@ -289,7 +295,7 @@ def create_batch(db: Session, request: CreateBatchRequest, idempotency_key: str,
     if request.mode == "live":
         raise HTTPException(
             status_code=409,
-            detail={"code": "LIVE_MODE_NOT_CONFIGURED", "message": "当前阶段仅支持 Mock 模式"},
+            detail={"code": "LIVE_MODE_NOT_CONFIGURED", "message": "当前批次仅支持本地规则模式"},
         )
     payload = load_template()
     request_hash = hashlib.sha256(request.model_dump_json().encode("utf-8")).hexdigest()
@@ -313,8 +319,8 @@ def create_batch(db: Session, request: CreateBatchRequest, idempotency_key: str,
         mode=request.mode,
         purpose=request.purpose,
         is_synthetic=True,
-        initial_time=datetime.fromisoformat(payload["initial_time"]),
-        timezone=payload["timezone"],
+        initial_time=parse_time(payload["initial_time"]),
+        timezone=TIME_ZONE,
         status="active",
         created_by=creator,
         configuration={"policy": payload["policy"], "schema_version": payload["schema_version"]},
@@ -347,7 +353,7 @@ def create_batch(db: Session, request: CreateBatchRequest, idempotency_key: str,
             prior_batch = db.get(DemoBatch, UUID(existing.resource_id))
             if prior_batch:
                 return prior_batch, True
-        raise HTTPException(status_code=409, detail={"code": "BATCH_IMPORT_CONFLICT", "message": "演示批次创建冲突，请检查模板或幂等键"}) from exc
+        raise HTTPException(status_code=409, detail={"code": "BATCH_IMPORT_CONFLICT", "message": "批次创建冲突，请检查模板或幂等键"}) from exc
     except Exception:
         db.rollback()
         logger.exception("demo batch import failed")
@@ -361,8 +367,8 @@ def batch_response(batch: DemoBatch) -> dict[str, Any]:
         "template_id": batch.template_id,
         "mode": batch.mode,
         "purpose": batch.purpose,
-        "initial_time": batch.initial_time,
-        "timezone": batch.timezone,
+        "initial_time": shanghai_time(batch.initial_time),
+        "timezone": TIME_ZONE,
         "clock_now": batch.clock_now, "workspace": batch.policy,
         "synthetic": batch.is_synthetic,
         "status": batch.status,
