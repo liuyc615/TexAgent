@@ -26,10 +26,11 @@ from app.services.deepseek import understand as deepseek_understand
 from app.services.deepseek import IntentPrediction, PROMPT_VERSION, ReplyPrediction, summarize_calls
 from app.services.knowledge_search import search
 from app.services.ai_options import model_settings
-from app.services import citations, specifications
+from app.services import citations, specifications, conversation_memory as memory
 
 
 class WorkflowState(TypedDict):
+    memory_ref: NotRequired[dict]
     batch: DemoBatch
     message: Message
     conversation: Conversation
@@ -177,7 +178,11 @@ def build_workflow(db: Session, *, force_mock: bool = False, runtime=None):
             ).distinct()))
             if len(matches) == 1:
                 current_entities["product_id"] = matches[0]
-        pending = state["conversation"].pending_context or {}
+        ref = state.get("memory_ref", {})
+        pending = {"entities": ref["inherited"], "intent": ref["intent"],
+                   "source_message_id": ref["source_message_id"]} if ref.get("intent") else {}
+        if ref.get("reason") == "new_product":
+            pending = {"intent": "stock"}
         pending_intent = str(pending.get("intent", "")) if pending else ""
         detected_topics = {
             intent_name for intent_name, terms in (
@@ -193,7 +198,12 @@ def build_workflow(db: Session, *, force_mock: bool = False, runtime=None):
                 state, "understand", started, {"message_id": state["message"].id},
                 {"model_skipped": "human_owned", "owner_mode": state["conversation"].owner_mode},
             )}
-        if pending_intent and not topic_changed:
+        if ref.get("reason") in {"ambiguous", "bare_color"} and not detected_topics - {"stock"}:
+            entities = {}
+            intent = "stock"
+        elif ref.get("reason") == "chat":
+            intent = "greeting"
+        elif pending_intent and not topic_changed:
             intent = pending_intent
         elif any(term in lowered for term in HANDOFF_TERMS):
             intent = "other"
@@ -255,6 +265,7 @@ def build_workflow(db: Session, *, force_mock: bool = False, runtime=None):
                 {"intent": intent, "entities": entities, "model_call": llm.metadata() if llm else None,
                  "attempts": [{"attempt": c["attempt"], "error_code": c["error_code"],
                                "duration_ms": c["duration_ms"]} for c in llm.attempts()] if llm else [],
+                 "context_reason": ref.get("reason"), "input_ids": ref.get("input_ids", []),
                  "inherited_fields": sorted(set(entities) - set(current_entities)),
                  "context_message_id": pending.get("source_message_id") if pending_intent and not topic_changed else None},
                 status="degraded" if llm and llm.error_code else "succeeded",
@@ -548,7 +559,15 @@ def build_workflow(db: Session, *, force_mock: bool = False, runtime=None):
                              if stock_result.get("status") == "not_found"
                              else "库存查询失败，暂时无法确认可用数量，请客服核实后再回复。")
                 else:
-                    reply = "请补充面料型号（或面料名称）和色号，我再为您核对可用库存。"
+                    reason_code = state.get("memory_ref", {}).get("reason")
+                    if reason_code == "bare_color":
+                        reply = "请问这个色号对应哪款面料，您是想查库存吗？"
+                    elif reason_code == "ambiguous":
+                        reply = "请确认本次要查询的一个型号和对应色号，以免查错。"
+                    elif state["entities"].get("product_id"):
+                        reply = "请补充色号，我再为您核对可用库存。"
+                    else:
+                        reply = "请补充面料型号（或面料名称）和色号，我再为您核对可用库存。"
             elif state["intent"] == "spec":
                 reply = "请问您咨询的是哪款面料型号？"
             elif state["intent"] == "order":
@@ -675,25 +694,27 @@ def policy_block(route: str, intent: str, policy: dict, initial_version: int | N
 
 
 def run_message(db: Session, batch: DemoBatch, message: Message, conversation: Conversation) -> AiRun:
-    existing = db.scalar(select(AiRun).where(AiRun.batch_id == batch.id, AiRun.message_id == message.id))
-    if existing:
+    persisted = isinstance(conversation, Conversation)
+    if persisted:
+        db.refresh(conversation, with_for_update=True)
+    existing = db.scalar(select(AiRun).where(AiRun.batch_id == batch.id, AiRun.message_id == message.id)
+                         .execution_options(populate_existing=True).with_for_update())
+    claimed = None
+    ref = {}
+    work_message = message
+    if persisted:
+        claimed, token, text = memory.claim(db, batch, conversation, message, existing, _entities)
+        if not token:
+            return claimed
+        run_id, trace_id = claimed.id, claimed.trace_id
+        ref = claimed.context_ref
+        if text != message.content:
+            work_message = Message(id=message.id, content=text, created_at=message.created_at)
+    elif existing:
         return existing
-    # Serialize runs for the same inbound message. The message is committed
-    # before the workflow starts, so this row lock lets a concurrent callback
-    # wait for the first run and then reuse it instead of creating a second run.
-    locked_message = db.execute(
-        select(Message)
-        .where(Message.batch_id == batch.id, Message.id == message.id)
-        .with_for_update()
-    ).scalar_one_or_none()
-    if locked_message is None:
-        raise ValueError("入站消息不存在")
-    existing = db.scalar(select(AiRun).where(AiRun.batch_id == batch.id, AiRun.message_id == message.id))
-    if existing:
-        return existing
-    message = locked_message
-    run_id = f"AR-{uuid4().hex[:16]}"
-    trace_id = f"TR-{uuid4().hex[:16]}"
+    else:
+        run_id, trace_id = f"AR-{uuid4().hex[:16]}", f"TR-{uuid4().hex[:16]}"
+    reservation_id = run_id if not claimed or claimed.attempt_count == 1 else f"{run_id}-{claimed.attempt_count}"
     settings = resolve_models(db, batch.id, get_settings())
     live_budget = settings.deepseek_message_budget_cny
     budget_block_reason = None
@@ -705,13 +726,14 @@ def run_message(db: Session, batch: DemoBatch, message: Message, conversation: C
     ):
         from app.services.model_budget import reserve
         budget_reserved, budget_block_reason = reserve(
-            run_id, settings.deepseek_message_budget_cny, settings.deepseek_rolling_budget_cny,
+            reservation_id, settings.deepseek_message_budget_cny, settings.deepseek_rolling_budget_cny,
         )
         live_budget = budget_reserved
     started = time.perf_counter()
     state: WorkflowState = {
         "batch": batch,
-        "message": message,
+        "message": work_message,
+        "memory_ref": ref,
         "conversation": conversation,
         "intent": "other",
         "additional_intents": [],
@@ -728,6 +750,13 @@ def run_message(db: Session, batch: DemoBatch, message: Message, conversation: C
         "live_budget_block_reason": budget_block_reason,
     }
     result = build_workflow(db, runtime=settings).invoke(state)
+    if ref.get("reason") == "follow" and result["route"] == "auto":
+        result.update(route="review", risk_level="medium")
+        result["trace_events"].append({
+            "sequence_no": len(result["trace_events"]) + 1, "node": "policy_check", "status": "succeeded",
+            "input_summary": {"route": "auto"}, "duration_ms": 0,
+            "output_summary": {"route": "review", "reason_code": "CONTEXT_REVIEW", "auto_send": False},
+        })
     # The graph may have spent seconds on retrieval or cloud calls. Read the committed
     # policy again and serialize the short outbound write with workspace updates.
     if isinstance(batch, DemoBatch):
@@ -754,7 +783,7 @@ def run_message(db: Session, batch: DemoBatch, message: Message, conversation: C
         })
     needs_review = route_name in {"review", "handoff", "human_only"}
     usage_summary = summarize_calls(result.get("llm_calls", []))
-    run = AiRun(
+    values = dict(
         batch_id=batch.id,
         id=run_id,
         trace_id=trace_id,
@@ -785,7 +814,28 @@ def run_message(db: Session, batch: DemoBatch, message: Message, conversation: C
                         "rolling_budget_block_reason": budget_block_reason},
         duration_ms=0,  # Finalized after the optional simulated outbound write.
     )
-    db.add(run)
+    if claimed:
+        db.refresh(conversation, with_for_update=True)
+        db.refresh(claimed, with_for_update=True)
+        if settings.ai_mode == "live" and budget_reserved > 0:
+            from app.services.model_budget import finalize
+            finalize(reservation_id, usage_summary["metadata"]["calls"])
+        if claimed.execution_token != token or claimed.state != "running":
+            return claimed
+        run = claimed
+        run.lease_until = run.execution_token = None
+        if (not memory.current(conversation, ref, batch.clock_now) or conversation.owner_mode != ref["owner"]
+                or (conversation.contact_identity_id and not memory.valid_identity(db, conversation))):
+            run.state = "invalidated"
+            for name in ("input_tokens", "output_tokens", "estimated_cost_cny", "model_metadata", "model_mode"):
+                setattr(run, name, values[name])
+            db.commit()
+            return run
+        for name, value in values.items():
+            setattr(run, name, value)
+    else:
+        run = AiRun(**values)
+        db.add(run)
     db.flush()
     captured = citations.capture(run, result)
     db.add_all(captured)
@@ -813,15 +863,8 @@ def run_message(db: Session, batch: DemoBatch, message: Message, conversation: C
             duration_ms=event["duration_ms"],
             error_code=event.get("error_code"),
         ))
-    if result["route"] == "clarify":
-        conversation.pending_context = {
-            "intent": result["intent"],
-            "entities": result["entities"],
-            "missing_slots": _missing_slots(result["intent"], result["entities"]),
-            "source_message_id": message.id,
-            "created_at": shanghai_time(message.created_at).isoformat(),
-        }
-    else:
+    if claimed and ref["reason"] != "chat":
+        conversation.conversation_context = {}
         conversation.pending_context = {}
     if needs_review:
         conversation.status = "pending_agent"
@@ -841,6 +884,9 @@ def run_message(db: Session, batch: DemoBatch, message: Message, conversation: C
             content=run.reply_draft, attachment_refs=[], evidence_refs=[c.reference for c in adopted],
             created_at=message.created_at + timedelta(microseconds=1),
         )
+        if claimed:
+            memory.bind(outbound, run, message, conversation)
+            memory.delivered(conversation, outbound, batch.clock_now)
         db.add(outbound)
         db.flush([outbound])
         citations.link(db, outbound, adopted, "system")
@@ -862,7 +908,7 @@ def run_message(db: Session, batch: DemoBatch, message: Message, conversation: C
     run.duration_ms = max(0, round((time.perf_counter() - started) * 1000))
     db.commit()
     db.refresh(run)
-    if settings.ai_mode == "live" and budget_reserved > 0:
+    if not claimed and settings.ai_mode == "live" and budget_reserved > 0:
         from app.services.model_budget import finalize
         finalize(run.id, usage_summary["metadata"]["calls"])
     return run

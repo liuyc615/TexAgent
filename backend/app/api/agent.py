@@ -323,7 +323,8 @@ def attach_citation(batch_id: UUID, message_id: str, body: AttachCitation,
     if not message or message.direction != "inbound":
         raise HTTPException(404, {"code": "SOURCE_MESSAGE_NOT_FOUND", "message": "客户消息不可用"})
     conversation = conversation_for(db, actor, message.conversation_id, lock=True)
-    if conversation.status == "closed" or conversation.current_message_version != body.conversation_version:
+    if (conversation.status == "closed" or conversation.current_message_version != body.conversation_version
+            or (message.ingested_at and message.inbound_seq != conversation.current_message_version)):
         raise HTTPException(409, {"code": "STALE_CONVERSATION", "message": "请刷新会话"})
     entities = source_entities(db, message)
     result = search(db, actor.batch, body.query.strip(), entities.get("product_id"),

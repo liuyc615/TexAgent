@@ -465,10 +465,11 @@ async function loadConversation(remote) {
   const [context, timeline] = await Promise.all([backendApi.getContext(id), backendApi.getMessages(id)])
   const contact = context.contact
   const customer = context.customer && { ...context.customer, name: customerLabel(context.customer.name), id: context.customer.customer_id }
-  const inbound = timeline.items.findLast((message) => message.direction === 'inbound')
+  const inbound = timeline.items.filter(m => m.direction === 'inbound' && !m.archived)
+    .reduce((last, m) => (m.inbound_seq ?? 0) >= (last?.inbound_seq ?? 0) ? m : last, null)
   const run = context.latest_run
   const item = {
-    id, scenarioId: id, customer, contact, customerId: remote.customer_id, contactId: contact?.id,
+    id, scenarioId: id, memory: context.memory, customer, contact, customerId: remote.customer_id, contactId: contact?.id,
     company: customer?.name || '未绑定客户', name: contact?.display_name || '访客',
     orders: context.orders.map((order) => ({ ...order, id: order.order_id, customer_id: remote.customer_id })),
     channel: remote.channel, time: remote.last_message_at, preview: inbound?.content || timeline.items.at(-1)?.content || '',
@@ -678,6 +679,7 @@ async function sendCustomerMessage() {
       if (['auto', 'clarify'].includes(result.ai_run.route)) await syncOutbound(item)
     }
     else addSystem(item, '消息已记录，等待人工处理。')
+    await refreshMemory(item)
     backendOverview.value = await backendApi.getOverview()
   } catch (error) {
     toast('请刷新核对消息和处理轨迹。' + error.message)
@@ -695,6 +697,7 @@ async function takeOver() {
     if (item === current.value) replyInput.value = ''
     addTrace(item, 'human_takeover', 'succeeded', me.display_name + ' 接管会话')
     addSystem(item, '客服已接管。AI 辅助已开启，只生成内部建议，不自动发送。')
+    await refreshMemory(item)
     toast('会话已接管，AI 辅助已开启')
   } catch (error) {
     if ([404,409].includes(error.status)) {
@@ -728,10 +731,36 @@ async function resumeAI() {
     current.value.currentMessageVersion = result.current_message_version
     addTrace(current.value, 'resume_ai', 'succeeded', '客服明确将会话交回 AI')
     addSystem(current.value, '客服已将会话交回 AI。下一条客户消息恢复自动处理。')
+    await refreshMemory(current.value)
     toast('会话已交回 AI')
   } catch (error) {
     toast(`交回 AI 未完成：${error.message}`)
   }
+}
+async function refreshMemory(item) {
+  try { item.memory = (await backendApi.getContext(item.id)).memory }
+  catch { item.memory = null; toast('会话记忆暂时不可用，请刷新') }
+}
+async function clearMemory() {
+  const item = current.value
+  if (!item?.memory || !window.confirm('清除会话记忆并作废依赖它的草稿？聊天记录会保留。')) return
+  try {
+    await request('/batches/' + me.batch_id + '/conversations/' + encodeURIComponent(item.id) + '/context/clear', {
+      method: 'POST', body: JSON.stringify({ action_id: crypto.randomUUID(), expected_version: item.memory.version,
+        conversation_version: item.currentMessageVersion, reason: '客服主动清除' }),
+    })
+    if (current.value === item && item.memory.source_message_id) replyInput.value = ''
+    toast('已清除会话记忆')
+  } catch (error) { toast(error.message) }
+  await refreshBackendState()
+}
+async function locateMemory(id) {
+  pane.value = 'chat'
+  await nextTick()
+  const row = document.getElementById('timeline-' + id)
+  if (!row) return toast('当前时间线未加载这条消息')
+  row.scrollIntoView({ block: 'center' })
+  row.animate([{ background: '#ccefe7' }, { background: 'transparent' }], 1800)
 }
 async function endConversation() {
   const item = current.value
@@ -798,6 +827,7 @@ async function confirmSend() {
     toast(delivered ? '回复已记录' : result.outbound_status === 'unknown'
       ? '发送结果待核对，请勿重复发送' : '发送失败，请核对后重试原消息')
     await syncOutbound(item)
+    await refreshMemory(item)
   } catch (error) { toast('后端发送未完成：' + error.message) }
   finally { sendingReply.value = false }
 }
@@ -1079,7 +1109,7 @@ refreshBackendState()
             </header>
             <div ref="messageList" class="conversation-body"><div class="date-divider">会话 {{ current.scenarioId }}</div>
               <template v-for="(message, index) in current.messages" :key="message.id || current.id + '-' + index">
-                <div class="message-row" :class="message.direction">
+                <div class="message-row" :id="message.id ? 'timeline-' + message.id : undefined" :class="message.direction">
                   <div v-if="message.direction !== 'outbound'" class="message-avatar">{{ message.direction === 'system' ? 'AI' : '客' }}</div>
                   <div class="message-wrap">
                     <div class="message-meta">{{ message.sender || '系统' }} · {{ timeLabel(message.time) }} <span v-if="message.auto" class="auto-label">自动回复</span></div>
@@ -1131,6 +1161,25 @@ refreshBackendState()
               <p v-if="current.status !== 'closed'">{{ nextSteps[current.intent] || nextSteps.other }}</p>
             </section>
             <details v-if="relatedOrder" open class="context-section order-context panel"><summary>关联订单{{ suggestedOrder?.previous ? ' · 来自前文' : '' }}</summary><div class="order-number"><strong>{{ relatedOrder.id }}</strong></div><div class="fabric-preview"><div class="fabric-swatch"></div><div class="fabric-copy"><strong>{{ relatedProduct?.name }} · {{ relatedProduct?.id }}</strong><span>色号 {{ relatedOrder.color_code }}<br />数量 {{ relatedOrder.quantity_m }} 米</span></div></div><div class="progress-block"><div class="progress-head"><span>订单节点</span><strong>{{ relatedOrder.stage }}</strong></div><div class="delivery-foot"><span>预计交付日期</span><strong>{{ relatedOrder.estimated_date || '未确认' }}</strong></div></div></details>
+            <section v-if="current.memory && current.status !== 'closed' && ['ai','pending_takeover'].includes(current.ownerMode)" class="context-section panel">
+              <div class="section-title-row"><h2>会话记忆</h2>
+                <button v-if="can('conversation:takeover')" class="text-button warning" @click="clearMemory">清除</button>
+              </div>
+              <div v-if="current.memory.active.status" class="detail-list">
+                <div class="detail-line"><span>{{ intents[current.memory.active.intent] }}</span>
+                  <b>{{ current.memory.active.status === 'completed' ? '已完成' : '待补' + current.memory.active.missing_slots.map(k => ({product_id:'型号',color_code:'色号',order_id:'订单号'})[k]).join('、') }}</b></div>
+                <div v-for="(value, key) in current.memory.active.entities" :key="key" class="detail-line">
+                  <span>{{ ({ product_id:'型号', color_code:'色号' })[key] }}</span><b>{{ value }}</b>
+                </div>
+                <div class="detail-line"><span>有效至</span><b>{{ formatDateTime(current.memory.active.expires_at) }}</b></div>
+                <button class="text-button primary" @click="locateMemory(current.memory.active.source_message_id)">查看来源消息</button>
+              </div>
+              <span v-else class="subtle-text">{{ current.memory.reason === 'ambiguous' ? '对象不明确，需重新确认' : '暂无可沿用的查询条件' }}</span>
+              <div v-if="current.memory.source_message_id" class="detail-line">
+                <span>本轮沿用</span><button class="text-button primary" @click="locateMemory(current.memory.source_message_id)">{{ Object.values(current.memory.inherited).join(' / ') || intents[current.intent] }}</button>
+              </div>
+              <small v-if="current.memory.input_ids.length > 1">本轮合并 {{ current.memory.input_ids.length }} 条消息</small>
+            </section>
             <section v-if="latestTrace?.stock" class="context-section stock-context panel"><div class="section-title-row"><h2>可用库存</h2><span class="subtle-text">按需读取</span></div><div class="stock-mini"><strong>{{ latestTrace?.stock.available_quantity }} 米</strong><span>更新时间 {{ timeLabel(latestTrace?.stock.updated_at) }}</span></div></section>
             <details v-if="latestKnowledge.length || latestTrace?.loading || latestTrace?.error" open class="context-section knowledge-context panel">
               <summary>本轮知识依据 · {{ latestKnowledge.length }}</summary>

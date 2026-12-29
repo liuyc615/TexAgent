@@ -18,6 +18,7 @@ class StrictRequest(BaseModel):
 
 class AIOptions(StrictRequest):
     intent_confidence: float | None = Field(default=None, ge=0.8, le=1, allow_inf_nan=False)
+    context_ttl_minutes: int | None = Field(default=None, ge=5, le=120, strict=True)
     stock_max_age_minutes: int | None = Field(default=None, ge=1, le=30)
     knowledge_min_lexical_score: float | None = Field(default=None, gt=0, le=1, allow_inf_nan=False)
     suggest_only: bool | None = None
@@ -129,6 +130,7 @@ class MessageListResponse(BaseModel):
 
 
 class IngestMessageRequest(StrictRequest):
+    channel_seq: int | None = Field(default=None, ge=0, le=2**63 - 1, strict=True)
     conversation_id: str | None = Field(default=None, min_length=1, max_length=100)
     channel: Literal["wecom", "web"]
     channel_account: str = Field(min_length=1, max_length=100)

@@ -113,7 +113,7 @@ async function publish() {
   } finally { busy.value = false }
 }
 function describe(key, value) {
-  if (key === 'stock_max_age_minutes') return value + ' 分钟'
+  if (key === 'stock_max_age_minutes' || key === 'context_ttl_minutes') return value + ' 分钟'
   if (Array.isArray(value)) return value.map(v => intents[v] || v).join('、') || '全部审核'
   if (typeof value === 'boolean') return value ? '开启' : '关闭'
   return value === '' ? '使用基础提示词' : value
@@ -168,6 +168,7 @@ function describe(key, value) {
             <label><input type="checkbox" v-model="draft.auto_intents" :disabled="mode !== 'auto'" :value="row[0]">{{ row[0] === 'order' ? '允许追问订单号' : '允许自动回复' }}</label>
           </div>
           <div class="ai-route"><strong>质量、认证、售后、交期</strong><span>包含赔偿诉求和多意图风险</span><b>强制人工审核</b></div>
+          <label class="ai-stock">会话记忆有效期（分钟）<input v-model.number="draft.context_ttl_minutes" type="number" min="5" max="120" required><small>5–120，对新建立的待补信息和库存查询生效</small></label>
           <label class="ai-stock">库存有效期（分钟）<input v-model.number="draft.stock_max_age_minutes" type="number" min="1" max="30" required><small>1–30，库存过期后转人工核实</small></label>
           </article>
         </section>

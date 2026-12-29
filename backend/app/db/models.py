@@ -3,6 +3,7 @@ from decimal import Decimal
 from uuid import UUID, uuid4
 
 from sqlalchemy import (
+    BigInteger,
     Boolean,
     CheckConstraint,
     Float,
@@ -61,7 +62,7 @@ class DemoBatch(Base):
     def policy(self):
         return {"normal_hours": 24, "high_hours": 4, "auto_paused": False,
                 "suggest_only": False, "auto_intents": ["stock", "spec", "greeting", "order"],
-                "receipt_mode": "success", "intent_confidence": 0.8,
+                "receipt_mode": "success", "intent_confidence": 0.8, "context_ttl_minutes": 30,
                 "stock_max_age_minutes": (self.configuration or {}).get("policy", {}).get("stock_max_age_minutes", 30),
                 "version": 1, **(self.configuration or {}).get("workspace", {})}
 
@@ -199,6 +200,7 @@ class ContactIdentity(Base):
     __tablename__ = "contact_identities"
     __table_args__ = (
         ForeignKeyConstraint(["batch_id", "contact_id"], ["contacts.batch_id", "contacts.id"], ondelete="CASCADE"),
+        UniqueConstraint("batch_id", "id", name="uq_identity_batch_id"),
         UniqueConstraint("batch_id", "channel", "account", "external_id", name="uq_contact_identity_external"),
     )
 
@@ -428,11 +430,17 @@ class Conversation(Base):
     __table_args__ = (
         ForeignKeyConstraint(["batch_id", "customer_id"], ["customers.batch_id", "customers.id"]),
         ForeignKeyConstraint(["batch_id", "contact_id"], ["contacts.batch_id", "contacts.id"]),
+        ForeignKeyConstraint(["batch_id", "contact_identity_id"], ["contact_identities.batch_id", "contact_identities.id"], name="fk_conversation_identity"),
         CheckConstraint("status IN ('new', 'ai_processing', 'pending_agent', 'agent_processing', 'waiting_customer', 'closed')", name="ck_conversations_status"),
         CheckConstraint("owner_mode IN ('ai', 'pending_takeover', 'human_copilot', 'human')", name="ck_conversations_owner_mode"),
         Index("ix_conversations_batch_status_owner_last", "batch_id", "status", "owner_mode", "last_message_at"),
     )
 
+    contact_identity_id: Mapped[UUID | None] = mapped_column(PGUUID(as_uuid=True))
+    conversation_context: Mapped[dict] = mapped_column(JSONB, nullable=False, server_default="{}")
+    context_version: Mapped[int] = mapped_column(Integer, nullable=False, server_default="0")
+    last_channel_seq: Mapped[int | None] = mapped_column(BigInteger)
+    context_after_seq: Mapped[int] = mapped_column(Integer, nullable=False, server_default="0")
     batch_id: Mapped[UUID] = mapped_column(PGUUID(as_uuid=True), primary_key=True)
     id: Mapped[str] = mapped_column(String, primary_key=True)
     customer_id: Mapped[str | None] = mapped_column(String)
@@ -452,12 +460,17 @@ class Message(Base):
     __tablename__ = "messages"
     __table_args__ = (
         ForeignKeyConstraint(["batch_id", "conversation_id"], ["conversations.batch_id", "conversations.id"], ondelete="CASCADE"),
+        UniqueConstraint("batch_id", "conversation_id", "inbound_seq", name="uq_message_inbound_seq"),
         UniqueConstraint("batch_id", "channel", "channel_account", "source_message_id", name="uq_message_channel_source"),
         CheckConstraint("direction IN ('inbound', 'outbound', 'internal')", name="ck_messages_direction"),
         CheckConstraint("status IN ('received', 'processing', 'sent', 'failed', 'unknown')", name="ck_messages_status"),
         Index("ix_messages_batch_conversation_created", "batch_id", "conversation_id", "created_at"),
     )
 
+    inbound_seq: Mapped[int | None] = mapped_column(Integer)
+    channel_seq: Mapped[int | None] = mapped_column(BigInteger)
+    delivery_context: Mapped[dict] = mapped_column(JSONB, nullable=False, server_default="{}")
+    ingested_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     batch_id: Mapped[UUID] = mapped_column(PGUUID(as_uuid=True), primary_key=True)
     id: Mapped[str] = mapped_column(String, primary_key=True)
     conversation_id: Mapped[str] = mapped_column(String, nullable=False)
@@ -660,6 +673,10 @@ class AiRun(Base):
         Index("ix_ai_runs_batch_state_created", "batch_id", "state", "created_at"),
     )
 
+    context_ref: Mapped[dict] = mapped_column(JSONB, nullable=False, server_default="{}")
+    lease_until: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    execution_token: Mapped[str | None] = mapped_column(String)
+    attempt_count: Mapped[int] = mapped_column(Integer, nullable=False, server_default="0")
     batch_id: Mapped[UUID] = mapped_column(PGUUID(as_uuid=True), primary_key=True)
     id: Mapped[str] = mapped_column(String, primary_key=True)
     trace_id: Mapped[str] = mapped_column(String, nullable=False)

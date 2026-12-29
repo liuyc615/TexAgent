@@ -224,6 +224,9 @@ def _insert_template(db: Session, batch: DemoBatch, payload: dict[str, Any], *, 
                 batch_id=batch_id,
                 id=scenario["conversation_id"],
                 customer_id=matched_contact["customer_id"] if matched_contact else None,
+                contact_identity_id=db.scalar(select(ContactIdentity.id).where(
+                    ContactIdentity.batch_id == batch_id, ContactIdentity.channel == scenario["channel"],
+                    ContactIdentity.account == channel_account, ContactIdentity.external_id == scenario.get("external_id"))),
                 contact_id=matched_contact["id"] if matched_contact else None,
                 channel=scenario["channel"],
                 channel_account=channel_account,
@@ -237,7 +240,7 @@ def _insert_template(db: Session, batch: DemoBatch, payload: dict[str, Any], *, 
         db.add(
             Message(
                 batch_id=batch_id,
-                id=scenario["message_id"],
+                id=scenario["message_id"], inbound_seq=1,
                 conversation_id=scenario["conversation_id"],
                 channel=scenario["channel"],
                 channel_account=channel_account,

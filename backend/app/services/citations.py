@@ -80,8 +80,8 @@ def eligible(db, batch, citations, entities):
 def for_send(db, batch, conversation, body, run=None):
     source = db.scalar(select(Message).where(
         Message.batch_id == batch.id, Message.conversation_id == conversation.id,
-        Message.direction == "inbound",
-    ).order_by(Message.created_at.desc(), Message.id.desc()).limit(1))
+        Message.direction == "inbound", (Message.ingested_at.is_(None) | Message.inbound_seq.is_not(None)),
+    ).order_by(Message.inbound_seq.desc().nullslast(), Message.created_at.desc(), Message.id.desc()).limit(1))
     if conversation.status == "closed" or (run and (not source or source.id != run.message_id)):
         raise HTTPException(409, {"code": "STALE_CONVERSATION", "message": "请核对最新客户消息"})
     if not source:

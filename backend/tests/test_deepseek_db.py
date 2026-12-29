@@ -844,6 +844,147 @@ class DeepSeekDatabaseTests(unittest.TestCase):
         self.assertIsNone(outbound[0]["trace"])
         self.assertEqual(trace["events"][-2]["output"]["draft_evidence_refs"], result["ai_run"]["evidence_refs"])
 
+    def test_memory_stock_follow_and_clear(self):
+        batch = self.batch()
+        first = self.ingest(batch, "查 JX-220 库存")
+        path = f"/api/v1/batches/{batch['batch_id']}/conversations/{first['conversation_id']}"
+        self.assertEqual(self.client.get(path).json()["memory"]["active"]["missing_slots"], ["color_code"])
+        self.ingest(batch, "19-4024")
+        detail = self.client.get(path).json()
+        self.assertEqual(detail["pending_context"], {})
+        self.assertEqual(detail["memory"]["active"]["status"], "completed")
+        self.assertEqual(detail["memory"]["source_message_id"], first["message_id"])
+        third = self.ingest(batch, "那 12-7890 呢？")
+        self.assertEqual(third["ai_run"]["route"], "review")
+        self.assertEqual(third["ai_run"]["entities"], {"product_id": "JX-220", "color_code": "12-7890"})
+        self.assertEqual(third["ai_run"]["required_queries"], ["stock"])
+        ref = self.client.get(path).json()["memory"]
+        self.assertEqual(ref["source_message_id"], first["message_id"])
+        payload = {"action_id": str(uuid4()), "expected_version": ref["version"],
+                   "conversation_version": 3, "reason": "客户更正"}
+        clear = self.client.post(path + "/context/clear", json=payload)
+        self.assertEqual(clear.status_code, 200, clear.text)
+        self.assertTrue(self.client.post(path + "/context/clear", json=payload).json()["duplicate"])
+        self.assertIsNone(self.client.get(path + "/context").json()["reply_draft"])
+        self.assertEqual(self.requests, [])
+
+    def test_memory_reviewed_followup_and_takeover(self):
+        batch = self.batch()
+        base = f"/api/v1/batches/{batch['batch_id']}"
+        first = self.ingest(batch, "查 JX-220 19-4024 库存")
+        path = base + "/conversations/" + first["conversation_id"]
+        run = self.ingest(batch, "这个还有多少？")["ai_run"]
+        self.assertEqual(run["route"], "review")
+        self.assertEqual(run["required_queries"], ["stock"])
+        self.assertEqual(self.client.get(path).json()["memory"]["active"], {})
+        sent = self.client.post(base + "/runs/" + run["run_id"] + ":send", json={
+            "action_id": str(uuid4()), "conversation_version": 2, "expected_draft_version": 1, "confirm": True})
+        self.assertEqual(sent.status_code, 202, sent.text)
+        self.assertEqual(self.client.get(path).json()["memory"]["active"]["status"], "completed")
+        self.client.post(path + "/takeover", json={"action_id": str(uuid4()), "expected_version": 2,
+                                                  "reason": "人工核对"}).raise_for_status()
+        self.client.post(path + "/resume-ai", json={"action_id": str(uuid4()), "expected_version": 2}).raise_for_status()
+        self.assertEqual(self.client.get(path).json()["memory"]["active"], {})
+
+    def test_memory_expiry_and_no_renewal_on_chat(self):
+        batch = self.batch()
+        base = f"/api/v1/batches/{batch['batch_id']}"
+        self.manager.post(base + "/workspace", json={"action_id": str(uuid4()), "expected_version": 1,
+                                                    "context_ttl_minutes": 5}).raise_for_status()
+        first = self.ingest(batch, "查 JX-220 库存")
+        path = base + "/conversations/" + first["conversation_id"]
+        original = self.client.get(path).json()["memory"]["active"]
+        self.ingest(batch, "谢谢")
+        self.assertEqual(self.client.get(path).json()["memory"]["active"], original)
+        self.manager.post(base + "/workspace", json={"action_id": str(uuid4()), "expected_version": 2,
+                                                    "advance_minutes": 5}).raise_for_status()
+        self.assertEqual(self.client.get(path).json()["memory"]["active"], {})
+        self.assertEqual(self.ingest(batch, "19-4024")["ai_run"]["required_queries"], [])
+
+    def test_memory_multi_product_requires_clarification(self):
+        batch = self.batch()
+        run = self.ingest(batch, "JX-220 不要了，改查 JX-101 的 19-4024 库存")["ai_run"]
+        self.assertEqual(run["required_queries"], [])
+        self.assertEqual(run["route"], "clarify")
+
+    def test_memory_clear_during_generation(self):
+        from app.services.agent_workflow import build_workflow
+        from app.services.conversation_memory import clear
+
+        batch = self.batch()
+        first = self.ingest(batch, "查 JX-220 库存")
+        def delayed(*args, **kwargs):
+            graph = build_workflow(*args, **kwargs)
+            invoke = graph.invoke
+            def complete(state):
+                result = invoke(state)
+                clear(state["conversation"])
+                self.db.commit()
+                return result
+            graph.invoke = complete
+            return graph
+        with patch("app.services.agent_workflow.build_workflow", side_effect=delayed):
+            result = self.ingest(batch, "19-4024")
+        self.assertEqual(result["ai_run"]["state"], "invalidated")
+        items = self.client.get(f"/api/v1/batches/{batch['batch_id']}/conversations/"
+                                f"{first['conversation_id']}/messages").json()["items"]
+        self.assertEqual(sum(m["direction"] == "outbound" for m in items), 1)
+
+    def test_memory_late_receipt_after_clear(self):
+        batch = self.batch()
+        base = f"/api/v1/batches/{batch['batch_id']}"
+        self.manager.post(base + "/workspace", json={
+            "action_id": str(uuid4()), "expected_version": 1, "receipt_mode": "unknown"}).raise_for_status()
+        first = self.ingest(batch, "查询 JX-220 库存")
+        path = base + "/conversations/" + first["conversation_id"]
+        self.assertEqual(self.client.get(path).json()["memory"]["active"], {})
+        self.client.post(path + "/context/clear", json={"action_id": str(uuid4()), "expected_version": 0,
+                         "conversation_version": 1, "reason": "清空"}).raise_for_status()
+        self.client.post(base + "/messages/" + first["ai_run"]["run_id"] + "-AI:receipt",
+                         json={"action_id": str(uuid4()), "status": "sent"}).raise_for_status()
+        self.assertEqual(self.client.get(path).json()["memory"]["active"], {})
+
+    def test_memory_channel_sequence_and_isolation(self):
+        batch = self.batch()
+        base = f"/api/v1/batches/{batch['batch_id']}"
+        payload = {"channel": "web", "channel_account": "WEB-DEMO", "external_contact_id": "web-C01",
+                   "received_at": batch["clock_now"], "content": "查 JX-220 库存"}
+        def post(seq):
+            return self.client.post(base + "/messages:ingest", json={
+                **payload, "source_message_id": str(uuid4()), "channel_seq": seq}).json()
+        first = post(10)
+        old = post(9)
+        self.assertTrue(old["archived"])
+        self.assertEqual(old["current_message_version"], 1)
+        self.assertIsNone(old["ai_run"])
+        other = self.ingest(batch, "19-4024", channel="wecom")
+        self.assertNotEqual(first["conversation_id"], other["conversation_id"])
+        self.assertEqual(other["ai_run"]["required_queries"], [])
+        self.assertEqual(other["ai_run"]["route"], "clarify")
+
+    def test_memory_lease_and_fragment_recovery(self):
+        from datetime import UTC, datetime, timedelta
+        batch = self.batch()
+        with patch("app.api.demo.run_message", return_value=None):
+            first = self.ingest(batch, "查库存")
+            second = self.ingest(batch, "JX-220")
+        third = self.ingest(batch, "19-4024", source="recover")
+        run = self.db.scalar(select(AiRun).where(AiRun.id == third["ai_run"]["run_id"]))
+        self.assertEqual(run.context_ref["input_ids"], [m["message_id"] for m in (first, second, third)])
+        self.assertEqual(run.required_queries, ["stock"])
+        self.assertEqual(run.route, "auto")
+        with patch("app.services.agent_workflow.build_workflow", side_effect=RuntimeError("interrupted")):
+            with self.assertRaises(RuntimeError):
+                self.ingest(batch, "查 JX-220 库存", source="interrupted")
+        pending = self.db.scalar(select(AiRun).where(AiRun.conversation_id == first["conversation_id"],
+                                                    AiRun.state == "running"))
+        pending.lease_until = datetime.now(UTC) - timedelta(seconds=1)
+        self.db.commit()
+        recovered = self.ingest(batch, "查 JX-220 库存", source="interrupted")
+        self.assertEqual(recovered["ai_run"]["run_id"], pending.id)
+        self.assertEqual(pending.attempt_count, 2)
+        self.assertEqual(pending.state, "succeeded")
+
     def test_each_inbound_keeps_its_own_trace_after_clarification(self):
         batch = self.batch()
         first = self.ingest(batch, text="JX-220 有现货吗？")

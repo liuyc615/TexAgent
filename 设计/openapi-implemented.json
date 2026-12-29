@@ -3370,6 +3370,71 @@
         }
       }
     },
+    "/api/v1/batches/{batch_id}/conversations/{conversation_id}/context/clear": {
+      "post": {
+        "tags": [
+          "Human workflow"
+        ],
+        "summary": "清除会话记忆",
+        "operationId": "clear_context_api_v1_batches__batch_id__conversations__conversation_id__context_clear_post",
+        "security": [
+          {
+            "Session": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "batch_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "title": "Batch Id"
+            }
+          },
+          {
+            "name": "conversation_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Conversation Id"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ClearContextRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/batches/{batch_id}/conversations/{conversation_id}:close": {
       "post": {
         "tags": [
@@ -6473,6 +6538,40 @@
         ],
         "title": "CitationFeedback"
       },
+      "ClearContextRequest": {
+        "properties": {
+          "action_id": {
+            "type": "string",
+            "maxLength": 100,
+            "minLength": 1,
+            "title": "Action Id"
+          },
+          "expected_version": {
+            "type": "integer",
+            "minimum": 0.0,
+            "title": "Expected Version"
+          },
+          "reason": {
+            "type": "string",
+            "maxLength": 200,
+            "minLength": 1,
+            "title": "Reason"
+          },
+          "conversation_version": {
+            "type": "integer",
+            "title": "Conversation Version"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "action_id",
+          "expected_version",
+          "reason",
+          "conversation_version"
+        ],
+        "title": "ClearContextRequest"
+      },
       "ConfirmRequest": {
         "properties": {
           "preview_hash": {
@@ -6954,6 +7053,19 @@
       },
       "IngestMessageRequest": {
         "properties": {
+          "channel_seq": {
+            "anyOf": [
+              {
+                "type": "integer",
+                "maximum": 9.223372036854776e+18,
+                "minimum": 0.0
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Channel Seq"
+          },
           "conversation_id": {
             "anyOf": [
               {
@@ -8956,6 +9068,19 @@
       },
       "WorkspaceChange": {
         "properties": {
+          "context_ttl_minutes": {
+            "anyOf": [
+              {
+                "type": "integer",
+                "maximum": 120.0,
+                "minimum": 5.0
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Context Ttl Minutes"
+          },
           "action_id": {
             "type": "string",
             "maxLength": 100,

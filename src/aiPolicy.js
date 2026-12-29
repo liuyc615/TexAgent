@@ -3,6 +3,7 @@ export const labels = {
   understanding_enabled: '模型意图识别', generation_enabled: '模型生成草稿',
   retry_enabled: '失败重试', temperature: '生成温度', max_tokens: '最大输出 Token',
   timeout_seconds: '超时时间', intent_confidence: '置信度阈值', stock_max_age_minutes: '库存有效期',
+  context_ttl_minutes: '会话记忆有效期',
   retrieval_mode: '默认检索模式', knowledge_min_cosine: '向量相似度阈值',
   rerank_enabled: '本地重排序', reranker_top_n: '候选片段数', reranker_timeout_ms: '重排序超时（毫秒）',
   knowledge_top_k: '检索条数', knowledge_min_lexical_score: '关键词覆盖率',

@@ -19,7 +19,7 @@ from app.db.models import (
 )
 from app.db.session import get_db
 from app.dependencies.auth import Actor, current_actor, require
-from app.services import citations
+from app.services import citations, conversation_memory as memory
 from app.services.authorization import conversation_filter, conversation_for, ticket_for_update, ticket_filter
 from app.schemas import (
     WorkspaceChange, NotificationAckRequest, RetryDeliveryRequest, DeliveryReceiptRequest, EndConversationRequest, ActionConfirmRequest, CopilotToggleRequest, TakeoverRequest, TicketAssignRequest, StartCustomerConversationRequest,
@@ -60,11 +60,11 @@ def start_customer_conversation(batch_id: UUID, customer_id: str, body: StartCus
         Contact.batch_id == batch_id, Contact.id == body.contact_id,
         Contact.customer_id == customer_id,
     ))
-    identity = db.scalar(select(ContactIdentity).where(
+    identities = db.scalars(select(ContactIdentity).where(
         ContactIdentity.batch_id == batch_id, ContactIdentity.contact_id == body.contact_id,
         ContactIdentity.channel == body.channel, ContactIdentity.account == body.channel_account,
-    ))
-    if contact is None or identity is None:
+    ).with_for_update()).all()
+    if contact is None or len(identities) != 1:
         raise HTTPException(422, {"code": "CONTACT_CHANNEL_IDENTITY_MISMATCH", "message": "联系人没有匹配的渠道身份"})
     payload = {"customer_id": customer_id, **body.model_dump()}
     existing = _action(actor, db, "start_customer_conversation", body.action_id, payload)
@@ -83,7 +83,7 @@ def start_customer_conversation(batch_id: UUID, customer_id: str, body: StartCus
     message_status = simulated_status(batch)
     conversation = Conversation(
         batch_id=batch_id, id=conversation_id, customer_id=customer_id, contact_id=body.contact_id,
-        channel=body.channel, channel_account=body.channel_account,
+        channel=body.channel, channel_account=body.channel_account, contact_identity_id=identities[0].id,
         status="waiting_customer" if message_status == "sent" else "pending_agent",
         owner_mode="human", assignee_id=actor.user.id, current_message_version=1,
         last_message_at=batch.clock_now,
@@ -207,6 +207,36 @@ def save_customer_feedback(batch_id: UUID, conversation_id: str, body: CustomerF
             "customer_quote": feedback.customer_quote, "row_version": feedback.row_version, "duplicate": False}
 
 
+class ClearContextRequest(EndConversationRequest):
+    conversation_version: int
+
+
+@router.post("/batches/{batch_id}/conversations/{conversation_id}/context/clear", summary="清除会话记忆")
+def clear_context(batch_id: UUID, conversation_id: str, body: ClearContextRequest,
+                  actor: Actor = Depends(require("conversation:takeover")), db: Session = Depends(get_db)):
+    conv = conversation_for(db, actor, conversation_id, lock=True)
+    prior = _action(actor, db, "clear_context", body.action_id, {"id": conv.id, **body.model_dump()})
+    if prior:
+        return {"version": body.expected_version + 1, "duplicate": True}
+    if (conv.status == "closed" or conv.context_version != body.expected_version
+            or conv.current_message_version != body.conversation_version):
+        memory.stale()
+    memory.clear(conv)
+    for run in db.scalars(select(AiRun).where(AiRun.batch_id == batch_id, AiRun.conversation_id == conv.id,
+                                              AiRun.state == "waiting_review").with_for_update()):
+        if run.context_ref and run.context_ref.get("intent"):
+            run.state = "invalidated"
+    record = db.scalar(select(IdempotencyRecord).where(
+        IdempotencyRecord.operation == _operation(actor, "clear_context"),
+        IdempotencyRecord.key == body.action_id))
+    record.resource_id = conv.id
+    _audit(db, batch_id=batch_id, action_id=body.action_id, actor=actor, action_type="clear_context",
+           resource_type="conversation", resource_id=conv.id, result="succeeded",
+           details={"version": conv.context_version, "reason": body.reason})
+    db.commit()
+    return {"version": conv.context_version, "duplicate": False}
+
+
 @router.post("/batches/{batch_id}/conversations/{conversation_id}:close", summary="结束当前会话")
 def close_conversation(batch_id: UUID, conversation_id: str, body: EndConversationRequest,
                        actor: Actor = Depends(require("conversation:takeover")), db: Session = Depends(get_db)) -> dict:
@@ -219,6 +249,7 @@ def close_conversation(batch_id: UUID, conversation_id: str, body: EndConversati
         raise HTTPException(409, {"code": "CONVERSATION_VERSION_CONFLICT", "message": "会话已有新消息，请刷新后重试"})
     if conversation.status == "closed":
         raise HTTPException(409, {"code": "CONVERSATION_CLOSED", "message": "会话已经结束"})
+    memory.clear(conversation)
     conversation.status = "closed"
     record = db.scalar(select(IdempotencyRecord).where(
         IdempotencyRecord.operation == _operation(actor, "close_conversation"),
@@ -325,6 +356,7 @@ def takeover(batch_id: UUID, conversation_id: str, body: TakeoverRequest, actor:
     ).with_for_update()).all()
     for stale_run in stale_runs:
         stale_run.state = "invalidated"
+    memory.clear(conversation)
     conversation.owner_mode = "human_copilot"
     conversation.status = "agent_processing"
     conversation.assignee_id = actor.user.id
@@ -348,6 +380,7 @@ def toggle_copilot(batch_id: UUID, conversation_id: str, body: CopilotToggleRequ
     mode = "human_copilot" if body.enabled else "human"
     if existing and existing.resource_id != "pending":
         return {"conversation_id": conversation.id, "owner_mode": mode, "status": "agent_processing", "current_message_version": conversation.current_message_version, "duplicate": True}
+    memory.clear(conversation)
     conversation.owner_mode = mode
     conversation.status = "agent_processing"
     record = db.scalar(select(IdempotencyRecord).where(IdempotencyRecord.operation == _operation(actor, "toggle_copilot"), IdempotencyRecord.key == body.action_id))
@@ -371,7 +404,8 @@ def resume_ai(batch_id: UUID, conversation_id: str, body: CopilotToggleRequest, 
         return {"conversation_id": conversation.id, "owner_mode": "ai", "status": "waiting_customer", "current_message_version": conversation.current_message_version, "duplicate": True}
     conversation.owner_mode = "ai"
     conversation.assignee_id = None
-    apply_delivery(conversation, outbound, None)
+    memory.clear(conversation)
+    conversation.status = "waiting_customer"
     record = db.scalar(select(IdempotencyRecord).where(IdempotencyRecord.operation == _operation(actor, "resume_ai"), IdempotencyRecord.key == body.action_id))
     if record:
         record.resource_id = conversation.id
@@ -406,6 +440,21 @@ def check_pending(db, conversation, content):
         raise HTTPException(409, {"code": "RECEIPT_PENDING", "message": "相同消息回执待核对，请勿重复发送"})
 
 
+def check_inventory(db, batch_id, batch, run):
+    if run and run.intent == "stock" and any(r.startswith("inventory:") for r in run.evidence_refs):
+        from app.db.models import InventorySnapshot
+        snapshot = db.scalar(select(InventorySnapshot).where(
+            InventorySnapshot.batch_id == batch_id, InventorySnapshot.product_id == run.entities.get("product_id"),
+            InventorySnapshot.color_code == run.entities.get("color_code"),
+        ).order_by(InventorySnapshot.updated_at.desc()).limit(1))
+        if (not snapshot or snapshot.updated_at < batch.clock_now - timedelta(
+                minutes=batch.policy["stock_max_age_minutes"])
+                or not any(ref.endswith((shanghai_time(snapshot.updated_at).isoformat(),
+                                         snapshot.updated_at.astimezone(UTC).isoformat()))
+                           for ref in run.evidence_refs)):
+            raise HTTPException(409, {"code": "STOCK_STALE", "message": "库存已变化或过期，请重新核实"})
+
+
 @router.post("/batches/{batch_id}/runs/{run_id}:send", status_code=202, summary="客服确认发送回复草稿")
 def send_reply(batch_id: UUID, run_id: str, body: ActionConfirmRequest, actor: Actor = Depends(require("message:send")), db: Session = Depends(get_db)) -> dict:
     batch = actor.batch
@@ -422,12 +471,18 @@ def send_reply(batch_id: UUID, run_id: str, body: ActionConfirmRequest, actor: A
         return {"outbound_message_id": existing.resource_id, "outbound_status": db.get(Message, (batch_id, existing.resource_id)).status, "duplicate": True, "run_id": run_id, "owner_mode": conversation.owner_mode, "current_message_version": conversation.current_message_version}
     if body.conversation_version is not None and conversation.current_message_version != body.conversation_version:
         raise HTTPException(409, detail={"code": "STALE_CONVERSATION", "message": "会话已更新，请刷新草稿"})
+    memory.check(db, batch, conversation, run)
+    if run.context_ref and run.context_ref.get("intent") and (
+            body.expected_draft_version is None or body.conversation_version is None):
+        memory.stale()
     if body.expected_draft_version is not None and run.reply_draft_version != body.expected_draft_version:
         raise HTTPException(409, detail={"code": "STALE_DRAFT", "message": "回复草稿已更新，请重新核对并确认"})
     if run.route in {"auto", "clarify"} and db.get(Message, (batch_id, run.id + "-AI")):
         raise HTTPException(409, {"code": "DELIVERY_EXISTS", "message": "已提交发送，请在原消息核对回执"})
     if run.route in {"auto", "clarify"} or run.state != "waiting_review" or not run.reply_draft:
         raise HTTPException(409, detail={"code": "DRAFT_INVALIDATED", "message": "当前回复草稿已失效，请基于最新消息重新处理"})
+    if run.context_ref and run.context_ref.get("intent"):
+        check_inventory(db, batch_id, batch, run)
     content = body.body or run.reply_draft
     if not content:
         raise HTTPException(409, detail={"code": "DRAFT_EMPTY", "message": "没有可发送的回复草稿"})
@@ -437,10 +492,12 @@ def send_reply(batch_id: UUID, run_id: str, body: ActionConfirmRequest, actor: A
     check_pending(db, conversation, content)
     selected = citations.for_send(db, batch, conversation, body, run)
     outbound = Message(batch_id=batch_id, id=message_id, conversation_id=conversation.id, channel=conversation.channel, channel_account=conversation.channel_account, source_message_id=body.action_id, direction="outbound", status=simulated_status(batch), content=content, attachment_refs=[], evidence_refs=[c.reference for c in selected], created_at=message_created_at)
+    memory.bind(outbound, run, db.get(Message, (batch_id, run.message_id)), conversation)
     db.add(outbound)
     citations.link(db, outbound, selected, actor.user.id)
     run.reply_draft = None
     apply_delivery(conversation, outbound, run)
+    memory.delivered(conversation, outbound, batch.clock_now)
     record = db.scalar(select(IdempotencyRecord).where(IdempotencyRecord.operation == _operation(actor, "send_reply"), IdempotencyRecord.key == body.action_id))
     if record:
         record.resource_id = message_id
@@ -463,6 +520,7 @@ def save_reply_draft(batch_id: UUID, run_id: str, body: ReplyDraftSaveRequest,
     existing = _action(actor, db, "save_reply_draft", body.action_id, payload)
     if existing and existing.resource_id != "pending":
         return {"run_id": run_id, "draft_version": run.reply_draft_version, "body": run.reply_draft, "duplicate": True}
+    memory.check(db, actor.batch, conversation, run)
     if run.reply_draft_version != body.expected_draft_version:
         raise HTTPException(409, {"code": "STALE_DRAFT", "message": "回复草稿版本已变化，请刷新后重试"})
     if run.route in {"auto", "clarify"} or run.state != "waiting_review" or not run.reply_draft:
@@ -556,8 +614,8 @@ def create_ticket_draft(batch_id: UUID, body: TicketDraftCreateRequest, actor: A
         raise HTTPException(409, detail={"code": "CUSTOMER_CONTEXT_REQUIRED", "message": "缺少客户上下文，无法保存工单草稿"})
     latest_message = db.scalar(select(Message).where(
         Message.batch_id == batch_id, Message.conversation_id == conversation.id,
-        Message.direction == "inbound",
-    ).order_by(Message.created_at.desc()).limit(1))
+        Message.direction == "inbound", (Message.ingested_at.is_(None) | Message.inbound_seq.is_not(None)),
+    ).order_by(Message.inbound_seq.desc().nullslast(), Message.created_at.desc(), Message.id.desc()).limit(1))
     order_id = body.order_id
     if order_id:
         order = db.get(CustomerOrder, (batch_id, order_id))
@@ -701,8 +759,8 @@ def confirm_ticket_draft(batch_id: UUID, draft_id: str, body: TicketDraftConfirm
         raise HTTPException(409, detail={"code": "STALE_DRAFT", "message": "工单草稿或会话已更新，请刷新后确认"})
     latest_message = db.scalar(select(Message).where(
         Message.batch_id == batch_id, Message.conversation_id == conversation.id,
-        Message.direction == "inbound",
-    ).order_by(Message.created_at.desc()).limit(1))
+        Message.direction == "inbound", (Message.ingested_at.is_(None) | Message.inbound_seq.is_not(None)),
+    ).order_by(Message.inbound_seq.desc().nullslast(), Message.created_at.desc(), Message.id.desc()).limit(1))
     db.refresh(actor.batch, with_for_update={"read": True})
     ticket = Ticket(
         batch_id=batch_id, id=f"TK-{uuid4().hex[:10].upper()}", conversation_id=conversation.id,
@@ -718,6 +776,7 @@ def confirm_ticket_draft(batch_id: UUID, draft_id: str, body: TicketDraftConfirm
     db.flush()
     draft.status = "confirmed"
     draft.confirmed_ticket_id = ticket.id
+    memory.clear(conversation)
     conversation.owner_mode = "human"
     conversation.assignee_id = actor.user.id
     conversation.status = "agent_processing"
@@ -754,7 +813,7 @@ def confirm_ticket(batch_id: UUID, conversation_id: str, body: TicketConfirmRequ
         ticket = db.get(Ticket, (batch_id, existing.resource_id))
         if ticket:
             return {"ticket_id": ticket.id, "status": ticket.status, "priority": ticket.priority, "assignee_id": ticket.assigned_to, "row_version": ticket.row_version, "sla_due_at": ticket.sla_due_at, "created_action_id": body.action_id, "duplicate": True}
-    latest_message = db.scalar(select(Message).where(Message.batch_id == batch_id, Message.conversation_id == conversation_id, Message.direction == "inbound").order_by(Message.created_at.desc()).limit(1))
+    latest_message = db.scalar(select(Message).where(Message.batch_id == batch_id, Message.conversation_id == conversation_id, Message.direction == "inbound", (Message.ingested_at.is_(None) | Message.inbound_seq.is_not(None))).order_by(Message.inbound_seq.desc().nullslast(), Message.created_at.desc()).limit(1))
     latest_run = db.scalar(select(AiRun).where(AiRun.batch_id == batch_id, AiRun.conversation_id == conversation_id).order_by(AiRun.created_at.desc()).limit(1))
     order_id = body.order_id or (latest_run.entities.get("order_id") if latest_run else None)
     if order_id:
@@ -766,6 +825,7 @@ def confirm_ticket(batch_id: UUID, conversation_id: str, body: TicketConfirmRequ
     db.refresh(actor.batch, with_for_update={"read": True})
     ticket = Ticket(batch_id=batch_id, id=f"TK-{uuid4().hex[:10].upper()}", conversation_id=conversation.id, message_id=latest_message.id if latest_message else "", customer_id=conversation.customer_id, contact_id=conversation.contact_id, order_id=order_id, channel=conversation.channel, customer_text=body.customer_text or (latest_message.content if latest_message else ""), title=body.title, description=body.description, agent_id=actor.user.id, priority=body.priority, status="pending", assigned_to=None, sla_due_at=batch.clock_now + timedelta(hours=_ticket_sla_hours(batch, body.priority)), created_at=batch.clock_now, source_type="created")
     db.add(ticket)
+    memory.clear(conversation)
     conversation.owner_mode = "human"
     conversation.assignee_id = actor.user.id
     conversation.status = "agent_processing"
@@ -980,6 +1040,14 @@ def delivery_target(db, actor, message_id):
         raise HTTPException(404, {"code": "OUTBOUND_MESSAGE_NOT_FOUND", "message": "出站消息不存在"})
     conversation = conversation_for(db, actor, message.conversation_id, lock=True)
     db.refresh(message, with_for_update=True)
+    if message.delivery_context:
+        data = message.delivery_context
+        run = db.get(AiRun, (actor.batch.id, data["run_id"]), with_for_update=True)
+        current = bool(run and run.message_id == data["inbound_id"] and run.conversation_id == conversation.id
+                       and run.reply_draft_version == data["draft_version"]
+                       and memory.current(conversation, data, actor.batch.clock_now)
+                       and memory.valid_identity(db, conversation))
+        return conversation, message, run, current
     run = db.get(AiRun, (actor.batch.id, message.id.removesuffix("-AI"))) if message.id.endswith("-AI") else None
     if not message.id.endswith("-AI"):
         run_id = db.scalar(select(AuditLog.details["run_id"].astext).where(
@@ -990,7 +1058,7 @@ def delivery_target(db, actor, message_id):
     latest = db.scalar(select(Message.id).where(
         Message.batch_id == actor.batch.id, Message.conversation_id == conversation.id,
     ).order_by(Message.created_at.desc(), Message.id.desc()).limit(1))
-    current = latest == message.id and conversation.status != "closed"
+    current = not (run and run.context_ref) and latest == message.id and conversation.status != "closed"
     return conversation, message, run, current
 
 
@@ -1017,27 +1085,17 @@ def retry_delivery(batch_id: UUID, message_id: str, body: RetryDeliveryRequest,
         KnowledgeCitation.batch_id == batch_id, MessageKnowledgeRef.outbound_message_id == message.id)))
     source = db.scalar(select(Message).where(
         Message.batch_id == batch_id, Message.conversation_id == conversation.id,
-        Message.direction == "inbound",
-    ).order_by(Message.created_at.desc(), Message.id.desc()).limit(1))
+        Message.direction == "inbound", (Message.ingested_at.is_(None) | Message.inbound_seq.is_not(None)),
+    ).order_by(Message.inbound_seq.desc().nullslast(), Message.created_at.desc(), Message.id.desc()).limit(1))
     entities = citations.source_entities(db, source) if source else {}
     if (not citations.eligible(db, actor.batch, refs, entities)
             or (automatic and run.intent == "spec" and run.route == "auto" and not refs)):
         raise HTTPException(409, {"code": "EVIDENCE_STALE", "message": "知识依据已失效，请重新核实"})
-    if run and run.intent == "stock" and any(r.startswith("inventory:") for r in run.evidence_refs):
-        from app.db.models import InventorySnapshot
-        snapshot = db.scalar(select(InventorySnapshot).where(
-            InventorySnapshot.batch_id == batch_id, InventorySnapshot.product_id == run.entities.get("product_id"),
-            InventorySnapshot.color_code == run.entities.get("color_code"),
-        ).order_by(InventorySnapshot.updated_at.desc()).limit(1))
-        if (not snapshot or snapshot.updated_at < actor.batch.clock_now - timedelta(
-                minutes=actor.batch.policy["stock_max_age_minutes"])
-                or not any(ref.endswith((shanghai_time(snapshot.updated_at).isoformat(),
-                                         snapshot.updated_at.astimezone(UTC).isoformat()))
-                           for ref in run.evidence_refs)):
-            raise HTTPException(409, {"code": "STOCK_STALE", "message": "库存已变化或过期，请重新核实"})
+    check_inventory(db, batch_id, actor.batch, run)
     message.status = simulated_status(actor.batch)
     message.delivery_attempt += 1
     apply_delivery(conversation, message, run)
+    memory.delivered(conversation, message, actor.batch.clock_now)
     key = db.scalar(select(IdempotencyRecord).where(
         IdempotencyRecord.operation == _operation(actor, "retry_delivery"), IdempotencyRecord.key == body.action_id))
     key.resource_id = message.id
@@ -1064,7 +1122,9 @@ def delivery_receipt(batch_id: UUID, message_id: str, body: DeliveryReceiptReque
     if existing and existing.resource_id != "pending":
         return {"message_id": message.id, "status": message.status, "duplicate": True}
     message.status = body.status
-    apply_delivery(conversation, message, run, current)
+    if current:
+        apply_delivery(conversation, message, run)
+        memory.delivered(conversation, message, actor.batch.clock_now)
     record = db.scalar(select(IdempotencyRecord).where(
         IdempotencyRecord.operation == _operation(actor, "delivery_receipt"),
         IdempotencyRecord.key == body.action_id,
