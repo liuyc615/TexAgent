@@ -1,0 +1,39 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="960" height="510" viewBox="0 0 960 510" font-family="Segoe UI,Microsoft YaHei,PingFang SC,sans-serif" text-anchor="middle"><title>LLM-as-a-Judge 只评模型原稿，业务断言独立计算</title>
+<defs><marker id="arrow" markerWidth="7" markerHeight="7" refX="6" refY="3.5" orient="auto"><path d="M0 0L7 3.5L0 7" fill="#607d91"/></marker></defs>
+<rect width="960" height="100%" rx="18" fill="#f4f8fb"/>
+<rect x="230" y="22" width="500" height="74" rx="12" fill="#14334a" stroke="#14334a" stroke-width="1.5"/>
+<text x="480" y="53" fill="#ffffff" font-size="21" font-weight="700">同一次回答 · 保留两份结果</text>
+<text x="480" y="78" fill="#c5deec" font-size="16" font-weight="500">生成时捕获原稿，策略检查后保留最终草稿</text>
+<path d="M480 96V121H165V148" fill="none" stroke="#607d91" stroke-width="2" stroke-linejoin="round" marker-end="url(#arrow)"/>
+<path d="M480 121H643V148" fill="none" stroke="#607d91" stroke-width="2" stroke-linejoin="round" marker-end="url(#arrow)"/>
+<rect x="28" y="150" width="274" height="74" rx="12" fill="#e7efff" stroke="#9dbaf4" stroke-width="1.5"/>
+<text x="165" y="181" fill="#234b95" font-size="21" font-weight="700">最终业务结果</text>
+<text x="165" y="206" fill="#425e90" font-size="16" font-weight="500">包含可能的规则回退</text>
+<rect x="358" y="150" width="570" height="74" rx="12" fill="#e0f6f1" stroke="#71c9b6" stroke-width="1.5"/>
+<text x="643" y="181" fill="#086459" font-size="21" font-weight="700">末轮原稿 → LLM-as-a-Judge</text>
+<text x="643" y="206" fill="#29695f" font-size="16" font-weight="500">给原稿分句、公开证据和必要事实编号 · 无原稿则跳过</text>
+<rect x="28" y="278" width="274" height="74" rx="12" fill="#e7efff" stroke="#9dbaf4" stroke-width="1.5"/>
+<text x="165" y="309" fill="#234b95" font-size="21" font-weight="700">确定性断言</text>
+<text x="165" y="334" fill="#425e90" font-size="16" font-weight="500">工具、必答点、禁答点、回执</text>
+<rect x="356" y="278" width="274" height="74" rx="12" fill="#e0f6f1" stroke="#71c9b6" stroke-width="1.5"/>
+<text x="493" y="309" fill="#086459" font-size="21" font-weight="700">质量维度</text>
+<text x="493" y="334" fill="#29695f" font-size="16" font-weight="500">表达 · 切题 · 事实覆盖 · 正确性</text>
+<rect x="656" y="278" width="274" height="74" rx="12" fill="#e0f6f1" stroke="#71c9b6" stroke-width="1.5"/>
+<text x="793" y="309" fill="#086459" font-size="21" font-weight="700">证据映射</text>
+<text x="793" y="334" fill="#29695f" font-size="16" font-weight="500">原稿分句 ID → 公开证据 ID</text>
+<path d="M165 224V276" fill="none" stroke="#607d91" stroke-width="2" stroke-linejoin="round" marker-end="url(#arrow)"/>
+<path d="M643 224V248H493V276" fill="none" stroke="#607d91" stroke-width="2" stroke-linejoin="round" marker-end="url(#arrow)"/>
+<path d="M643 248H793V276" fill="none" stroke="#607d91" stroke-width="2" stroke-linejoin="round" marker-end="url(#arrow)"/>
+<rect x="28" y="406" width="274" height="74" rx="12" fill="#14334a" stroke="#14334a" stroke-width="1.5"/>
+<text x="165" y="437" fill="#ffffff" font-size="21" font-weight="700">业务与安全判定</text>
+<text x="165" y="462" fill="#c5deec" font-size="16" font-weight="500">裁判分数无法改变发送权限</text>
+<rect x="356" y="406" width="274" height="74" rx="12" fill="#ffffff" stroke="#bdcfda" stroke-width="1.5"/>
+<text x="493" y="437" fill="#14334a" font-size="21" font-weight="700">质量诊断</text>
+<text x="493" y="462" fill="#486575" font-size="16" font-weight="500">无参考答案时不计正确性</text>
+<rect x="656" y="406" width="274" height="74" rx="12" fill="#fff3db" stroke="#eac078" stroke-width="1.5"/>
+<text x="793" y="437" fill="#874809" font-size="21" font-weight="700">服务端核验</text>
+<text x="793" y="462" fill="#835622" font-size="16" font-weight="500">编号越界或引文不符则标错</text>
+<path d="M165 352V404" fill="none" stroke="#607d91" stroke-width="2" stroke-linejoin="round" marker-end="url(#arrow)"/>
+<path d="M493 352V404" fill="none" stroke="#607d91" stroke-width="2" stroke-linejoin="round" marker-end="url(#arrow)"/>
+<path d="M793 352V404" fill="none" stroke="#607d91" stroke-width="2" stroke-linejoin="round" marker-end="url(#arrow)"/>
+</svg>

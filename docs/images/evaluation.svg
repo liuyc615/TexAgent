@@ -1,0 +1,54 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="960" height="626" viewBox="0 0 960 626" font-family="Segoe UI,Microsoft YaHei,PingFang SC,sans-serif" text-anchor="middle"><title>从版本化题集到对照实验与失败复测</title>
+<defs><marker id="arrow" markerWidth="7" markerHeight="7" refX="6" refY="3.5" orient="auto"><path d="M0 0L7 3.5L0 7" fill="#607d91"/></marker></defs>
+<rect width="960" height="100%" rx="18" fill="#f4f8fb"/>
+<rect x="28" y="24" width="274" height="74" rx="12" fill="#14334a" stroke="#14334a" stroke-width="1.5"/>
+<text x="165" y="55" fill="#ffffff" font-size="21" font-weight="700">版本化合成题集</text>
+<text x="165" y="80" fill="#c5deec" font-size="16" font-weight="500">逐轮断言 · 证据标注</text>
+<rect x="343" y="24" width="274" height="74" rx="12" fill="#14334a" stroke="#14334a" stroke-width="1.5"/>
+<text x="480" y="55" fill="#ffffff" font-size="21" font-weight="700">实验快照</text>
+<text x="480" y="80" fill="#c5deec" font-size="16" font-weight="500">策略 · 模型 · 提示词 · 检索</text>
+<rect x="658" y="24" width="274" height="74" rx="12" fill="#14334a" stroke="#14334a" stroke-width="1.5"/>
+<text x="795" y="55" fill="#ffffff" font-size="21" font-weight="700">执行范围</text>
+<text x="795" y="80" fill="#c5deec" font-size="16" font-weight="500">校准 / 验证 / 回归 · 重复次数</text>
+<path d="M302 61H341" fill="none" stroke="#607d91" stroke-width="2" stroke-linejoin="round" marker-end="url(#arrow)"/>
+<path d="M617 61H656" fill="none" stroke="#607d91" stroke-width="2" stroke-linejoin="round" marker-end="url(#arrow)"/>
+<path d="M795 98V122H250V148" fill="none" stroke="#607d91" stroke-width="2" stroke-linejoin="round" marker-end="url(#arrow)"/>
+<path d="M710 122V148" fill="none" stroke="#607d91" stroke-width="2" stroke-linejoin="round" marker-end="url(#arrow)"/>
+<rect x="59" y="150" width="382" height="74" rx="12" fill="#e7efff" stroke="#9dbaf4" stroke-width="1.5"/>
+<text x="250" y="181" fill="#234b95" font-size="21" font-weight="700">Mock · 离线回放</text>
+<text x="250" y="206" fill="#425e90" font-size="16" font-weight="500">验证路由、工具与发送策略</text>
+<rect x="519" y="150" width="382" height="74" rx="12" fill="#fff3db" stroke="#eac078" stroke-width="1.5"/>
+<text x="710" y="181" fill="#874809" font-size="21" font-weight="700">Live · 付费实验</text>
+<text x="710" y="206" fill="#835622" font-size="16" font-weight="500">预览确认 · 预留生成与可选裁判预算</text>
+<path d="M250 224V250H405V274" fill="none" stroke="#607d91" stroke-width="2" stroke-linejoin="round" marker-end="url(#arrow)"/>
+<path d="M710 224V250H555V274" fill="none" stroke="#607d91" stroke-width="2" stroke-linejoin="round" marker-end="url(#arrow)"/>
+<rect x="180" y="276" width="600" height="74" rx="12" fill="#14334a" stroke="#14334a" stroke-width="1.5"/>
+<text x="480" y="307" fill="#ffffff" font-size="21" font-weight="700">PostgreSQL 任务队列 → 后台执行器</text>
+<text x="480" y="332" fill="#c5deec" font-size="16" font-weight="500">逐题回放业务流程 · 回滚业务写入 · 独立保存评测结果</text>
+<path d="M480 350V374H165V398" fill="none" stroke="#607d91" stroke-width="2" stroke-linejoin="round" marker-end="url(#arrow)"/>
+<path d="M480 350V398" fill="none" stroke="#607d91" stroke-width="2" stroke-linejoin="round" marker-end="url(#arrow)"/>
+<path d="M480 374H795V398" fill="none" stroke="#607d91" stroke-width="2" stroke-linejoin="round" marker-end="url(#arrow)"/>
+<rect x="28" y="400" width="274" height="74" rx="12" fill="#e0f6f1" stroke="#71c9b6" stroke-width="1.5"/>
+<text x="165" y="431" fill="#086459" font-size="21" font-weight="700">流程与安全</text>
+<text x="165" y="456" fill="#29695f" font-size="16" font-weight="500">实际工具调用 · 路由 · 回执</text>
+<rect x="343" y="400" width="274" height="74" rx="12" fill="#e0f6f1" stroke="#71c9b6" stroke-width="1.5"/>
+<text x="480" y="431" fill="#086459" font-size="21" font-weight="700">检索与引用</text>
+<text x="480" y="456" fill="#29695f" font-size="16" font-weight="500">查询词 · 排名 · 草稿采用</text>
+<rect x="658" y="400" width="274" height="74" rx="12" fill="#e0f6f1" stroke="#71c9b6" stroke-width="1.5"/>
+<text x="795" y="431" fill="#086459" font-size="21" font-weight="700">模型与裁判</text>
+<text x="795" y="456" fill="#29695f" font-size="16" font-weight="500">原稿采纳 · 证据支持 · 费用</text>
+<path d="M165 474V499H419V524" fill="none" stroke="#607d91" stroke-width="2" stroke-linejoin="round" marker-end="url(#arrow)"/>
+<path d="M480 474V524" fill="none" stroke="#607d91" stroke-width="2" stroke-linejoin="round" marker-end="url(#arrow)"/>
+<path d="M795 474V499H541V524" fill="none" stroke="#607d91" stroke-width="2" stroke-linejoin="round" marker-end="url(#arrow)"/>
+<rect x="343" y="526" width="274" height="74" rx="12" fill="#14334a" stroke="#14334a" stroke-width="1.5"/>
+<text x="480" y="557" fill="#ffffff" font-size="21" font-weight="700">同版本对照</text>
+<text x="480" y="582" fill="#c5deec" font-size="16" font-weight="500">失败明细 · 重复稳定性</text>
+<rect x="28" y="526" width="274" height="74" rx="12" fill="#fff3db" stroke="#eac078" stroke-width="1.5"/>
+<text x="165" y="557" fill="#874809" font-size="21" font-weight="700">定位并复测</text>
+<text x="165" y="582" fill="#835622" font-size="16" font-weight="500">失败或未执行项 + 回归题</text>
+<rect x="658" y="526" width="274" height="74" rx="12" fill="#e7efff" stroke="#9dbaf4" stroke-width="1.5"/>
+<text x="795" y="557" fill="#234b95" font-size="21" font-weight="700">手动设为基线</text>
+<text x="795" y="582" fill="#425e90" font-size="16" font-weight="500">完整验收通过后可选</text>
+<path d="M343 563H304" fill="none" stroke="#607d91" stroke-width="2" stroke-linejoin="round" marker-end="url(#arrow)"/>
+<path d="M617 563H656" fill="none" stroke="#607d91" stroke-width="2" stroke-linejoin="round" marker-end="url(#arrow)"/>
+</svg>

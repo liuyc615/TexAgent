@@ -1,25 +1,56 @@
-<svg xmlns="http://www.w3.org/2000/svg" width="960" height="292" viewBox="0 0 960 292" font-family="Segoe UI,Microsoft YaHei,PingFang SC,sans-serif" text-anchor="middle"><title>混合检索与证据使用</title>
+<svg xmlns="http://www.w3.org/2000/svg" width="960" height="728" viewBox="0 0 960 728" font-family="Segoe UI,Microsoft YaHei,PingFang SC,sans-serif" text-anchor="middle"><title>混合检索的正常路径、重排条件与异常回退</title>
 <defs><marker id="arrow" markerWidth="7" markerHeight="7" refX="6" refY="3.5" orient="auto"><path d="M0 0L7 3.5L0 7" fill="#607d91"/></marker></defs>
 <rect width="960" height="100%" rx="18" fill="#f4f8fb"/>
-<rect x="34" y="109" width="238" height="74" rx="12" fill="#14334a" stroke="#14334a" stroke-width="1.5"/>
-<text x="153" y="140" fill="#ffffff" font-size="21" font-weight="700">查询与范围</text>
-<text x="153" y="165" fill="#c5deec" font-size="16" font-weight="500">原文、扩展词、型号</text>
-<rect x="354" y="25" width="252" height="74" rx="12" fill="#e7efff" stroke="#9dbaf4" stroke-width="1.5"/>
-<text x="480" y="56" fill="#234b95" font-size="21" font-weight="700">关键词召回</text>
-<text x="480" y="81" fill="#425e90" font-size="16" font-weight="500">匹配型号与业务术语</text>
-<rect x="354" y="193" width="252" height="74" rx="12" fill="#e0f6f1" stroke="#71c9b6" stroke-width="1.5"/>
-<text x="480" y="224" fill="#086459" font-size="21" font-weight="700">向量召回</text>
-<text x="480" y="249" fill="#29695f" font-size="16" font-weight="500">匹配语义相近的片段</text>
-<rect x="688" y="25" width="238" height="74" rx="12" fill="#14334a" stroke="#14334a" stroke-width="1.5"/>
-<text x="807" y="56" fill="#ffffff" font-size="21" font-weight="700">RRF 融合</text>
-<text x="807" y="81" fill="#c5deec" font-size="16" font-weight="500">按名次合并候选</text>
-<rect x="688" y="193" width="238" height="74" rx="12" fill="#fff3db" stroke="#eac078" stroke-width="1.5"/>
-<text x="807" y="224" fill="#874809" font-size="21" font-weight="700">选择回复依据</text>
-<text x="807" y="249" fill="#835622" font-size="16" font-weight="500">区分公开与内部资料</text>
-<path d="M272 146H313V62H352" fill="none" stroke="#607d91" stroke-width="2" stroke-linejoin="round" marker-end="url(#arrow)"/>
-<path d="M272 146H313V230H352" fill="none" stroke="#607d91" stroke-width="2" stroke-linejoin="round" marker-end="url(#arrow)"/>
-<path d="M606 62H686" fill="none" stroke="#607d91" stroke-width="2" stroke-linejoin="round" marker-end="url(#arrow)"/>
-<path d="M606 230H647V82H686" fill="none" stroke="#607d91" stroke-width="2" stroke-linejoin="round" marker-end="url(#arrow)"/>
-<path d="M807 99V191" fill="none" stroke="#607d91" stroke-width="2" stroke-linejoin="round" marker-end="url(#arrow)"/>
-<text x="864" y="151" fill="#486575" font-size="16" font-weight="500">可选重排</text>
+<rect x="28" y="24" width="274" height="74" rx="12" fill="#14334a" stroke="#14334a" stroke-width="1.5"/>
+<text x="165" y="55" fill="#ffffff" font-size="21" font-weight="700">客户原话与意图</text>
+<text x="165" y="80" fill="#c5deec" font-size="16" font-weight="500">保留型号、色号和订单号</text>
+<rect x="343" y="24" width="274" height="74" rx="12" fill="#e0f6f1" stroke="#71c9b6" stroke-width="1.5"/>
+<text x="480" y="55" fill="#086459" font-size="21" font-weight="700">Query Rewrite</text>
+<text x="480" y="80" fill="#29695f" font-size="16" font-weight="500">按意图追加术语，保留原文</text>
+<rect x="658" y="24" width="274" height="74" rx="12" fill="#ffffff" stroke="#bdcfda" stroke-width="1.5"/>
+<text x="795" y="55" fill="#14334a" font-size="21" font-weight="700">限定知识范围</text>
+<text x="795" y="80" fill="#486575" font-size="16" font-weight="500">版本有效期 · 可见性 · 产品</text>
+<path d="M302 61H341" fill="none" stroke="#607d91" stroke-width="2" stroke-linejoin="round" marker-end="url(#arrow)"/>
+<path d="M617 61H656" fill="none" stroke="#607d91" stroke-width="2" stroke-linejoin="round" marker-end="url(#arrow)"/>
+<path d="M795 98V127H250V154" fill="none" stroke="#607d91" stroke-width="2" stroke-linejoin="round" marker-end="url(#arrow)"/>
+<path d="M710 127V154" fill="none" stroke="#607d91" stroke-width="2" stroke-linejoin="round" marker-end="url(#arrow)"/>
+<rect x="62" y="156" width="376" height="74" rx="12" fill="#e7efff" stroke="#9dbaf4" stroke-width="1.5"/>
+<text x="250" y="187" fill="#234b95" font-size="21" font-weight="700">关键词召回</text>
+<text x="250" y="212" fill="#425e90" font-size="16" font-weight="500">词项覆盖率 · 过滤偶然匹配</text>
+<rect x="522" y="156" width="376" height="74" rx="12" fill="#e7efff" stroke="#9dbaf4" stroke-width="1.5"/>
+<text x="710" y="187" fill="#234b95" font-size="21" font-weight="700">向量召回</text>
+<text x="710" y="212" fill="#425e90" font-size="16" font-weight="500">BGE 编码 · 余弦相似度阈值</text>
+<rect x="312" y="284" width="336" height="74" rx="12" fill="#14334a" stroke="#14334a" stroke-width="1.5"/>
+<text x="480" y="315" fill="#ffffff" font-size="21" font-weight="700">RRF 融合 · Top N</text>
+<text x="480" y="340" fill="#c5deec" font-size="16" font-weight="500">累加两路排名贡献，保留原始名次</text>
+<path d="M250 230V255H409V282" fill="none" stroke="#607d91" stroke-width="2" stroke-linejoin="round" marker-end="url(#arrow)"/>
+<path d="M710 230V255H551V282" fill="none" stroke="#607d91" stroke-width="2" stroke-linejoin="round" marker-end="url(#arrow)"/>
+<rect x="312" y="408" width="336" height="74" rx="12" fill="#e0f6f1" stroke="#71c9b6" stroke-width="1.5"/>
+<text x="480" y="439" fill="#086459" font-size="21" font-weight="700">本地 Reranker</text>
+<text x="480" y="464" fill="#29695f" font-size="16" font-weight="500">对查询和候选片段逐对打分</text>
+<rect x="28" y="536" width="274" height="74" rx="12" fill="#ffffff" stroke="#bdcfda" stroke-width="1.5"/>
+<text x="165" y="567" fill="#14334a" font-size="21" font-weight="700">跳过重排</text>
+<text x="165" y="592" fill="#486575" font-size="16" font-weight="500">未启用或候选不足两条</text>
+<rect x="343" y="536" width="274" height="74" rx="12" fill="#e0f6f1" stroke="#71c9b6" stroke-width="1.5"/>
+<text x="480" y="567" fill="#086459" font-size="21" font-weight="700">采用新顺序</text>
+<text x="480" y="592" fill="#29695f" font-size="16" font-weight="500">按分数降序 · 同分保留原序</text>
+<rect x="658" y="536" width="274" height="74" rx="12" fill="#fff3db" stroke="#eac078" stroke-width="1.5"/>
+<text x="795" y="567" fill="#874809" font-size="21" font-weight="700">恢复 RRF 顺序</text>
+<text x="795" y="592" fill="#835622" font-size="16" font-weight="500">超时、模型不可用或分数异常</text>
+<path d="M312 321H165V534" fill="none" stroke="#607d91" stroke-width="2" stroke-linejoin="round" marker-end="url(#arrow)"/>
+<path d="M480 358V406" fill="none" stroke="#607d91" stroke-width="2" stroke-linejoin="round" marker-end="url(#arrow)"/>
+<path d="M480 482V534" fill="none" stroke="#607d91" stroke-width="2" stroke-linejoin="round" marker-end="url(#arrow)"/>
+<path d="M648 445H795V534" fill="none" stroke="#607d91" stroke-width="2" stroke-linejoin="round" marker-end="url(#arrow)"/>
+<text x="580" y="389" fill="#486575" font-size="16" font-weight="500">已启用且至少两条</text>
+<text x="529" y="514" fill="#486575" font-size="16" font-weight="500">成功</text>
+<text x="841" y="505" fill="#486575" font-size="16" font-weight="500">失败</text>
+<rect x="28" y="634" width="580" height="74" rx="12" fill="#14334a" stroke="#14334a" stroke-width="1.5"/>
+<text x="318" y="665" fill="#ffffff" font-size="21" font-weight="700">截取 Top K · 核对证据</text>
+<text x="318" y="690" fill="#c5deec" font-size="16" font-weight="500">区分候选命中、草稿引用与内部参考</text>
+<rect x="658" y="634" width="274" height="74" rx="12" fill="#fff3db" stroke="#eac078" stroke-width="1.5"/>
+<text x="795" y="665" fill="#874809" font-size="21" font-weight="700">降级处理</text>
+<text x="795" y="690" fill="#835622" font-size="16" font-weight="500">截取 Top K · 进入人工审核</text>
+<path d="M165 610V632" fill="none" stroke="#607d91" stroke-width="2" stroke-linejoin="round" marker-end="url(#arrow)"/>
+<path d="M480 610V632" fill="none" stroke="#607d91" stroke-width="2" stroke-linejoin="round" marker-end="url(#arrow)"/>
+<path d="M795 610V632" fill="none" stroke="#607d91" stroke-width="2" stroke-linejoin="round" marker-end="url(#arrow)"/>
 </svg>

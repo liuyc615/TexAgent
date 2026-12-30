@@ -1,37 +1,40 @@
-<svg xmlns="http://www.w3.org/2000/svg" width="960" height="405" viewBox="0 0 960 405" font-family="Segoe UI,Microsoft YaHei,PingFang SC,sans-serif" text-anchor="middle"><title>在线会话、后台索引和评测任务</title>
+<svg xmlns="http://www.w3.org/2000/svg" width="960" height="528" viewBox="0 0 960 528" font-family="Segoe UI,Microsoft YaHei,PingFang SC,sans-serif" text-anchor="middle"><title>在线处理、异步知识索引与离线评测共用业务工作流</title>
 <defs><marker id="arrow" markerWidth="7" markerHeight="7" refX="6" refY="3.5" orient="auto"><path d="M0 0L7 3.5L0 7" fill="#607d91"/></marker></defs>
 <rect width="960" height="100%" rx="18" fill="#f4f8fb"/>
-<rect x="34" y="25" width="258" height="74" rx="12" fill="#14334a" stroke="#14334a" stroke-width="1.5"/>
-<text x="163" y="56" fill="#ffffff" font-size="21" font-weight="700">客服工作台</text>
-<text x="163" y="81" fill="#c5deec" font-size="16" font-weight="500">Vue 3 · 会话与审核</text>
-<rect x="352" y="25" width="256" height="74" rx="12" fill="#14334a" stroke="#14334a" stroke-width="1.5"/>
-<text x="480" y="56" fill="#ffffff" font-size="21" font-weight="700">业务 API</text>
-<text x="480" y="81" fill="#c5deec" font-size="16" font-weight="500">FastAPI · 权限与会话</text>
-<rect x="668" y="25" width="258" height="74" rx="12" fill="#e0f6f1" stroke="#71c9b6" stroke-width="1.5"/>
-<text x="797" y="56" fill="#086459" font-size="21" font-weight="700">Agent 工作流</text>
-<text x="797" y="81" fill="#29695f" font-size="16" font-weight="500">LangGraph · 同步处理</text>
-<rect x="34" y="178" width="258" height="74" rx="12" fill="#e7efff" stroke="#9dbaf4" stroke-width="1.5"/>
-<text x="163" y="209" fill="#234b95" font-size="21" font-weight="700">知识索引</text>
-<text x="163" y="234" fill="#425e90" font-size="16" font-weight="500">Redis → Celery Worker</text>
-<rect x="352" y="178" width="256" height="74" rx="12" fill="#e7efff" stroke="#9dbaf4" stroke-width="1.5"/>
-<text x="480" y="209" fill="#234b95" font-size="21" font-weight="700">评测执行器</text>
-<text x="480" y="234" fill="#425e90" font-size="16" font-weight="500">API 后台线程 · 任务领取</text>
-<rect x="668" y="178" width="258" height="74" rx="12" fill="#fff3db" stroke="#eac078" stroke-width="1.5"/>
-<text x="797" y="209" fill="#874809" font-size="21" font-weight="700">可选模型调用</text>
-<text x="797" y="234" fill="#835622" font-size="16" font-weight="500">DeepSeek · 预算检查</text>
-<rect x="34" y="306" width="892" height="74" rx="12" fill="#ffffff" stroke="#bdcfda" stroke-width="1.5"/>
-<text x="480" y="337" fill="#14334a" font-size="21" font-weight="700">PostgreSQL   +   pgvector</text>
-<text x="480" y="362" fill="#486575" font-size="16" font-weight="500">会话与业务数据   /   知识分块与向量   /   评测任务与结果</text>
-<path d="M292 62H350" fill="none" stroke="#607d91" stroke-width="2" stroke-linejoin="round" marker-end="url(#arrow)"/>
-<path d="M608 62H666" fill="none" stroke="#607d91" stroke-width="2" stroke-linejoin="round" marker-end="url(#arrow)"/>
-<path d="M417 99V135H163V176" fill="none" stroke="#607d91" stroke-width="2" stroke-linejoin="round" marker-end="url(#arrow)"/>
-<path d="M480 99V176" fill="none" stroke="#607d91" stroke-width="2" stroke-linejoin="round" marker-end="url(#arrow)"/>
-<path d="M797 99V176" fill="none" stroke="#607d91" stroke-width="2" stroke-linejoin="round" marker-end="url(#arrow)"/>
-<path d="M163 252V304" fill="none" stroke="#607d91" stroke-width="2" stroke-linejoin="round" marker-end="url(#arrow)"/>
-<path d="M480 252V304" fill="none" stroke="#607d91" stroke-width="2" stroke-linejoin="round" marker-end="url(#arrow)"/>
-<path d="M926 62H944V280H797V304" fill="none" stroke="#607d91" stroke-width="2" stroke-linejoin="round" marker-end="url(#arrow)"/>
-<text x="292" y="124" fill="#486575" font-size="16" font-weight="500">文件入库</text>
-<text x="545" y="143" fill="#486575" font-size="16" font-weight="500">后台调度</text>
-<text x="858" y="143" fill="#486575" font-size="16" font-weight="500">按需调用</text>
-<text x="715" y="286" fill="#486575" font-size="16" font-weight="500">业务查询</text>
+<text x="165" y="40" fill="#14334a" font-size="21" font-weight="700">在线会话</text>
+<text x="480" y="40" fill="#14334a" font-size="21" font-weight="700">知识入库</text>
+<text x="795" y="40" fill="#14334a" font-size="21" font-weight="700">离线评测</text>
+<rect x="28" y="62" width="274" height="74" rx="12" fill="#14334a" stroke="#14334a" stroke-width="1.5"/>
+<text x="165" y="93" fill="#ffffff" font-size="21" font-weight="700">Vue 3 客服工作台</text>
+<text x="165" y="118" fill="#c5deec" font-size="16" font-weight="500">客户消息 · 接管 · 工单</text>
+<rect x="343" y="62" width="274" height="74" rx="12" fill="#14334a" stroke="#14334a" stroke-width="1.5"/>
+<text x="480" y="93" fill="#ffffff" font-size="21" font-weight="700">知识库管理</text>
+<text x="480" y="118" fill="#c5deec" font-size="16" font-weight="500">导入文件 · 版本与范围</text>
+<rect x="658" y="62" width="274" height="74" rx="12" fill="#14334a" stroke="#14334a" stroke-width="1.5"/>
+<text x="795" y="93" fill="#ffffff" font-size="21" font-weight="700">评测中台</text>
+<text x="795" y="118" fill="#c5deec" font-size="16" font-weight="500">数据集 · 实验配置 · 预算</text>
+<rect x="28" y="182" width="904" height="74" rx="12" fill="#ffffff" stroke="#bdcfda" stroke-width="1.5"/>
+<text x="480" y="213" fill="#14334a" font-size="21" font-weight="700">FastAPI   /   会话认证 · 角色权限 · 工作区隔离</text>
+<text x="480" y="238" fill="#486575" font-size="16" font-weight="500">在线请求同步返回，知识索引与评测分别提交后台任务</text>
+<rect x="28" y="306" width="274" height="74" rx="12" fill="#e0f6f1" stroke="#71c9b6" stroke-width="1.5"/>
+<text x="165" y="337" fill="#086459" font-size="21" font-weight="700">LangGraph 工作流</text>
+<text x="165" y="362" fill="#29695f" font-size="16" font-weight="500">路由 → 工具 → 核验 → 草稿</text>
+<rect x="343" y="306" width="274" height="74" rx="12" fill="#e7efff" stroke="#9dbaf4" stroke-width="1.5"/>
+<text x="480" y="337" fill="#234b95" font-size="21" font-weight="700">Redis → Celery</text>
+<text x="480" y="362" fill="#425e90" font-size="16" font-weight="500">知识分块 · 向量索引</text>
+<rect x="658" y="306" width="274" height="74" rx="12" fill="#fff3db" stroke="#eac078" stroke-width="1.5"/>
+<text x="795" y="337" fill="#874809" font-size="21" font-weight="700">PostgreSQL 任务队列</text>
+<text x="795" y="362" fill="#835622" font-size="16" font-weight="500">后台线程 · 回放与独立评分</text>
+<path d="M165 136V180" fill="none" stroke="#607d91" stroke-width="2" stroke-linejoin="round" marker-end="url(#arrow)"/>
+<path d="M480 136V180" fill="none" stroke="#607d91" stroke-width="2" stroke-linejoin="round" marker-end="url(#arrow)"/>
+<path d="M795 136V180" fill="none" stroke="#607d91" stroke-width="2" stroke-linejoin="round" marker-end="url(#arrow)"/>
+<path d="M165 256V304" fill="none" stroke="#607d91" stroke-width="2" stroke-linejoin="round" marker-end="url(#arrow)"/>
+<path d="M480 256V304" fill="none" stroke="#607d91" stroke-width="2" stroke-linejoin="round" marker-end="url(#arrow)"/>
+<path d="M795 256V304" fill="none" stroke="#607d91" stroke-width="2" stroke-linejoin="round" marker-end="url(#arrow)"/>
+<rect x="28" y="432" width="904" height="74" rx="12" fill="#14334a" stroke="#14334a" stroke-width="1.5"/>
+<text x="480" y="463" fill="#ffffff" font-size="21" font-weight="700">PostgreSQL   +   pgvector</text>
+<text x="480" y="488" fill="#c5deec" font-size="16" font-weight="500">会话与执行轨迹     /     知识版本与向量     /     评测快照、逐轮证据与报告</text>
+<path d="M165 380V430" fill="none" stroke="#607d91" stroke-width="2" stroke-linejoin="round" marker-end="url(#arrow)"/>
+<path d="M480 380V430" fill="none" stroke="#607d91" stroke-width="2" stroke-linejoin="round" marker-end="url(#arrow)"/>
+<path d="M795 380V430" fill="none" stroke="#607d91" stroke-width="2" stroke-linejoin="round" marker-end="url(#arrow)"/>
 </svg>
