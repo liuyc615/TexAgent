@@ -1,0 +1,42 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="960" height="486" viewBox="0 0 960 486" font-family="Segoe UI,Microsoft YaHei,PingFang SC,sans-serif" text-anchor="middle"><title>LangGraph 从路由到回复的执行路径</title>
+<defs><marker id="arrow" markerWidth="7" markerHeight="7" refX="6" refY="3.5" orient="auto"><path d="M0 0L7 3.5L0 7" fill="#607d91"/></marker></defs>
+<rect width="960" height="100%" rx="18" fill="#f4f8fb"/>
+<rect x="39" y="24" width="282" height="74" rx="12" fill="#14334a" stroke="#14334a" stroke-width="1.5"/>
+<text x="180" y="55" fill="#ffffff" font-size="21" font-weight="700">理解消息</text>
+<text x="180" y="80" fill="#c5deec" font-size="16" font-weight="500">understand · 意图与实体</text>
+<rect x="373" y="24" width="214" height="74" rx="12" fill="#14334a" stroke="#14334a" stroke-width="1.5"/>
+<text x="480" y="55" fill="#ffffff" font-size="21" font-weight="700">选择路径</text>
+<text x="480" y="80" fill="#c5deec" font-size="16" font-weight="500">route · 任务复杂度</text>
+<rect x="639" y="24" width="282" height="74" rx="12" fill="#e7efff" stroke="#9dbaf4" stroke-width="1.5"/>
+<text x="780" y="55" fill="#234b95" font-size="21" font-weight="700">生成并校验计划</text>
+<text x="780" y="80" fill="#425e90" font-size="16" font-weight="500">plan · 工具与依赖</text>
+<rect x="359" y="202" width="242" height="74" rx="12" fill="#e0f6f1" stroke="#71c9b6" stroke-width="1.5"/>
+<text x="480" y="233" fill="#086459" font-size="21" font-weight="700">执行只读查询</text>
+<text x="480" y="258" fill="#29695f" font-size="16" font-weight="500">query · 库存 / 订单 / 知识</text>
+<rect x="639" y="202" width="282" height="74" rx="12" fill="#e7efff" stroke="#9dbaf4" stroke-width="1.5"/>
+<text x="780" y="233" fill="#234b95" font-size="21" font-weight="700">核验计划结果</text>
+<text x="780" y="258" fill="#425e90" font-size="16" font-weight="500">verify_plan · 逐步核对</text>
+<rect x="359" y="384" width="242" height="74" rx="12" fill="#fff3db" stroke="#eac078" stroke-width="1.5"/>
+<text x="480" y="415" fill="#874809" font-size="21" font-weight="700">检查风险</text>
+<text x="480" y="440" fill="#835622" font-size="16" font-weight="500">risk_check · 审核策略</text>
+<rect x="639" y="384" width="282" height="74" rx="12" fill="#14334a" stroke="#14334a" stroke-width="1.5"/>
+<text x="780" y="415" fill="#ffffff" font-size="21" font-weight="700">生成回复</text>
+<text x="780" y="440" fill="#c5deec" font-size="16" font-weight="500">compose · 草稿与依据</text>
+<path d="M321 61H371" fill="none" stroke="#607d91" stroke-width="2" stroke-linejoin="round" marker-end="url(#arrow)"/>
+<path d="M587 61H637" fill="none" stroke="#607d91" stroke-width="2" stroke-linejoin="round" marker-end="url(#arrow)"/>
+<path d="M480 98V200" fill="none" stroke="#607d91" stroke-width="2" stroke-linejoin="round" marker-end="url(#arrow)"/>
+<path d="M780 98V152H546V200" fill="none" stroke="#607d91" stroke-width="2" stroke-linejoin="round" marker-end="url(#arrow)"/>
+<path d="M411 98V132H180V421H357" fill="none" stroke="#607d91" stroke-width="2" stroke-linejoin="round" marker-end="url(#arrow)"/>
+<path d="M601 239H637" fill="none" stroke="#607d91" stroke-width="2" stroke-linejoin="round" marker-end="url(#arrow)"/>
+<path d="M480 276V382" fill="none" stroke="#607d91" stroke-width="2" stroke-linejoin="round" marker-end="url(#arrow)"/>
+<path d="M780 276V331H552V382" fill="none" stroke="#607d91" stroke-width="2" stroke-linejoin="round" marker-end="url(#arrow)"/>
+<path d="M601 421H637" fill="none" stroke="#607d91" stroke-width="2" stroke-linejoin="round" marker-end="url(#arrow)"/>
+<text x="780" y="132" fill="#486575" font-size="16" font-weight="500">有可执行步骤</text>
+<text x="417" y="173" fill="#486575" font-size="16" font-weight="500">直接查询</text>
+<text x="614" y="45" fill="#486575" font-size="16" font-weight="500">多步</text>
+<text x="103" y="236" fill="#486575" font-size="16" font-weight="500">无需查询</text>
+<text x="103" y="260" fill="#486575" font-size="16" font-weight="500">直接检查风险</text>
+<text x="414" y="334" fill="#486575" font-size="16" font-weight="500">无计划</text>
+<text x="620" y="193" fill="#486575" font-size="16" font-weight="500">有计划</text>
+<text x="683" y="320" fill="#486575" font-size="16" font-weight="500">核验完成</text>
+<path d="M921 61H940V356H585V382" fill="none" stroke="#607d91" stroke-width="2" stroke-dasharray="5 4" marker-end="url(#arrow)"/><text x="801" y="350" fill="#486575" font-size="16">无可执行计划</text></svg>

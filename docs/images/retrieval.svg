@@ -1,0 +1,25 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="960" height="292" viewBox="0 0 960 292" font-family="Segoe UI,Microsoft YaHei,PingFang SC,sans-serif" text-anchor="middle"><title>混合检索与证据使用</title>
+<defs><marker id="arrow" markerWidth="7" markerHeight="7" refX="6" refY="3.5" orient="auto"><path d="M0 0L7 3.5L0 7" fill="#607d91"/></marker></defs>
+<rect width="960" height="100%" rx="18" fill="#f4f8fb"/>
+<rect x="34" y="109" width="238" height="74" rx="12" fill="#14334a" stroke="#14334a" stroke-width="1.5"/>
+<text x="153" y="140" fill="#ffffff" font-size="21" font-weight="700">查询与范围</text>
+<text x="153" y="165" fill="#c5deec" font-size="16" font-weight="500">原文、扩展词、型号</text>
+<rect x="354" y="25" width="252" height="74" rx="12" fill="#e7efff" stroke="#9dbaf4" stroke-width="1.5"/>
+<text x="480" y="56" fill="#234b95" font-size="21" font-weight="700">关键词召回</text>
+<text x="480" y="81" fill="#425e90" font-size="16" font-weight="500">匹配型号与业务术语</text>
+<rect x="354" y="193" width="252" height="74" rx="12" fill="#e0f6f1" stroke="#71c9b6" stroke-width="1.5"/>
+<text x="480" y="224" fill="#086459" font-size="21" font-weight="700">向量召回</text>
+<text x="480" y="249" fill="#29695f" font-size="16" font-weight="500">匹配语义相近的片段</text>
+<rect x="688" y="25" width="238" height="74" rx="12" fill="#14334a" stroke="#14334a" stroke-width="1.5"/>
+<text x="807" y="56" fill="#ffffff" font-size="21" font-weight="700">RRF 融合</text>
+<text x="807" y="81" fill="#c5deec" font-size="16" font-weight="500">按名次合并候选</text>
+<rect x="688" y="193" width="238" height="74" rx="12" fill="#fff3db" stroke="#eac078" stroke-width="1.5"/>
+<text x="807" y="224" fill="#874809" font-size="21" font-weight="700">选择回复依据</text>
+<text x="807" y="249" fill="#835622" font-size="16" font-weight="500">区分公开与内部资料</text>
+<path d="M272 146H313V62H352" fill="none" stroke="#607d91" stroke-width="2" stroke-linejoin="round" marker-end="url(#arrow)"/>
+<path d="M272 146H313V230H352" fill="none" stroke="#607d91" stroke-width="2" stroke-linejoin="round" marker-end="url(#arrow)"/>
+<path d="M606 62H686" fill="none" stroke="#607d91" stroke-width="2" stroke-linejoin="round" marker-end="url(#arrow)"/>
+<path d="M606 230H647V82H686" fill="none" stroke="#607d91" stroke-width="2" stroke-linejoin="round" marker-end="url(#arrow)"/>
+<path d="M807 99V191" fill="none" stroke="#607d91" stroke-width="2" stroke-linejoin="round" marker-end="url(#arrow)"/>
+<text x="864" y="151" fill="#486575" font-size="16" font-weight="500">可选重排</text>
+</svg>
