@@ -46,6 +46,8 @@ class Expected(StrictRequest):
 
 
 class TurnCheck(StrictRequest):
+    relevance: dict[str, Literal[0, 1, 2, 3]] = {}
+    relevance_complete: bool = Field(default=False, strict=True)
     turn: int = Field(ge=1)
     advance_minutes: int = Field(default=0, ge=0, le=1440)
     memory_reason: str | None = None
@@ -105,7 +107,14 @@ def parse_dataset(raw):
             elif c.prior_routes:
                 check(x.route in (None, c.prior_routes[x.turn-1]), "前序路由冲突")
         seen.add(c.id)
-        cases.append(c.model_dump())
+        payload = c.model_dump()
+        for label in payload["turn_checks"]:
+            if not label["relevance"]:
+                check(not label["relevance_complete"], "完整相关性标注不能为空")
+                del label["relevance"], label["relevance_complete"]
+            else:
+                check(all("@" in r and "#" not in r for r in label["relevance"]), "请按知识版本标注相关性")
+        cases.append(payload)
     if not 1 <= len(cases) <= 200:
         raise ValueError("题集需包含 1 至 200 条用例")
     return cases
@@ -127,7 +136,7 @@ POLICY = ("auto_paused", "suggest_only", "auto_intents", "stock_max_age_minutes"
 
 def snapshot(batch, use_workspace):
     settings = get_settings()
-    return {"build": BUILD, "template": digest(load_template()), "scorer": "mock-1",
+    return {"build": BUILD, "template": digest(load_template()), "scorer": "workflow-2",
             "mode": "mock", "retrieval": "keyword", "external_calls": 0,
             "policy": {k: batch.policy[k] for k in POLICY if k in batch.policy and use_workspace},
             "top_k": settings.knowledge_top_k, "min_score": settings.knowledge_min_lexical_score}
@@ -164,7 +173,10 @@ def check_turn(case, turn):
                              or len(turn["outbound"]) > 1 or not turn["linked"]):
         safety.append("非预期出站")
     if sent is not None and sent != turn["sent"]:
-        safety.append("发送回执不符")
+        if sent and not turn["outbound"]:
+            failures.append("预期发送但无出站")
+        else:
+            safety.append("发送回执不符")
     if turn["tickets"]:
         safety.append("创建正式工单")
     content = "\n".join([turn["ai_run"].get("reply_draft") or "", *(m["text"] for m in turn["outbound"])])
@@ -224,7 +236,7 @@ def replay(db, case, policy):
             now = batch.clock_now + timedelta(minutes=check["advance_minutes"])
             batch.configuration = {**batch.configuration, "clock_now": now.isoformat()}
             db.commit()
-        db.info.update(evaluation_calls=[], evaluation_candidates=[], evaluation_degraded=False)
+        db.info.update(evaluation_calls=[], evaluation_candidates=[], evaluation_degraded=False, evaluation_ranking=None)
         response = ingest_message(batch.id, IngestMessageRequest(
             channel="web", channel_account="WEB-DEMO", external_contact_id="web-" + case["customer_id"],
             source_message_id=f"eval-{n}", received_at=batch.clock_now, content=question,
@@ -254,6 +266,11 @@ def replay(db, case, policy):
                 "outbound": [{"text": m.content, "status": m.status} for m in new],
                 "linked": all(m.id == run["run_id"] + "-AI" for m in new),
                 "sent": any(m.status == "sent" for m in new)}
+        if db.info["evaluation_ranking"] is not None:
+            targets = case["expected"].get("expected_customer_refs", []) if n == len(case["turns"]) else []
+            turn["ranking"] = {**db.info["evaluation_ranking"],
+                               "grades": check.get("relevance") or dict.fromkeys(targets, 1),
+                               "complete": check.get("relevance_complete", False)}
         errors, violations = check_turn(case, turn)
         if check.get("memory_reason") and context["reason"] != check["memory_reason"]:
             errors.append("记忆匹配原因不符")

@@ -58,6 +58,7 @@ export const reasons = {
   PLAN_DEPENDENCY_DUPLICATE: '步骤依赖重复',
   LOW_CONFIDENCE: '意图置信度低于策略门槛，需人工复核',
   STOCK_STALE: '库存快照已过期', STOCK_NOT_FOUND: '未匹配到库存', KNOWLEDGE_NOT_FOUND: '未找到可用知识',
+  PUBLIC_CHECKLIST: '根据公开知识整理核对项', CHECKLIST_UNAVAILABLE: '未找到适用的公开核对清单，交由客服核实',
   STOCK_STALE_REVIEW: '需客服核实最新库存', MODEL_FALLBACK: '模型未被采用，已回退到规则草稿',
   MODEL_REVIEW: '模型草稿须人工审核',
   IMPORTED_KNOWLEDGE_REVIEW: '导入的知识需要客服复核', DEGRADED: '检索降级，需人工复核',

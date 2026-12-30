@@ -235,15 +235,15 @@ class ClientTests(unittest.TestCase):
 
 class WorkflowTests(unittest.TestCase):
     def execute(self, text="JX-220 的克重和成分？", *, configuration=None, predicted_intent=None, body="成分为 100% 棉。", refs=None, owner="ai", transport_status=200, knowledge=True,
-                policy=None, plan=None, rows=None):
+                policy=None, plan=None, rows=None, knowledge_body=None):
         self.configuration = configuration or settings()
         self.db = MagicMock()
         self.db.scalar.return_value = SimpleNamespace(available_quantity=Decimal("1280"), updated_at=datetime(2026, 12, 24, tzinfo=timezone.utc))
         if rows is not None:
             self.db.scalar.side_effect = rows
         from app.services.specifications import extract
-        spec = "成分为 100% 棉，克重 220 克/平方米。"
-        version = SimpleNamespace(version=1, body=spec, product_id="JX-220",
+        spec = knowledge_body or "成分为 100% 棉，克重 220 克/平方米。"
+        version = SimpleNamespace(version=1, body=spec, product_id="JX-220", visibility="public",
                                   trust_level="authoritative", facts=extract(spec))
         document = SimpleNamespace(id="K01", title="JX-220 规格")
         self.db.execute.return_value.all.return_value = [(version, document, None, version.body)] if knowledge else []
@@ -270,6 +270,14 @@ class WorkflowTests(unittest.TestCase):
             self.initial_state["batch"].policy = policy
         with patch("app.services.agent_workflow.get_settings", return_value=self.configuration), patch("app.services.deepseek.DeepSeekClient", return_value=client), patch("app.services.knowledge_search.encode_texts", return_value=None):
             return build_workflow(self.db).invoke(self.initial_state)
+
+    def test_checklist_model_fallback(self):
+        source = "认证按产品及用途逐项核对。提供面料型号、目标市场和认证名称后交人工确认。"
+        result = self.execute("JX-220 认证", knowledge_body=source, body="请客服核实面料型号。")
+        self.assertEqual(result["route"], "review")
+        self.assertEqual(result["llm_calls"][-1]["error_code"], "CHECKLIST_REFERENCE_MISMATCH")
+        self.assertIn("目标市场", result["reply_draft"])
+        self.assertEqual(result["trace_events"][-1]["output_summary"]["draft_evidence_refs"], ["K01@1"])
 
     def test_planner_simple_and_policy_bypass(self):
         for text, kind in [("JX-220 19-4024库存", "simple"), ("请转人工", "policy"),

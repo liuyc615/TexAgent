@@ -27,7 +27,7 @@ from app.services.deepseek import understand as deepseek_understand
 from app.services.deepseek import AgentPlan, IntentPrediction, PROMPT_VERSION, ReplyPrediction, summarize_calls
 from app.services.knowledge_search import search
 from app.services.ai_options import model_settings
-from app.services import citations, specifications, conversation_memory as memory
+from app.services import citations, specifications, service_guidance, conversation_memory as memory
 
 
 class WorkflowState(TypedDict):
@@ -535,7 +535,9 @@ def build_workflow(db: Session, *, force_mock: bool = False, runtime=None):
             elif query_name == "knowledge":
                 product_id = entities.get("product_id")
                 intent_terms = {
-                    "cert": "认证范围 证书 目标市场 认证名称 型号 人工核对",
+                    "cert": ("检测报告申请 订单 检测项目 核实报告 版本 有效期 可提供范围"
+                             if service_guidance.is_report(message.content)
+                             else "认证范围 证书 目标市场 认证名称 型号 人工核对"),
                     "after_sales": "售后 退换货 赔付 受理 问题描述 照片 样布标签 客服核实",
                     "quality": ("缩水 洗涤条件 测试前后尺寸 留样 复核 标准"
                                 if any(term in message.content for term in ("缩水", "水洗", "洗后", "尺寸"))
@@ -552,6 +554,14 @@ def build_workflow(db: Session, *, force_mock: bool = False, runtime=None):
                 if capture_call:
                     db.info["evaluation_candidates"] = [c.ref.split("#")[0] for c in found.candidates]
                     db.info["evaluation_degraded"] = bool(found.error)
+                    db.info["evaluation_ranking"] = {
+                        "query": search_query, "depth": search_settings.reranker_top_n if found.mode == "hybrid" else 20,
+                        "degraded": bool(found.error), "status": found.rerank_status,
+                        "ms": found.elapsed_ms, "error": found.error, "fingerprint": found.fingerprint,
+                        "items": [{k: c[k] for k in ("reference", "rank", "rrf_rank", "rerank_score",
+                                                     "lexical_score", "cosine_score")}
+                                  for c in knowledge_trace["candidates"]],
+                    }
                 knowledge_trace["search_ms"] = round((time.perf_counter() - search_started) * 1000, 2)
                 knowledge_trace["vector_requested"] = search_settings.embedding_mode == "local"
                 if (steps or state["intent"] == "spec") and product_id:
@@ -564,6 +574,7 @@ def build_workflow(db: Session, *, force_mock: bool = False, runtime=None):
                         "field_names": spec_check.get("by_ref", {}).get(hit.ref, []),
                         "approved": specifications.supported(hit),
                         "lexical_score": hit.lexical, "cosine_score": hit.cosine,
+                        "visibility": getattr(hit.version, "visibility", None),
                         "body": hit.text, "product_id": hit.version.product_id, "imported": hit.chunk is not None,
                         "manual": getattr(hit.version, "source_type", None) == "manual",
                         "search_mode": found.mode, "degraded": bool(found.error),
@@ -701,6 +712,12 @@ def build_workflow(db: Session, *, force_mock: bool = False, runtime=None):
                 {"draft_created": True, "visibility": "internal_only", "auto_send": False},
             )}
         order_result = next((item for item in state["evidence"] if item["kind"] == "order" and item["status"] == "ok"), None)
+        guidance = None
+        if (route_name == "review" and state.get("complexity") != "complex"
+                and not state["additional_intents"] and state["intent"] in {"cert", "after_sales"}):
+            guidance = service_guidance.select_guidance(
+                state["intent"], state["message"].content, state["evidence"], state["evidence_refs"])
+            reason = "PUBLIC_CHECKLIST" if guidance else "CHECKLIST_UNAVAILABLE"
         if state.get("complexity") == "complex":
             reason = state.get("plan_error")
             if reason:
@@ -748,10 +765,13 @@ def build_workflow(db: Session, *, force_mock: bool = False, runtime=None):
                     reply = "请提供同一光源下的对比图和样布标签，技术质检会对照确认样与留样核对复核。复核完成前暂不判断原因或责任，之后再向您反馈。"
                 else:
                     reply = "请提供问题描述、样布标签和相关照片，技术质检会对照确认样与留样复核，复核完成前暂不判断原因或责任。"
+            elif guidance:
+                reply = guidance.text
+                used_refs = [guidance.reference]
             elif state["intent"] == "cert":
-                reply = "认证或检测资料需要重新核对认证范围、型号、目标市场、认证名称、订单号和检测项目，并核实报告后回复。"
+                reply = "暂时没有可确认的资料，需请客服重新核对认证范围或核实报告后再回复。"
             elif state["intent"] == "after_sales":
-                reply = "售后申请请准备问题描述、样布标签和现场照片，需人工核实后再整理工单草稿。"
+                reply = "售后申请需人工核实。您可以先提供问题描述、照片和样布标签，方便客服了解情况。"
             if state["intent"] in {"order", "delivery"} and order_result:
                 used_refs = [f"order:{order_result['order_id']}"]
                 eta = f"，系统记录的预计日期为 {order_result['estimated_date']}" if order_result.get("estimated_date") else ""
@@ -857,6 +877,14 @@ def build_workflow(db: Session, *, force_mock: bool = False, runtime=None):
             if isinstance(llm.value, ReplyPrediction):
                 prediction = llm.value
                 reason = _reply_validation_error(prediction, state, reply)
+                if not reason and state["intent"] in {"cert", "after_sales"}:
+                    knowledge_refs = {item["reference"] for item in state["evidence"]
+                                      if item["kind"] == "knowledge" and item.get("reference") in prediction.evidence_refs}
+                    if guidance and (knowledge_refs != {guidance.reference} or not all(
+                            field in prediction.body for field in guidance.fields)):
+                        reason = "CHECKLIST_REFERENCE_MISMATCH"
+                    elif not guidance and knowledge_refs:
+                        reason = "CHECKLIST_REFERENCE_MISMATCH"
                 if reason:
                     llm.status, llm.error_code = "rejected", reason
                 else:
@@ -876,7 +904,8 @@ def build_workflow(db: Session, *, force_mock: bool = False, runtime=None):
                 {"draft_created": True, "model_call": llm.metadata() if llm else None,
                  "attempts": [{"attempt": c["attempt"], "error_code": c["error_code"],
                                "duration_ms": c["duration_ms"]} for c in llm.attempts()] if llm else [],
-                 "route": route_name, "reason_code": reason, "draft_evidence_refs": used_refs},
+                 "route": route_name, "reason_code": reason, "draft_evidence_refs": used_refs,
+                 **({"checklist_fields": list(guidance.fields)} if guidance and reason != "MODEL_REVIEW" else {})},
                 status="degraded" if llm and llm.error_code else "succeeded", error_code=llm.error_code if llm else None,
             ),
         }

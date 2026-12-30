@@ -177,7 +177,7 @@ def plan(db, actor, body):
     snap = experiment_snapshot(db, actor.batch, body.workspace_policy, body.experiment,
                                [c for c in d.cases if c["id"] in ids])
     snap["selection"] = digest([d.digest, ids, body.scope])
-    return {"case_ids": ids, "baseline_id": baseline.id if baseline and baseline.snapshot["mode"] == snap["mode"] else None,
+    return {"case_ids": ids, "baseline_id": baseline.id if baseline and all(baseline.snapshot.get(k) == snap[k] for k in ("mode", "scorer", "template")) else None,
             "snapshot": snap}
 
 
@@ -255,6 +255,7 @@ def detail(key: UUID, compare: UUID | None = None, actor=Depends(read), db: Sess
         if base:
             old = prior.get(r["id"], {})
             r["before"] = old.get("actual")
+            r["before_turns"] = old.get("turns", [])
             r["change"] = {(True, False): "退化", (False, True): "修复", (True, True): "持续通过",
                            (False, False): "持续失败"}.get((old.get("passed"), r["passed"]), "不可比")
     differences = []

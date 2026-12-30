@@ -4,7 +4,7 @@ import { request, submit } from './session.js'
 import { formatDateTime } from './dateTime.js'
 import { intents, routes } from './tracePresentation.js'
 
-const props = defineProps({ root:String, datasets:Array, datasetId:String, runs:Array })
+const props = defineProps({ page:String, root:String, datasets:Array, datasetId:String, runs:Array })
 const emit = defineEmits(['open', 'dataset', 'source'])
 const schedule = ref(null), selectedDataset = ref(''), time = ref('09:00')
 const autoLimit = ref(0), autoCategory = ref('review')
@@ -77,7 +77,7 @@ onMounted(()=>perform(async()=>{ await loadSchedule(); await loadIssues() }))
 </script>
 <template>
   <section class="panel module-card ops">
-    <details>
+    <details v-show="page==='schedule'" open>
       <summary>定时验收　<span>{{ schedule?.enabled ? '下次 '+formatDateTime(schedule.next_at) : '未启用' }} · Asia/Shanghai</span></summary>
       <p>仅执行 Mock 验证组与回归组，使用任务启动时已发布的策略。服务恢复后，错过的时段合并补跑一次。</p>
       <form v-if="schedule" @submit.prevent="perform(save)">
@@ -97,7 +97,7 @@ onMounted(()=>perform(async()=>{ await loadSchedule(); await loadIssues() }))
         <button type="button" v-if="schedule.last_run" class="button button-secondary" @click="emit('open',schedule.last_run)">上次运行</button>
       </form>
     </details>
-    <details>
+    <details v-show="page==='issues'" open>
       <summary>问题回流　<span>已采样 {{ issues.length }} 条 · 合成复现与回归入库</span></summary>
       <p>仅从本工作区授权范围内抽取近期记录，跳过已采样项。保留来源编号和分类，原始消息、草稿及客户身份不进入题集。</p>
       <form @submit.prevent="perform(sample)">

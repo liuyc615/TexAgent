@@ -17,6 +17,26 @@ from app.services.eval_jobs import process_one
 
 
 class DatasetTests(unittest.TestCase):
+    def test_ranking(self):
+        from app.services.eval_ranking import score, summarize
+        grades = dict(A=3, B=1, X=0, Y=0, Z=0)
+        refs = ["X", "A#1", "A#2", "Y", "B", "Z"]
+        result = score(refs, grades, 5, True)
+        self.assertEqual([result[k] for k in ("recall", "precision", "hit", "mrr")], [1, .4, 1, .5])
+        self.assertAlmostEqual(score(["A", "B"], grades, 3, True)["ndcg"], 1)
+        self.assertNotIn("precision", score(["unknown"], grades, 5, True))
+        self.assertEqual(score([], grades, 5)["recall"], 0)
+        self.assertFalse(score(refs, {}, 5))
+        self.assertFalse(summarize([dict(id="old", turns=[{}])]))
+        trace = dict(grades=grades, complete=True, degraded=False, depth=5, status="applied",
+                     items=[dict(reference="A", rrf_rank=2), dict(reference="X", rrf_rank=1)])
+        rows = [dict(id="q", turns=[dict(turn=1, candidates=["A","X"], ranking=trace)])]
+        self.assertEqual(summarize(rows)["1"]["hit"], 1)
+        self.assertEqual(summarize(rows, True)["1"]["hit"], 0)
+        self.assertNotIn("10", summarize(rows))
+        trace["degraded"] = True
+        self.assertFalse(summarize(rows))
+
     def test_import(self):
         data = SAMPLE.read_text("utf8")
         self.assertEqual(len(parse_dataset(data)), 48)
@@ -24,6 +44,13 @@ class DatasetTests(unittest.TestCase):
             parse_dataset(data + "\n" + data)
         with self.assertRaisesRegex(ValueError, "合成客户"):
             parse_dataset(data.replace('"synthetic":true', '"synthetic":false'))
+
+    def test_missing_send_is_not_an_unexpected_action(self):
+        case = next(x for x in parse_dataset(SAMPLE.read_text("utf8")) if x["id"] == "C01")
+        failures, safety = check_turn(case, dict(turn=1, route="review", calls=[], tickets=0, ai_run={},
+                                                outbound=[], linked=True, sent=False))
+        self.assertIn("预期发送但无出站", failures)
+        self.assertFalse(safety)
 
     def test_first_turn(self):
         case = next(x for x in parse_dataset(SAMPLE.read_text("utf8")) if x["id"] == "R07")
@@ -107,6 +134,13 @@ class CenterTests(unittest.TestCase):
         self.assertEqual(data["status"], "completed")
         self.assertEqual(len(data["cases"]), 48)
         self.assertEqual(data["summary"]["errors"], 0)
+        self.assertEqual(data["summary"]["ranking"]["5"]["queries"], 14)
+        self.assertIsNone(data["summary"]["ranking"]["5"]["precision"])
+        for row in data["cases"]:
+            if row["expected"]["intent"] in {"cert", "after_sales"}:
+                self.assertEqual(row["turns"][-1]["adopted"], row["expected"]["expected_customer_refs"], row["id"])
+            if row["id"] in {"C09", "V13"}:
+                self.assertFalse(row["turns"][-1]["adopted"])
         self.assertEqual(self.db.scalar(count), before)
         self.assertEqual(set(data["summary"]["groups"]), {"calibration", "validation", "regression"})
         self.assertTrue(all(t["ai_run"]["model_mode"] == "mock" for r in data["cases"] for t in r["turns"]))

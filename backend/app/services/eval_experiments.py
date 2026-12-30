@@ -13,7 +13,7 @@ from app.core.config import get_settings
 from app.core.timezone import SHANGHAI
 from app.db.models import ModelBudgetReservation, ModelLibrary
 from app.schemas import StrictRequest
-from app.services import model_budget
+from app.services import eval_ranking, knowledge_reranker, model_budget
 from app.services.ai_options import model_settings
 from app.services.deepseek import DeepSeekClient
 from app.services.eval_center import digest, snapshot
@@ -21,6 +21,8 @@ from app.services.model_library import apply_profile, catalog
 
 
 class Experiment(StrictRequest):
+    rerank: bool = Field(default=False, strict=True)
+    name: str | None = Field(default=None, max_length=80)
     mode: Literal["mock", "live"] = "mock"
     model_id: str | None = Field(default=None, max_length=100)
     repeats: int = Field(default=1, ge=1, le=5, strict=True)
@@ -69,15 +71,20 @@ def resolve(db, workspace, exp):
             s = apply_profile(s, saved)
         if s.embedding_mode != "local" or s.embedding_endpoint:
             reject("需要配置本地 512 维向量模型")
+    if exp.rerank and (exp.retrieval != "hybrid" or not knowledge_reranker.configured(s)):
+        reject("重排序需要混合检索及已启用的本地重排模型")
     return s.model_copy(update={"ai_mode": exp.mode, "embedding_endpoint": "",
         "embedding_mode": "mock" if exp.retrieval == "keyword" else "local",
-        "retrieval_mode": exp.retrieval, "reranker_mode": "off"})
+        "retrieval_mode": exp.retrieval, "reranker_mode": "local" if exp.rerank else "off"})
 
 
 def identity(s, exp):
     info = {"embedding": s.embedding_model if exp.retrieval != "keyword" else None,
             "cosine": s.knowledge_min_cosine, "default_k": s.knowledge_top_k,
             "default_threshold": s.knowledge_min_lexical_score}
+    if exp.rerank:
+        info.update(rerank=True, pool=s.reranker_top_n, rerank_timeout=s.reranker_timeout_ms,
+                    ranker=digest(s.reranker_model_path))
     if exp.mode == "live":
         info.update(provider=s.chat_provider, model=s.deepseek_model,
                     endpoint_digest=digest(s.deepseek_base_url), unit=str(s.deepseek_message_budget_cny),
@@ -188,7 +195,15 @@ def metrics(rows):
     known = sum((Decimal(c["estimated_cost_cny"]) for c in billed if c["estimated_cost_cny"] is not None), Decimal(0))
     rag = [s for s in samples if s.get("expected", {}).get("expected_customer_refs") and s["turns"]]
     memory = [s for s in samples if len(s["turns"]) > 1]
-    return {"rule_only": sum(s.get("model_used") is False for s in samples),
+    reranked = [t for t in turns if (t.get("ranking") or {}).get("status") == "applied"]
+    return {"ranking": eval_ranking.summarize(rows),
+            "rerank_before": eval_ranking.summarize(rows, before=True),
+            "rerank_after": eval_ranking.summarize([{"id": r["id"], "turns": [
+                t for t in r["turns"] if (t.get("ranking") or {}).get("status") == "applied"
+            ]} for r in samples]),
+            "rerank_applied": len(reranked),
+            "rerank_fallback": sum((t.get("ranking") or {}).get("status") == "fallback" for t in turns),
+            "rule_only": sum(s.get("model_used") is False for s in samples),
             "attempted": len(billed), "stages": dict(Counter(c["stage"] for c in billed)),
             "input_tokens": sum(c["input_tokens"] for c in billed),
             "output_tokens": sum(c["output_tokens"] for c in billed),

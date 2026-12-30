@@ -22,9 +22,6 @@
 .knowledge-overview-stats article { display:grid; gap:3px; padding:11px 13px; border:1px solid #e7efec; border-radius:6px; background:rgba(255,255,255,.8); }
 .knowledge-overview-stats strong { color:#286c60; font-size:21px; font-variant-numeric:tabular-nums; }
 .knowledge-overview-stats span { color:var(--muted); font-size:11px; }
-.knowledge-history-shell { padding:0 16px 14px; }
-.knowledge-history-shell > summary { padding:15px 0; color:#286c60; font-size:14px; font-weight:700; cursor:pointer; }
-.knowledge-history-shell[open] > summary { border-bottom:1px solid var(--line); }
 .knowledge-library-header { gap:14px; }
 .knowledge-list-tools { display:flex; align-items:center; gap:10px; }
 .knowledge-list-tools label { display:flex; align-items:center; gap:6px; color:var(--muted); font-size:11px; white-space:nowrap; }
