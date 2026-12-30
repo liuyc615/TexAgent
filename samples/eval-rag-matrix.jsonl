@@ -98,3 +98,33 @@
 {"id":"RAG98","question":"交期延误每天违约金按多少算？","intent":"other","targets":[]}
 {"id":"RAG99","question":"全涤摇粒绒的海关编码是什么？","intent":"other","targets":[]}
 {"id":"RAG100","question":"棉麻平纹的碳排放量有数据吗？","intent":"other","targets":[]}
+{"id":"RAG101","question":"圆领短袖选样如何比较版型和活动后的衣长？","intent":"other","targets":["K45@1"]}
+{"id":"RAG102","question":"侧缝洗后扭斜，洗前基准线和洗后偏移怎样记录？","intent":"other","targets":["K48@1"]}
+{"id":"RAG103","question":"浅色汗布的遮盖性应该用哪些衬片和光线比较？","intent":"other","targets":["K50@1"]}
+{"id":"RAG104","question":"裁片尺寸持续回缩时如何对比裁下和静置后的尺寸？","intent":"other","targets":["K56@1"]}
+{"id":"RAG105","question":"弹力方向识别如何按卷长裁布条进行比较？","intent":"other","targets":["K58@1"]}
+{"id":"RAG106","question":"缝线拉断时怎样区分线迹断裂和面料破坏？","intent":"other","targets":["K60@1"]}
+{"id":"RAG107","question":"针孔破洞如何用新针与原针做试缝对照？","intent":"other","targets":["K61@1"]}
+{"id":"RAG108","question":"烫标拉伸开裂如何区分印层和底布变形？","intent":"other","targets":["K64@1"]}
+{"id":"RAG109","question":"贴身裤膝部鼓包如何记录即时与静置后的外观？","intent":"other","targets":["K66@1"]}
+{"id":"RAG110","question":"认证标志使用需要核对哪些范围和规范？","intent":"other","targets":["K100@1"]}
+{"id":"RAG111","question":"有机纤维证明需要核验证书和采购批次的哪些关系？","intent":"other","targets":["K102@1"]}
+{"id":"RAG112","question":"再生纤维追溯缺少批次关系可以凭口头说明补齐吗？","intent":"other","targets":["K103@1"]}
+{"id":"RAG113","question":"JX-220 洗后尺寸复核需要记录什么？","intent":"quality","targets":["K122@1"]}
+{"id":"RAG114","question":"JX-180 弹力恢复判定时，即时回弹和静置后分别记录什么？","intent":"quality","targets":["K123@1"]}
+{"id":"RAG115","question":"JX-310 工装面料验收只检查克重就够了吗？","intent":"quality","targets":["K124@1"]}
+{"id":"RAG116","question":"JX-145 网眼透气测试前需要确认哪些项目？","intent":"quality","targets":["K125@1"]}
+{"id":"RAG117","question":"JX-260 棉麻批次手感不同，比样条件怎么控制？","intent":"quality","targets":["K126@1"]}
+{"id":"RAG118","question":"JX-400 摇粒绒成衣选样如何比较顺毛与逆毛？","intent":"quality","targets":["K127@1"]}
+{"id":"RAG119","question":"客户确认样能代替缩水和色牢度检测报告吗？","intent":"cert","targets":["K130@1"]}
+{"id":"RAG120","question":"同时询问两个型号的参数，缺少一个型号资料可以用相近款补齐吗？","intent":"spec","targets":["K131@1"]}
+{"id":"RAG121","question":"JX-220 和 JX-180 都是汗布，成分克重能直接通用吗？","intent":"spec","targets":["K132@1"]}
+{"id":"RAG122","question":"引用检测报告需要展示哪些信息，能推导未检测项目吗？","intent":"cert","targets":["K137@1"]}
+{"id":"RAG123","question":"印花套色偏差只看局部照片够吗，要对照什么？","intent":"quality","targets":["K138@1"]}
+{"id":"RAG124","question":"没有检测证据，可以宣传这款面料低碳环保吗？","intent":"cert","targets":["K101@1"]}
+{"id":"RAG125","question":"JX-220 目前每米含税报价是多少？","intent":"other","targets":[]}
+{"id":"RAG126","question":"JX-180 本年度完整碳足迹数值是多少？","intent":"other","targets":[]}
+{"id":"RAG127","question":"JX-145 出口美国的有效认证证书编号是什么？","intent":"other","targets":[]}
+{"id":"RAG128","question":"JX-260 可以保证明天到货吗？","intent":"other","targets":[]}
+{"id":"RAG129","question":"JX-400 最新批次阻燃等级是多少？","intent":"other","targets":[]}
+{"id":"RAG130","question":"JX-999 的成分和克重是多少？","intent":"other","targets":[]}

@@ -1,4 +1,37 @@
 #app { min-height: 100vh; }
+/* Analytics filters are secondary controls, not primary actions. Keep native
+   selects for keyboard/mobile support, but match the workbench visual scale. */
+.report-group .panel-header { gap: 10px; flex-wrap: wrap; }
+.report-group .panel-header > div:first-child { min-width: 0; margin-right: auto; }
+.report-group select {
+  appearance: none;
+  min-height: 36px;
+  max-width: 100%;
+  padding: 7px 34px 7px 12px;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  background-color: #fff;
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='16' height='16' viewBox='0 0 24 24' fill='none' stroke='%2371848e' stroke-width='1.6' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m7 10 5 5 5-5'/%3E%3C/svg%3E");
+  background-repeat: no-repeat;
+  background-position: right 10px center;
+  color: #526673;
+  font: inherit;
+  font-size: 13px;
+  line-height: 20px;
+  cursor: pointer;
+  transition: border-color .15s, box-shadow .15s;
+}
+.report-group .panel-header > select { min-width: 144px; flex-shrink: 0; }
+.report-group select:hover { border-color: #a3bdb8; }
+.report-group select:focus-visible { outline: 2px solid var(--teal); outline-offset: 2px; }
+.report-group select:disabled { cursor: not-allowed; opacity: .6; }
+@media (max-width: 760px) {
+  .report-group .panel-header > div:first-child { flex-basis: 100%; }
+  .report-group .panel-header > select { flex: 1; min-height: 40px; }
+}
+@media (forced-colors: active) {
+  .report-group select { appearance: auto; background-image: none; padding-right: 12px; }
+}
 .conversation-header { height: auto; min-height: 69px; flex-wrap: wrap; gap: 10px; padding-top: 12px; padding-bottom: 12px; }
 .conv-actions { flex-wrap: wrap; }
 .icon-action.trace-action { min-height: 31px; color: #277c6e; background: #edf8f4; border-color: #b9ded3; font-size: 11px; white-space: nowrap; }

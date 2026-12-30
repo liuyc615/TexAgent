@@ -1,6 +1,7 @@
 import time
 from typing import NamedTuple
 
+from app.agent.entities import needs_wash_review
 from app.agent.policy import batch_policy
 from app.agent.runtime import WorkflowRuntime
 from app.agent.state import WorkflowState
@@ -16,9 +17,29 @@ class KnowledgeResult(NamedTuple):
     spec_check: dict
 
 
-def search_query_for_intent(message: str, intent: str, query_rewrite_enabled: bool = True) -> str:
+RULE_VERSION = "expansion-3"
+
+
+def search_query_for_intent(message: str, intent: str, query_rewrite_enabled: bool = True,
+                            *, inherited_product: str | None = None) -> str:
     if not query_rewrite_enabled:
         return message.strip()
+    if intent == "spec":
+        # Only expand explicitly requested fields, never the generic spec fallback.
+        terms = [specifications.LABELS[key] for key, aliases in specifications.TERMS.items()
+                 if any(alias in message for alias in aliases)]
+        if inherited_product:
+            terms.insert(0, inherited_product)
+        return " ".join([message.strip(), *(term for term in terms if term not in message)])
+    if intent == "quality":
+        topics = []
+        if needs_wash_review(message):
+            topics.append("缩水 洗涤条件 测试前后尺寸 留样 复核 标准")
+        if any(term in message for term in ("色差", "色偏", "染", "样卡", "偏紫", "颜色", "留样")):
+            topics.append("色差 色偏 染色 样卡 留样 同一光源 对比图 复核")
+        if any(term in message for term in ("想退", "退换", "退货", "换货", "赔付", "投诉", "索赔")):
+            topics.append("售后 退换货 赔付 问题描述 照片 样布标签")
+        return " ".join([message.strip(), *dict.fromkeys(" ".join(topics).split())])
     intent_terms = {
         "cert": (
             "检测报告申请 订单 检测项目 核实报告 版本 有效期 可提供范围"
@@ -26,11 +47,6 @@ def search_query_for_intent(message: str, intent: str, query_rewrite_enabled: bo
             else "认证范围 证书 目标市场 认证名称 型号 人工核对"
         ),
         "after_sales": "售后 退换货 赔付 受理 问题描述 照片 样布标签 客服核实",
-        "quality": (
-            "缩水 洗涤条件 测试前后尺寸 留样 复核 标准"
-            if any(term in message for term in ("缩水", "水洗", "洗后", "尺寸"))
-            else "色差 色偏 染色 样卡 留样 同一光源 对比图 复核"
-        ),
     }
     return f"{message.strip()} {intent_terms.get(intent, '')}".strip()
 
@@ -48,9 +64,10 @@ def query_knowledge(
     staff_references = []
     product_id = entities.get("product_id")
     policy = batch_policy(batch)
-    search_query = search_query_for_intent(
-        message.content, state["intent"], policy.get("query_rewrite_enabled", True)
-    )
+    enabled = policy.get("query_rewrite_enabled", True)
+    inherited = state.get("memory_ref", {}).get("inherited", {}).get("product_id")
+    search_query = search_query_for_intent(message.content, state["intent"], enabled,
+                                           inherited_product=inherited if inherited == product_id else None)
     search_started = time.perf_counter()
     search_settings = ctx.settings_for(batch.id, batch_policy(batch))
     if ctx.force_mock and not db.info.get("experiment_settings"):
@@ -71,6 +88,9 @@ def query_knowledge(
         db.info["evaluation_degraded"] = bool(found.error)
         db.info["evaluation_ranking"] = {
             "query": search_query,
+            "original": message.content.strip(),
+            "rule_version": RULE_VERSION,
+            "expanded": search_query != message.content.strip(),
             "depth": search_settings.reranker_top_n if found.mode == "hybrid" else 20,
             "degraded": bool(found.error),
             "status": found.rerank_status,

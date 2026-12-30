@@ -154,7 +154,8 @@ def evaluate_scores(result):
             continue
         for metric, score in fn(result).items():
             threshold = REWRITE_TARGETS.get(metric, TARGETS.get(metric, 1))
-            passed = None if score is None else (score <= threshold if metric == "hallucination" else score >= threshold)
+            lower = metric in {"hallucination", "rewrite_contamination"}
+            passed = None if score is None else (score <= threshold if lower else score >= threshold)
             rows[metric] = dict(score=score, threshold=threshold, passed=passed,
                                 evaluator=evaluator, version=REWRITE_VERSION if evaluator == "rewrite" else VERSION)
     result["scores"] = rows

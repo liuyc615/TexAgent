@@ -39,8 +39,8 @@ export const intents = {
   stock: '库存咨询', spec: '规格咨询', quality: '质量问题', delivery: '交期咨询',
   cert: '认证咨询', after_sales: '售后', order: '订单进度', greeting: '问候', other: '其他诉求',
 }
-const tools = { stock: '库存', knowledge: '知识库', customer: '客户资料', order: '订单' }
-const fields = { product_id: '型号', color_code: '色号', order_id: '订单号' }
+export const tools = { stock: '库存', knowledge: '知识库', customer: '客户资料', order: '订单' }
+export const fields = { product_id: '型号', color_code: '色号', order_id: '订单号' }
 export const reasons = {
   PLAN_MISSING_FIELDS: '缺少查询参数，待客服核实',
   PLAN_ORDER_SCOPE: '无法确认客户身份，停止订单查询',

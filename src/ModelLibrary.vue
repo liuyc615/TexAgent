@@ -8,11 +8,11 @@ import { amount } from './aiPolicy.js'
 const props = defineProps({ config: Object, issues: Array })
 const emit = defineEmits(['refresh','items','notice','probe'])
 const url = '/ai/models'
-const providers = {deepseek:'DeepSeek', openai:'OpenAI 兼容', local:'本地模型', ollama:'Ollama'}
+const providers = {deepseek:'DeepSeek', bailian:'阿里百炼', openai:'OpenAI 兼容', local:'本地模型', ollama:'Ollama'}
 const types = {chat:'大语言模型', embedding:'向量模型', reranker:'重排序模型'}
 const icons = {chat:Bot, embedding:Database, reranker:ListOrdered}
-const supported = {deepseek:['chat'], openai:['chat','embedding'], local:['embedding','reranker'], ollama:['chat','embedding']}
-const groups = {全部模型:Object.keys(providers), 公有模型:['deepseek','openai'], 私有模型:['local','ollama']}
+const supported = {deepseek:['chat'], bailian:['chat'], openai:['chat','embedding'], local:['embedding','reranker'], ollama:['chat','embedding']}
+const groups = {全部模型:Object.keys(providers), 公有模型:['deepseek','bailian','openai'], 私有模型:['local','ollama']}
 const data = ref({items:[], folders:{}, endpoints:{}})
 const group = ref('全部模型'), query = ref(''), menu = ref(''), error = ref(''), busy = ref('')
 const dialog = ref(), edit = ref(null), fields = ref({}), feedback = ref({}), formError = ref('')
@@ -33,8 +33,8 @@ async function load() {
 }
 onMounted(load)
 function choose(provider, source) {
-  fields.value = {provider,kind:source?.kind || supported[provider][0],name:source?.name || '',
-    model:source?.model || (provider==='deepseek' ? 'deepseek-flash' : ''),
+  fields.value = {provider,kind:source?.kind || supported[provider][0],name:source?.name || (provider==='bailian' ? '阿里百炼 · Qwen Plus' : ''),
+    model:source?.model || (provider==='deepseek' ? 'deepseek-flash' : provider==='bailian' ? 'qwen-plus' : ''),
     endpoint:source?.endpoint || data.value.endpoints[provider]?.[0] || '',
     description:source?.description || '',key:''}
   for (const k in prices) fields.value[k] = source?.[k] ?? null
@@ -187,6 +187,7 @@ defineExpose({switchModel})
         <template v-else>
           <label>基础模型<input v-model.trim="fields.model" required maxlength="100" placeholder="服务端模型 ID"></label>
           <label>API 地址<select v-model="fields.endpoint" required @change="fields.key='';replacingKey=false"><option v-for="u in data.endpoints[fields.provider]" :key="u">{{ u }}</option></select></label>
+          <small v-if="fields.provider==='bailian'">默认地址对应北京地域，API Key 必须与地址地域一致。业务空间专属地址需先由服务端加入允许列表。模型 ID 请以百炼控制台已开通的型号为准，当前使用非思考模式。</small>
           <div v-if="storedKey && !replacingKey" class="key-preview">
             <span>API Key</span><code>{{ storedKey }}</code>
             <button type="button" class="text-button" @click="replacingKey=true">更换密钥</button>

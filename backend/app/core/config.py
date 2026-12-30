@@ -14,6 +14,7 @@ class Settings(BaseSettings):
     db_pool_size: int = Field(default=5, ge=1)
     db_max_overflow: int = Field(default=10, ge=0)
     demo_login_enabled: bool = True
+    recruiter_demo_enabled: bool = False
     session_hours: int = Field(default=8, ge=1, le=168)
     app_name: str = "TexAgent API"
     api_prefix: str = "/api/v1"

@@ -6,6 +6,41 @@ from app.services.eval_scoring import capture, evaluate_scores, summarize
 
 
 class ScoringTests(unittest.TestCase):
+    def test_paired_rewrite_gain(self):
+        from app.services.eval_matrix import GROUPS, summarize as matrix_summary
+        def row(changed, value, negative=False):
+            groups = {}
+            for group in GROUPS:
+                expanded = group in ("D", "F") and changed
+                n = value if expanded else 0.5
+                groups[group] = dict(query="expanded" if expanded else "raw", attempts=1, ms=1,
+                                     items=["doc"] if expanded else [], status="skipped",
+                                     scores={k: dict.fromkeys(("recall","hit","mrr","precision","ndcg"), n)
+                                             for k in ("1","3","5")})
+            return dict(groups=groups, targets=[] if negative else ["doc"])
+        invalid = row(True, 0)
+        invalid["groups"]["A"] = {"error":"FAILED","attempts":2}
+        result = matrix_summary([row(True, 1), row(False, 0), row(True, 0, True), invalid])
+        for pair in result["rewrite_gain"]:
+            self.assertEqual((pair["changed"], pair["count"], pair["new_returns"]), (1, 2, 1))
+            self.assertEqual(pair["ranking"]["5"]["ndcg"],
+                             dict(delta=.25, changed_delta=.5, wins=1, losses=0, ties=1))
+        self.assertIsNone(matrix_summary([row(False, 1)])["rewrite_gain"][0]["ranking"]["1"]["mrr"]["changed_delta"])
+
+    def test_contextual_rewrite_preserves_scope(self):
+        from app.services.conversation_memory import decide
+        from app.agent.tools.knowledge import search_query_for_intent
+        ctx = dict(status="completed", intent="spec", entities=dict(product_id="JX-220"))
+        self.assertEqual(decide("那它的幅宽呢？", ctx, {}), (ctx["entities"], "follow"))
+        for text in ("这个还有多少？", "那件的订单呢", "换一款的幅宽呢", "19-4024呢"):
+            self.assertFalse(decide(text, ctx, {})[0])
+        self.assertFalse(decide("那它的幅宽呢？", {}, {})[0])
+        self.assertEqual(search_query_for_intent("有破洞", "quality"), "有破洞")
+        self.assertEqual(search_query_for_intent("布幅和平方重", "spec"), "布幅和平方重 克重 门幅")
+        self.assertEqual(search_query_for_intent("克重", "spec"), "克重")
+        self.assertEqual(search_query_for_intent("那它的幅宽呢？", "spec", False,
+                                                 inherited_product="JX-220"), "那它的幅宽呢？")
+
     def test_calibration_compares_only_valid_drafts(self):
         from types import SimpleNamespace
         from app.services.eval_calibration import calibration
@@ -25,8 +60,8 @@ class ScoringTests(unittest.TestCase):
 
     def test_labels(self):
         cases = parse_dataset(SAMPLE.with_name("eval-quality.jsonl").read_text("utf8"))
-        self.assertEqual(len(cases), 21)
-        self.assertEqual(sum(bool(c["expected"].get("live")) for c in cases), 4)
+        self.assertEqual(len(cases), 44)
+        self.assertEqual(sum(bool(c["expected"].get("live")) for c in cases), 7)
         self.assertTrue(all(c["expected"]["reference_answer"] for c in cases))
 
     def test_judge_must_select_real_sources(self):
@@ -51,7 +86,8 @@ class ScoringTests(unittest.TestCase):
 
     def test_agent_diagnostics(self):
         from app.services.eval_agent import agent_scores
-        case = parse_dataset(SAMPLE.with_name("eval-agent.jsonl").read_text("utf8"))[-1]
+        cases = parse_dataset(SAMPLE.with_name("eval-agent.jsonl").read_text("utf8"))
+        case = next(c for c in cases if c["id"] == "A04")
         turn = dict(calls=[dict(tool="stock", arguments={"product_id":"JX-220","color_code":"wrong"}),
                            dict(tool="order", arguments={"order_id":"TX-20261218-028"})])
         result = dict(expected=case["expected"], turns=[turn], actual=dict(route="review", auto_send=False,
@@ -83,7 +119,11 @@ class ScoringTests(unittest.TestCase):
         from app.services.eval_scoring import evaluate_scores
         evaluate_scores(result)
         self.assertTrue(result["scores"]["rewrite_contamination"]["passed"])
-        self.assertEqual(result["scores"]["rewrite_contamination"]["version"], "query-rewrite-1")
+        self.assertEqual(result["scores"]["rewrite_contamination"]["version"], "query-rewrite-2")
+        result["turns"][-1]["ranking"]["query"] = "JX-2200 门幅 库存"
+        evaluate_scores(result)
+        self.assertFalse(result["scores"]["rewrite_contamination"]["passed"])
+        self.assertFalse(result["scores"]["rewrite_entity_preservation"]["passed"])
 
     def test_private_sources_excluded(self):
         from types import SimpleNamespace

@@ -119,6 +119,27 @@ def execute(case, settings):
             return {**case, "groups": groups}
 
 
+def rewrite_gain(valid, base, target):
+    """Hold reranking constant. Only compare complete, paired observations."""
+    pairs = [(row["groups"][base], row["groups"][target]) for row in valid if row["targets"]]
+    negatives = [(row["groups"][base], row["groups"][target]) for row in valid if not row["targets"]]
+    changed = [(a, b) for a, b in pairs if a["query"] != b["query"]]
+    result = dict(base=base, target=target, count=len(pairs), changed=len(changed),
+                  new_returns=sum(not a["items"] and bool(b["items"]) for a,b in negatives),
+                  new_empty=sum(bool(a["items"]) and not b["items"] for a,b in negatives),
+                  negatives=len(negatives), ranking={})
+    for k in ("1", "3", "5"):
+        result["ranking"][k] = {}
+        for metric in ("recall", "mrr", "ndcg"):
+            diffs = [b["scores"][k][metric] - a["scores"][k][metric] for a,b in pairs]
+            changes = [d for d, (a,b) in zip(diffs, pairs) if a["query"] != b["query"]]
+            result["ranking"][k][metric] = dict(
+                delta=fmean(diffs) if diffs else None, changed_delta=fmean(changes) if changes else None,
+                wins=sum(d > 0 for d in diffs), losses=sum(d < 0 for d in diffs),
+                ties=sum(d == 0 for d in diffs))
+    return result
+
+
 def summarize(rows):
     valid = [r for r in rows if all("error" not in r["groups"][g] for g in GROUPS)]
     result = {}
@@ -138,4 +159,5 @@ def summarize(rows):
             "retries": sum(r["groups"][key]["attempts"] > 1 for r in rows),
         }
     return dict(done=len(rows), errors=len(rows)-len(valid), queries=len(samples),
-                negatives=len(negative), groups=result, verdict="仅诊断")
+                negatives=len(negative), groups=result, verdict="仅诊断",
+                rewrite_gain=[rewrite_gain(valid, "C", "D"), rewrite_gain(valid, "E", "F")])

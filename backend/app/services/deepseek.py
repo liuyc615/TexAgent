@@ -203,6 +203,9 @@ class DeepSeekClient:
         }
         if settings.chat_provider != "deepseek":
             body.pop("thinking")
+        if settings.chat_provider == "bailian":
+            # Qwen's JSON object output is used in non-thinking mode.
+            body["enable_thinking"] = False
         started = time.perf_counter()
         call.attempted = True
         try:

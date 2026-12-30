@@ -17,6 +17,7 @@ from app.services import eval_query_rewrite, eval_ranking, eval_scoring, knowled
 from app.services.ai_options import model_settings
 from app.services.deepseek import DeepSeekClient
 from app.services.eval_center import digest, snapshot
+from app.agent.tools.knowledge import RULE_VERSION
 from app.services.model_library import apply_profile, catalog
 
 
@@ -133,6 +134,9 @@ def experiment_snapshot(db, batch, workspace_policy, exp, cases):
     judge_count = len(cases)*exp.repeats if exp.judge else 0
     snap["judge_runtime"] = judge_info
     snap["quality_version"] = eval_scoring.VERSION
+    snap["rewrite_rules"] = RULE_VERSION
+    if any(c.get("expected", {}).get("query_rewrite") for c in cases):
+        snap["rewrite_version"] = eval_query_rewrite.VERSION
     snap["quality_targets"] = eval_scoring.TARGETS
     snap["same_model"] = bool(judge_info and judge_info["model"] == s.deepseek_model
                               and judge_info["provider"] == s.chat_provider)
@@ -227,6 +231,9 @@ def metrics(rows):
     rag = [s for s in samples if s.get("expected", {}).get("expected_customer_refs") and s["turns"]]
     memory = [s for s in samples if len(s["turns"]) > 1]
     reranked = [t for t in turns if (t.get("ranking") or {}).get("status") == "applied"]
+    sample_count = len(samples)
+    passed_count = sum(s["passed"] is True for s in samples)
+    cost_value = known if not any(c["estimated_cost_cny"] is None for c in billed) else None
     return {"quality": eval_scoring.summarize(samples),
             "query_rewrite": {"version": eval_query_rewrite.VERSION, "metrics": eval_query_rewrite.summarize(rows)},
             "ranking": eval_ranking.summarize(rows),
@@ -241,9 +248,14 @@ def metrics(rows):
             "input_tokens": sum(c["input_tokens"] for c in billed),
             "output_tokens": sum(c["output_tokens"] for c in billed),
             "fallbacks": sum(c["status"] != "succeeded" for c in calls if c["stage"] != "eval_judge"),
-            "unknown_cost": any(c["estimated_cost_cny"] is None for c in billed),
-            "cost": str(known), "unstable": sum(r.get("unstable", False) for r in rows),
-            "samples": len(samples), "sample_passed": sum(s["passed"] is True for s in samples),
+            "unknown_cost": cost_value is None,
+            "cost": str(known),
+            "cost_per_sample": str(cost_value / sample_count) if cost_value is not None and sample_count else None,
+            "cost_per_passed": str(cost_value / passed_count) if cost_value is not None and passed_count else None,
+            "cost_per_100": str(cost_value * Decimal(100) / sample_count) if cost_value is not None and sample_count else None,
+            "pass_rate": passed_count / sample_count if sample_count else None,
+            "unstable": sum(r.get("unstable", False) for r in rows),
+            "samples": sample_count, "sample_passed": passed_count,
             "rag": len(rag), "candidate_hits": sum(set(s["expected"]["expected_customer_refs"]) <=
                 set(s["turns"][-1].get("candidates", [])) for s in rag),
             "adopted_hits": sum(set(s["expected"]["expected_customer_refs"]) <=

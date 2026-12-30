@@ -113,6 +113,12 @@ def decide(text, ctx, entities):
         elif not re.fullmatch(rf"(?:{PRODUCT}|TX-\d{{8}}-\d{{3}})", text, re.I):
             return {}, "unrelated"
         return {k: v for k, v in old.items() if k not in entities}, "fill"
+    if ctx.get("intent") == "spec":
+        if not entities and old.get("product_id") and re.fullmatch(
+                r"(?:那)?(?:它|这款|这块布|刚才那款)?(?:的)?(?:门幅|幅宽|布幅|克重|成分|材质|耐磨次数|多宽)"
+                r"(?:呢|是多少|多少|是多少厘米|是多少克)?[？?。]?", text):
+            return {"product_id": old["product_id"]}, "follow"
+        return {}, "unrelated"
     if color and not product and re.fullmatch(
             rf"(?:那|换成|换|不对[，, ]*是|改成|再查|还有)\s*{COLOR}\s*(?:呢|还有货吗|有货吗)?[?？。]?", text):
         return {"product_id": old["product_id"]}, "follow"
@@ -201,6 +207,8 @@ def bind(outbound, run, inbound, conv):
     missing = [k for k in slots if k not in fields]
     if run.route == "clarify" and missing:
         status = "waiting_clarification"
+    elif run.intent == "spec" and not missing and run.route == "auto" and any("@" in r for r in run.evidence_refs):
+        status = "completed"
     elif run.intent == "stock" and not missing and any(r.startswith("inventory:") for r in run.evidence_refs):
         status = "completed"
     else:

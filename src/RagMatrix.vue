@@ -2,12 +2,13 @@
 import { computed, onMounted, onUnmounted, ref, watch } from 'vue'
 import { request, submit, can } from './session.js'
 import { formatDateTime } from './dateTime.js'
-import { useRoute } from 'vue-router'
-import { variants, columns, delta, change, explainRank } from './ragMatrix.js'
+import { evalPath } from './evalNavigation.js'
+import { useRoute, useRouter } from 'vue-router'
+import { variants, columns, delta, change, explainRank, pairedEffects } from './ragMatrix.js'
 
 const props = defineProps({root:String, states:Object, blocked:Boolean})
 const emit = defineEmits(['active'])
-const route = useRoute()
+const route = useRoute(), router = useRouter()
 const data = ref({history:[], cases:[]}), error = ref(''), busy = ref(false)
 const current = computed(()=>data.value.current)
 const stats = computed(()=>current.value?.summary || {})
@@ -16,6 +17,13 @@ const k = ref('5'), base = ref('C'), target = ref('F'), filter = ref('全部'), 
 const picked = ref('')
 const rows = computed(()=>data.value.cases.map(r=>({...r, change:change(r,base.value,target.value,k.value)}))
   .filter(r=>(filter.value==='全部'||filter.value===r.change) && (r.id+r.question).toLowerCase().includes(query.value.trim().toLowerCase())))
+const effects = computed(()=>stats.value.groups ? pairedEffects(stats.value.groups,k.value) : [])
+function inspectPair(pair) {
+  base.value=pair.from
+  target.value=pair.to
+  filter.value='全部'
+  query.value=picked.value=''
+}
 const distribution = computed(()=>{
   const counts={改善:0,退化:0,持平:0}
   for (const r of data.value.cases) {
@@ -31,7 +39,11 @@ const pct = v=>v==null?'—':(v*100).toFixed(1)+'%'
 const score = v=>v==null?'—':v.toFixed(3)
 watch([base,target,k],()=>{filter.value='全部'})
 let timer, disposed = false
-let requestedId = /^[a-f0-9-]{36}$/i.test(route.query.matrix) ? route.query.matrix : null
+let requestedId = route.params.batch || null
+function selectBatch(id,replace=false) {
+  const target={path:evalPath('matrix',id),query:route.query}
+  return replace ? router.replace(target) : router.push(target)
+}
 async function load(id, action) {
   if (busy.value) return
   clearTimeout(timer)
@@ -45,9 +57,13 @@ async function load(id, action) {
       if (action==='retry') body.retry=id
       id = (await submit(props.root+path,body)).id
     }
+    if (disposed) return
+    if (id && id!==route.params.batch) return selectBatch(id)
     requestedId = id
     const res = await request(props.root+'/matrix'+(id?'?key='+id:''))
+    if (disposed) return
     requestedId = res.current?.id
+    if (requestedId && requestedId!==route.params.batch) return selectBatch(requestedId,true)
     if (current.value?.id!==res.current?.id) {
       query.value=picked.value=''
       filter.value='全部'
@@ -82,7 +98,7 @@ onUnmounted(()=>{disposed=true; clearTimeout(timer)})
       <option v-for="r in data.history" :key="r.id" :value="r.id">{{ formatDateTime(r.created_at) }} · {{ states[r.status] }} · {{ r.id.slice(0,6) }}</option>
     </select>
     <b>{{ stats.done || 0 }} / {{ current.total }} 题</b>
-    <a :href="'?matrix='+current.id" target="_blank" rel="noopener">独立打开</a>
+    <a :href="evalPath('matrix',current.id)" target="_blank" rel="noopener">独立打开</a>
     <progress :max="current.total" :value="stats.done || 0" aria-label="对比进度"/>
     <template v-if="can('config:write')">
       <button v-if="['queued','running'].includes(current.status)" :disabled="busy" @click="load(current.id,'cancel')">取消任务</button>
@@ -121,6 +137,43 @@ onUnmounted(()=>{disposed=true; clearTimeout(timer)})
     <p>题集 {{ current.snapshot.selection.slice(0,10) }} · 模板 {{ current.snapshot.template.slice(0,10) }} · 构建 {{ current.snapshot.build.slice(0,10) }} · {{ current.snapshot.runtime.embedding }} · 向量阈值 {{ current.snapshot.runtime.cosine }} · 关键词阈值 {{ current.snapshot.runtime.default_threshold }} · 重排池 {{ current.snapshot.runtime.pool }}</p>
   </details>
   <template v-if="data.cases.length">
+    <template v-if="current.status==='completed' && stats.queries">
+      <h3>策略收益 · Top {{ k }}</h3>
+      <p>召回率和排序质量显示百分点变化，耗时显示两组中位数之差。点击对比方案可在下方查看对应题目。</p>
+      <div class="scroll">
+        <table aria-label="策略收益">
+          <thead><tr><th>对比方案</th><th>Recall@{{ k }}</th><th>NDCG@{{ k }}</th><th>P50 变化（ms）</th></tr></thead>
+          <tbody>
+            <tr v-for="pair in effects" :key="pair.from+pair.to" :class="{baseline:base===pair.from && target===pair.to}">
+              <th><button :aria-pressed="base===pair.from && target===pair.to" @click="inspectPair(pair)">{{ pair.from }} → {{ pair.to }} · {{ pair.label }}</button></th>
+              <td>{{ pair.recall }}</td><td>{{ pair.ndcg }}</td><td>{{ pair.latency }}</td>
+            </tr>
+          </tbody>
+        </table>
+      </div>
+    </template>
+    <template v-if="stats.rewrite_gain?.length && current.status==='completed'">
+      <h3>规则改写增益 · Top {{ k }} · {{ current.snapshot.rewrite_rules }}</h3>
+      <p>固定重排开关，仅切换规则扩展。按同题相减，正值表示改善。单列检索文本确实变化的有答案题，避免未改写题稀释效果。</p>
+      <div class="scroll">
+        <table aria-label="规则改写增益">
+          <thead><tr><th>配对</th><th>指标</th><th>全量变化（百分点）</th><th>改写题变化（百分点）</th><th>改善 / 持平 / 退化</th></tr></thead>
+          <tbody v-for="pair in stats.rewrite_gain" :key="pair.base">
+            <tr v-for="(m,i) in ['recall','mrr','ndcg']" :key="m">
+              <th v-if="!i" rowspan="3">
+                <button @click="inspectPair({from:pair.base,to:pair.target})" :aria-pressed="base===pair.base && target===pair.target">{{ pair.base }} → {{ pair.target }} · {{ pair.base==='C'?'关闭重排':'开启重排' }}</button>
+                <small>改写 {{ pair.changed }} / {{ pair.count }} 题</small>
+              </th>
+              <td>{{ columns[m] }}@{{ k }}</td>
+              <td>{{ delta(pair.ranking[k][m].delta,0) }}</td>
+              <td>{{ delta(pair.ranking[k][m].changed_delta,0) }}</td>
+              <td>{{ pair.ranking[k][m].wins }} / {{ pair.ranking[k][m].ties }} / {{ pair.ranking[k][m].losses }}</td>
+            </tr>
+          </tbody>
+        </table>
+      </div>
+      <p v-for="pair in stats.rewrite_gain" :key="pair.base">{{ pair.base }} → {{ pair.target }} · {{ pair.negatives }} 道无答案题中，{{ pair.new_returns }} 题从空转为有候选，{{ pair.new_empty }} 题从有候选转为空。候选返回不代表已向客户作答。</p>
+    </template>
     <h3>逐题分析 · 按 NDCG@{{ k }} 变化</h3>
     <div class="tools">
       <label>{{ base }} → <select aria-label="目标方案" v-model="target"><option v-for="(v,id) in variants" :key="id" :value="id">{{ id }} · {{ v }}</option></select></label>

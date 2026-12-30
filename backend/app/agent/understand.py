@@ -8,7 +8,7 @@ from app.agent.entities import (
     DELIVERY_TERMS,
     HANDOFF_TERMS,
     ORDER_TERMS,
-    QUALITY_TERMS,
+    is_quality_request,
     SPEC_TERMS,
     STOCK_TERMS,
     extract_entities,
@@ -63,7 +63,6 @@ def understand(state: WorkflowState, *, ctx: WorkflowRuntime) -> dict:
         intent_name
         for intent_name, terms in (
             ("handoff", HANDOFF_TERMS),
-            ("quality", QUALITY_TERMS),
             ("after_sales", AFTER_SALES_TERMS),
             ("cert", CERT_TERMS),
             ("delivery", DELIVERY_TERMS),
@@ -73,6 +72,8 @@ def understand(state: WorkflowState, *, ctx: WorkflowRuntime) -> dict:
         )
         if any(term in lowered for term in terms)
     }
+    if is_quality_request(lowered):
+        detected_topics.add("quality")
     topic_changed = bool(pending_intent and detected_topics - {pending_intent})
     entities = {
         **(pending.get("entities", {}) if pending and pending_intent and not topic_changed else {}),
@@ -100,7 +101,7 @@ def understand(state: WorkflowState, *, ctx: WorkflowRuntime) -> dict:
         intent = pending_intent
     elif any(term in lowered for term in HANDOFF_TERMS):
         intent = "other"
-    elif any(term in lowered for term in QUALITY_TERMS):
+    elif "quality" in detected_topics:
         intent = "quality"
     elif any(term in lowered for term in AFTER_SALES_TERMS):
         intent = "after_sales"

@@ -6,13 +6,12 @@ import { amount, blockers, changes, copy, labels, modeOf, modes } from './aiPoli
 import { formatDateTime } from './dateTime.js'
 import { intents } from './tracePresentation.js'
 import ModelLibrary from './ModelLibrary.vue'
-import EvaluationReview from './EvaluationReview.vue'
 import AIDebug from './AIDebug.vue'
 
 const library = ref(), models = ref([])
 const props = defineProps({ config: Object, batchId: String })
 const emit = defineEmits(['notice', 'refresh'])
-const tabs = ['模型配置', '回复策略', '提示词', '知识检索', '调试', '评测', '版本记录']
+const tabs = ['模型配置', '回复策略', '提示词', '知识检索', '调试', '版本记录']
 const tab = ref(tabs[0])
 const base = ref({}), draft = ref({}), version = ref(null)
 const busy = ref(false), probe = ref(null), error = ref(''), stale = ref(false)
@@ -268,10 +267,6 @@ function describe(key, value) {
       </div>
     </form>
     <AIDebug v-if="tab === '调试'" :options="pending" :version="version" :blocked="!!issues.length || stale" @refresh="emit('refresh')" />
-    <template v-if="tab === '评测'">
-      <RouterLink class="button button-primary" :to="{ name: 'evaluations', query: { policy: 'workspace' } }">进入评测中台 · 使用当前策略</RouterLink>
-      <EvaluationReview />
-    </template>
     <article v-if="tab === '版本记录'" class="panel ai-card">
       <h2>配置版本</h2><p>显示当前配置与历史版本的差异，最多保留 20 个版本。载入后可调试，发布时生成新版本。</p>
       <p v-if="!config.history.length">尚未发布过配置变更。</p>

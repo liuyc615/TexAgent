@@ -455,6 +455,43 @@ class AuthTests(unittest.TestCase):
         self.assertEqual(agent.get(base).json()["items"][0]["body"],body["solution"])
         self.assertEqual(agent.get(self.prefix+"/conversations/V03/context").status_code,200)
 
+    def test_recruiter_demo_five_roles_on_mock_https(self):
+        cfg = Settings(_env_file=None, app_env="production", ai_mode="mock",
+                       demo_login_enabled=False, recruiter_demo_enabled=True)
+        with patch("app.core.security.get_settings", return_value=cfg), TestClient(
+            app, base_url="https://demo.example", headers={"X-TexAgent": "1"}
+        ) as client:
+            self.assertTrue(client.get(API + "/auth/options").json()["recruiter_demo"])
+            for role in ("manager", "quality", "sales", "planner"):
+                login = client.post(API + "/auth/demo", json={"role": role})
+                self.assertEqual(login.status_code, 200)
+                me = client.get(API + "/me").json()
+                self.assertEqual(me["role"], role)
+                self.assertEqual(me["permissions"], login.json()["permissions"])
+                self.assertFalse({"user:manage", "config:write", "knowledge:publish", "batch:restart",
+                                  "batch:create"}.intersection(me["permissions"]))
+                if role == "manager":
+                    self.assertIn("config:read", me["permissions"])
+                    headers = {"X-CSRF-Token": me["csrf_token"]}
+                    self.assertEqual(client.get(API + "/ai/config").status_code, 200)
+                    for path in ("/ai/connection-test", "/ai/models"):
+                        denied = client.post(API + path, json={}, headers=headers)
+                        self.assertEqual(denied.status_code, 403, denied.text)
+                        self.assertEqual(denied.json()["error"]["code"], "FORBIDDEN")
+            result = client.post(API + "/auth/demo", json={"role": "agent"})
+            self.assertEqual(result.status_code, 200)
+            self.assertTrue(result.json()["demo"])
+            self.assertFalse(result.json()["system_access"])
+            self.assertEqual(client.get(API + "/me").status_code, 200)
+            self.assertEqual(client.get(self.prefix + "/tickets").status_code, 403)
+            self.assertFalse(client.get("http://demo.example/api/v1/auth/options").json()["recruiter_demo"])
+            cfg.ai_mode = "live"
+            self.assertEqual(client.get(API + "/me").status_code, 401)
+            cfg.ai_mode = "mock"
+            cfg.recruiter_demo_enabled = False
+            self.assertEqual(client.get(API + "/me").status_code, 401)
+            self.assertEqual(client.post(API + "/auth/demo", json={"role": "agent"}).status_code, 403)
+
     def test_demo_local_only_and_separate_batch(self):
         client = self.client()
         result = client.post(API + "/auth/demo", json={"role": "sales"})

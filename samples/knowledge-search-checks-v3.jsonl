@@ -1,0 +1,20 @@
+{"question": "洗后尺寸复核按确认版洗标执行，记录经向、纬向基准点、洗涤程序和测试次数", "product_id": "JX-220", "scope": "public", "target": "K122@1"}
+{"question": "弹力恢复要区分即时回弹和静置后的残余伸长，记录拉伸方向、保持时间和释放时间", "product_id": "JX-180", "scope": "public", "target": "K123@1"}
+{"question": "斜纹工装面料验收检查幅宽、克重、纬斜、色差、疵点和卷装标签，单项合格不代表整卷合格", "product_id": "JX-310", "scope": "public", "target": "K124@1"}
+{"question": "透气测试前确认正反面、孔径分布和测试面积，印花或复合区域需单独标记", "product_id": "JX-145", "scope": "public", "target": "K125@1"}
+{"question": "棉麻手感受纱线批次、含湿状态和整理工艺影响，比样需使用同一光线和整理状态", "product_id": "JX-260", "scope": "public", "target": "K126@1"}
+{"question": "摇粒绒选样确认毛向、绒高、克重和里布组合，试穿时分别观察顺毛与逆毛差异", "product_id": "JX-400", "scope": "public", "target": "K127@1"}
+{"question": "规格书变更需记录旧值、新值、生效日期和影响型号，审批后发布新版本，旧版本保留索引但不得作为当前依据", "product_id": null, "scope": "internal", "target": "K128@1"}
+{"question": "回答型号参数先确认当前有效版本，历史订单需核对订单时间和当时生效版本，无法确认时转人工", "product_id": null, "scope": "internal", "target": "K129@1"}
+{"question": "确认样只代表标注范围内的外观和手感，克重、色牢度、缩水仍需引用对应检测报告", "product_id": null, "scope": "public", "target": "K130@1"}
+{"question": "客户同时询问多个型号时分别返回参数和来源，缺少资料的型号单独标明，不得用相近型号补齐", "product_id": null, "scope": "public", "target": "K131@1"}
+{"question": "JX-220 与 JX-180 均属于汗布，但成分、克重和弹性不同，必须先确认型号再回答参数", "product_id": null, "scope": "public", "target": "K132@1"}
+{"question": "资料库没有覆盖的问题应说明资料不足并记录主题，价格、赔付、认证授权和承诺交期必须转对应岗位确认", "product_id": null, "scope": "internal", "target": "K133@1"}
+{"question": "知识资料只能说明报价核对字段，当前报价必须由销售根据型号、数量、交易条件和有效期核对", "product_id": null, "scope": "internal", "target": "K134@1"}
+{"question": "页面预计日期不构成承诺，实际日期需由生产计划、库存和检测节点共同确认", "product_id": null, "scope": "internal", "target": "K135@1"}
+{"question": "认证资料需核对主体、产品范围、目标市场和有效期，历史证书或草案不能作为对外证明", "product_id": null, "scope": "internal", "target": "K136@1"}
+{"question": "引用检测报告应展示编号、版本、签发日期和适用样品，不能把已检测项目扩展解释为未检测项目", "product_id": null, "scope": "public", "target": "K137@1"}
+{"question": "印花套色偏差要对照确认稿检查颜色、位置、边缘和花距，不能只凭局部照片判断整幅", "product_id": null, "scope": "public", "target": "K138@1"}
+{"question": "库存数量可能按可用、冻结、在途和待检拆分，回答可用数量前必须确认统计口径和更新时间", "product_id": null, "scope": "internal", "target": "K139@1"}
+{"question": "出现人身安全、批量质量异常、认证风险或严重交期影响时升级处理，客服先保存事实和证据", "product_id": null, "scope": "internal", "target": "K140@1"}
+{"question": "发布资料前检查标题、型号、版本、有效期、可见范围和正文事实，涉及对外承诺时标注负责人", "product_id": null, "scope": "internal", "target": "K141@1"}

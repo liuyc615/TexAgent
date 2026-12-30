@@ -7,7 +7,7 @@ from sqlalchemy import delete, select
 from sqlalchemy.orm import Session
 
 from app.core.config import get_settings
-from app.core.security import COOKIE, PASSWORDS, check_write, demo_enabled, digest, local_development, now, password_matches
+from app.core.security import COOKIE, PASSWORDS, check_write, demo_enabled, digest, local_development, now, password_matches, recruiter_demo_enabled
 from app.db.models import Account, LoginSession
 from app.db.session import get_db
 from app.dependencies.auth import Actor, current_actor, identity
@@ -34,7 +34,7 @@ class ChangePassword(StrictRequest):
 
 @router.get("/auth/options")
 def options(request: Request):
-    return {"demo_enabled": demo_enabled(request)}
+    return {"demo_enabled": demo_enabled(request), "recruiter_demo": recruiter_demo_enabled(request)}
 
 
 @router.get("/me")
@@ -54,7 +54,8 @@ def issue(db: Session, request: Request, response: Response, account: Account):
     lifetime = timedelta(hours=get_settings().session_hours)
     session = LoginSession(token_hash=digest(token), account_id=account.id,
                            csrf_token=secrets.token_urlsafe(32), expires_at=now() + lifetime)
-    actor = identity(db, account, session)
+    actor = identity(db, account, session,
+                     recruiter=account.password_hash is None and recruiter_demo_enabled(request))
     previous = request.cookies.get(COOKIE)
     if previous:
         old = db.get(LoginSession, digest(previous))
@@ -94,7 +95,7 @@ def login(body: Login, request: Request, response: Response, db: Session = Depen
 @router.post("/auth/demo")
 def demo(body: DemoLogin, request: Request, response: Response, db: Session = Depends(get_db)):
     check_write(request)
-    if not demo_enabled(request):
+    if not (demo_enabled(request) or recruiter_demo_enabled(request)):
         raise HTTPException(403, {"code": "DEMO_DISABLED", "message": "快捷登录入口已关闭"})
     return issue(db, request, response, demo_account(db, body.role))
 

@@ -1,5 +1,6 @@
 from typing import NamedTuple
 
+from app.agent.entities import needs_wash_review
 from app.agent.state import WorkflowState
 from app.core.timezone import parse_time
 from app.services import service_guidance
@@ -85,7 +86,7 @@ def rule_draft(state: WorkflowState) -> RuleDraft:
             reply = "暂时无法核对该订单，请先核实身份和订单编号，再由客服确认。"
         elif state["intent"] == "quality":
             quality_text = state["message"].content
-            if any(term in quality_text for term in ("缩水", "水洗", "洗后", "尺寸")):
+            if needs_wash_review(quality_text):
                 reply = (
                     "请补充洗涤条件、测试前后尺寸和样布标签，"
                     "技术质检会对照标准复核。复核完成前暂不判断是否超标或原因，之后再向您反馈。"

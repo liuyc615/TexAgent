@@ -32,6 +32,7 @@ import AIDaily from './AIDaily.vue'
 import { useNotifications } from './notifications.js'
 
 const me = viewer.value
+const scopeLabel = me.scope === '授权批次' ? '授权工作区' : me.scope
 const template = reactive({ initial_time: new Date().toISOString(), template_id: '', customers: [], orders: [], users: [], knowledge: [] })
 const failure = ref('')
 const profileMenu = ref(false)
@@ -125,21 +126,6 @@ async function acknowledgeNotice(notice) {
   catch (error) { toast(`提醒确认未完成，请刷新核对后重试。${error.message}`) }
 }
 const workspaceBusy = ref(false)
-const previousDemos = ref(null)
-async function showDemoHistory() {
-  try { previousDemos.value = (await request('/demo-batches/history')).items }
-  catch (error) { toast(error.message) }
-}
-async function restartDemo() {
-  if (workspaceBusy.value || !window.confirm('将为本工作区所有成员开启新批次，恢复基准数据和批次时钟。旧批次冻结，未提交的审核无法继续。确认开启新批次？')) return
-  workspaceBusy.value = true
-  try {
-    await submit('/demo-batches/restart', { source_id: me.batch_id, action_id: crypto.randomUUID() })
-    setSession(null, true)
-    location.reload()
-  } catch (error) { toast(error.message) }
-  finally { workspaceBusy.value = false }
-}
 const advanceMinutes = ref(30)
 const policy = reactive({})
 async function updateWorkspace(changes) {
@@ -470,21 +456,22 @@ async function loadConversation(remote) {
   const inbound = timeline.items.filter(m => m.direction === 'inbound' && !m.archived)
     .reduce((last, m) => (m.inbound_seq ?? 0) >= (last?.inbound_seq ?? 0) ? m : last, null)
   const run = context.latest_run
+  const currentRun = run && inbound?.message_id && run.message_id === inbound.message_id ? run : null
   const item = {
     id, scenarioId: id, memory: context.memory, customer, contact, customerId: remote.customer_id, contactId: contact?.id,
     company: customer?.name || '未绑定客户', name: contact?.display_name || '访客',
     orders: context.orders.map((order) => ({ ...order, id: order.order_id, customer_id: remote.customer_id })),
     channel: remote.channel, time: remote.last_message_at, preview: inbound?.content || timeline.items.at(-1)?.content || '',
     ownerMode: remote.owner_mode, status: remote.status, assigneeId: remote.assignee_id, currentMessageVersion: remote.current_message_version,
-    intent: run && run.message_id === inbound?.message_id ? run.intent : null,
-    entities: run && run.message_id === inbound?.message_id ? run.entities : {},
-    lowConfidence: run && run.message_id === inbound?.message_id && run.low_confidence,
-    messageId: inbound?.message_id, runId: run?.message_id === inbound?.message_id ? run.run_id : null,
-    modelMetadata: run?.message_id === inbound?.message_id ? run.model_metadata : null,
-    route: run?.message_id === inbound?.message_id ? run.route : (remote.owner_mode === 'pending_takeover' ? 'review' : 'auto'),
+    intent: currentRun?.intent ?? null,
+    entities: currentRun?.entities ?? {},
+    lowConfidence: !!currentRun?.low_confidence,
+    messageId: inbound?.message_id, runId: currentRun?.run_id ?? null,
+    modelMetadata: currentRun?.model_metadata ?? null,
+    route: currentRun?.route ?? (remote.owner_mode === 'pending_takeover' ? 'review' : 'auto'),
     localActions: [], draftVersion: context.reply_draft?.draft_version || 1,
-    draftMessageId: run?.message_id === inbound?.message_id ? run.message_id : null,
-    replyDraft: run?.message_id === inbound?.message_id && run?.state === 'waiting_review' && ['review', 'handoff', 'human_only'].includes(run?.route) ? (run.reply_draft || '') : '',
+    draftMessageId: currentRun?.message_id ?? null,
+    replyDraft: currentRun?.state === 'waiting_review' && ['review', 'handoff', 'human_only'].includes(currentRun?.route) ? (currentRun.reply_draft || '') : '',
     ticketDraft: context.ticket_draft ? {
       id: context.ticket_draft.draft_id, draftVersion: context.ticket_draft.draft_version,
       version: context.ticket_draft.draft_version, title: context.ticket_draft.title,
@@ -1069,7 +1056,7 @@ refreshBackendState()
           </template><button v-if="can(pages.tickets)" class="mode-chip" @click="showNotices">工单提醒 {{ unreadNotices }}</button><div class="profile-control" @keydown.esc="profileMenu = false">
           <button class="button button-secondary" :aria-expanded="profileMenu" @click="profileMenu = !profileMenu">{{ me.display_name }} ⌄</button>
           <div v-if="profileMenu" class="account-menu">
-            <strong>{{ me.display_name }}</strong><small>{{ roles[me.role] }} · {{ me.scope }}</small>
+            <strong>{{ me.display_name }}</strong><small>{{ roles[me.role] }} · {{ scopeLabel }}</small>
             <button @click="activeView = 'settings'; profileMenu = false">个人信息</button>
             <button v-if="!me.demo" @click="profileMenu = false; modal = 'password'">修改密码</button>
             <button @click="signOut">退出登录</button>
@@ -1202,7 +1189,7 @@ refreshBackendState()
           <section class="metrics-grid">
             <article class="metric-card"><div class="metric-top">待审核回复</div><div class="metric-value">{{ reviewQueue.length }}</div><div class="metric-foot">不含待客服处理的会话</div></article>
             <article class="metric-card"><div class="metric-top"><span>待客服处理</span></div><div class="metric-value">{{ pendingConversations.length }}</div><div class="metric-foot">点击待办可进入对应会话</div></article>
-            <article class="metric-card"><div class="metric-top"><span>30 分钟内 SLA 到期</span></div><div class="metric-value">{{ ticketAnalytics?.due_soon_count || 0 }}</div><div class="metric-foot">按批次时钟计算</div></article>
+            <article class="metric-card"><div class="metric-top"><span>30 分钟内 SLA 到期</span></div><div class="metric-value">{{ ticketAnalytics?.due_soon_count || 0 }}</div><div class="metric-foot">按模拟业务时间计算</div></article>
             <article class="metric-card"><div class="metric-top"><span>已逾期未解决</span></div><div class="metric-value">{{ ticketAnalytics?.overdue_count || 0 }}</div><div class="metric-foot">不含已解决或已关闭工单</div></article>
           </section>
           <section class="panel module-card">
@@ -1253,7 +1240,7 @@ refreshBackendState()
             <label>截止日期从 <input type="date" v-model="extraTickets.from" /></label>
             <label>至 <input type="date" v-model="extraTickets.to" /></label>
 
-          </div><div class="ticket-table ticket-table-wide"><div class="ticket-row ticket-head"><span>工单</span><span>客户</span><span>负责人</span><span>状态</span><span :title="'批次时钟 ' + formatDate(template.clock_now)">SLA 截止</span><span>操作</span></div><div v-for="ticket in visibleTickets" :key="ticket.id" class="ticket-row"><span><button class="text-button primary ticket-link" :title="ticket.title" :disabled="ticketDetailBusy" @click="showTicketDetails(ticket)">{{ ticket.title || ticket.id }}</button>
+          </div><div class="ticket-table ticket-table-wide"><div class="ticket-row ticket-head"><span>工单</span><span>客户</span><span>负责人</span><span>状态</span><span :title="'模拟业务时间 ' + formatDate(template.clock_now)">SLA 截止</span><span>操作</span></div><div v-for="ticket in visibleTickets" :key="ticket.id" class="ticket-row"><span><button class="text-button primary ticket-link" :title="ticket.title" :disabled="ticketDetailBusy" @click="showTicketDetails(ticket)">{{ ticket.title || ticket.id }}</button>
               <small>{{ ticket.id }} · {{ priorities[ticket.priority] || ticket.priority }} · {{ intents[ticket.intent] || '未分类' }}</small>
               <small>{{ ticket.source_type === 'created' ? '会话建单' : '历史工单' }}</small><button v-if="['resolved','closed'].includes(ticket.status)" class="text-button primary" @click="openCandidate(ticket)">存入知识库</button></span><span>{{ template.customers.find((item) => item.id === ticket.customer_id)?.name || ticket.customer_id }}</span><span>{{ ticketAssignee(ticket.assigned_to || ticket.assignee_id) }}</span><span><span class="status-chip" :class="ticket.status === 'closed' || ticket.status === 'resolved' ? 'success' : 'warning'">{{ ticketStatus(ticket.status) }}</span></span><span :class="{ 'sla-late': !['closed','resolved'].includes(ticket.status) && Date.parse(ticket.sla_due_at) < Date.parse(template.clock_now) }">{{ formatDate(ticket.sla_due_at) || '—' }}<small class="sla-remaining">{{ slaText(ticket, template.clock_now) }}</small></span><span><button v-if="!isAgent && !isManager && ticket.status === 'assigned'" class="text-button primary" @click="processTicket(ticket, 'accept')">接受工单</button><button v-else-if="isAgent && ticket.status === 'in_progress'" class="text-button primary" @click="processTicket(ticket, 'request_confirmation')">请客户确认</button><button v-else-if="isAgent && ticket.status === 'awaiting_customer'" class="text-button primary" @click="processTicket(ticket, 'customer_confirm')">客户确认</button><button v-if="isAgent && ticket.status === 'awaiting_customer'" class="text-button warning" @click="processTicket(ticket, 'customer_object')">客户异议</button><button v-else-if="!isManager && ticket.status === 'in_progress'" class="text-button primary" @click="processTicket(ticket, 'resolve')">标记解决</button><button v-else-if="isAgent && ticket.status === 'resolved'" class="text-button primary" @click="processTicket(ticket, 'close')">关闭工单</button><button v-else-if="ticket.status === 'pending' && isAgent" class="text-button primary" @click="openAssign(ticket)">分派</button><span v-else class="subtle-text">—</span></span></div><div v-if="visibleTickets.length === 0" class="empty-note">没有匹配的工单，请更换搜索词或状态筛选。</div></div>
           <dialog v-if="focusedTicket" ref="ticketDrawer" class="ticket-detail ticket-drawer" aria-label="工单详情" @cancel="focusedTicket = null" @click.self="focusedTicket = null"><div><div class="panel-header"><div><h2>{{ focusedTicket.title || focusedTicket.ticket_id }}</h2><span class="subtle-text">{{ focusedTicket.ticket_id || focusedTicket.id }} · {{ ticketStatus(focusedTicket.status) }} · {{ priorities[focusedTicket.priority] }}优先级</span></div><button class="icon-action" @click="focusedTicket = null">关闭详情</button></div><p>{{ focusedTicket.description || '没有补充描述。' }}</p><div class="ticket-detail-meta"><span>客户原话 {{ focusedTicket.customer_text || '未记录' }}</span><span>关联订单 {{ focusedTicket.order_id || '无' }}</span><span>SLA 截止 {{ formatDate(focusedTicket.sla_due_at) }} {{ slaText(focusedTicket, template.clock_now) }}</span></div><form v-if="isAgent" class="ticket-priority-form" @submit.prevent="saveTicketPriority"><label>人工调整优先级<select v-model="ticketPriorityEdit"><option value="low">低</option><option value="normal">普通</option><option value="high">高</option><option value="urgent">紧急</option></select></label><button class="button button-secondary" :disabled="focusedTicket.priority === ticketPriorityEdit">保存优先级</button><small>已有 SLA 截止时间保持不变，变更写入工单事件。</small></form><h3>处理记录</h3><ol class="ticket-timeline"><li v-for="event in focusedTicket.events || []" :key="event.event_id"><strong>{{ eventLabels[event.event_type] || event.event_type }}</strong><span>{{ formatDate(event.created_at) }} · {{ roles[event.actor_role] || event.actor_role }}</span><p v-if="event.note">{{ event.note }}</p></li></ol><p v-if="!focusedTicket.events?.length" class="empty-note">暂无工单事件。</p><h3>内部附件</h3><ul class="ticket-attachments"><li v-for="attachment in focusedTicket.attachments || []" :key="attachment.attachment_id"><a :href="attachment.download_url">{{ attachment.filename }}</a><small>{{ Math.max(1, Math.ceil(attachment.size_bytes / 1024)) }} KB · {{ formatDate(attachment.created_at) }}</small></li></ul><p v-if="!focusedTicket.attachments?.length" class="empty-note">暂无附件。</p><label v-if="can('ticket:process') && focusedTicket.status !== 'closed'" class="ticket-attachment-upload">上传内部附件（单个不超过 10 MB）<input type="file" accept=".pdf,.png,.jpg,.jpeg,.webp,.docx,.xlsx,.csv,.txt" :disabled="ticketAttachmentBusy" @change="uploadTicketAttachment" /></label><form v-if="can('ticket:process') && focusedTicket.status !== 'closed'" class="ticket-note-form drawer-actions" @submit.prevent="saveTicketNote"><textarea v-model="ticketNote" rows="3" maxlength="5000" placeholder="补充内部处理记录"></textarea><button class="button button-primary" :disabled="ticketNoteBusy || !ticketNote.trim()">{{ ticketNoteBusy ? '保存中…' : '保存处理记录' }}</button></form>
@@ -1373,7 +1360,7 @@ refreshBackendState()
 
           <div class="report-group" v-show="report === '综合概览'">
 
-          <section class="panel module-card analytics-scope"><strong>统计范围</strong><span>当前批次累计</span><span v-if="backendOverview?.window">已处理 {{ backendOverview.metrics?.ai_processed_conversation_count || 0 }} 个会话</span><span>自动回复和人工接管分别统计，同一会话可能同时计入。</span></section><section class="metrics-grid"><article class="metric-card"><div class="metric-top"><span>会话量</span></div><div class="metric-value">{{ backendOverview?.metrics?.conversation_count ?? conversations.length }}</div><div class="metric-foot">有客户消息的会话数</div></article><article class="metric-card"><div class="metric-top"><span>自动回复率</span></div><div class="metric-value">{{ sampleRate(backendOverview?.metrics?.auto_reply_rate, backendOverview?.metrics?.ai_processed_conversation_count) }}</div><div class="metric-foot">{{ backendOverview?.metrics?.auto_reply_conversation_count ?? 0 }} / {{ backendOverview?.metrics?.ai_processed_conversation_count ?? 0 }} 个已处理会话</div></article><article class="metric-card"><div class="metric-top"><span>人工接管率</span></div><div class="metric-value">{{ sampleRate(backendOverview?.metrics?.human_takeover_rate, backendOverview?.metrics?.ai_processed_conversation_count) }}</div><div class="metric-foot">{{ backendOverview?.metrics?.human_takeover_conversation_count ?? 0 }} / {{ backendOverview?.metrics?.ai_processed_conversation_count ?? 0 }} 个已处理会话</div></article><article class="metric-card"><div class="metric-top"><span>正式工单</span></div><div class="metric-value">{{ backendOverview?.metrics?.tickets_created ?? newTickets.length }}</div><div class="metric-foot">客服确认创建的工单</div></article></section>
+          <section class="panel module-card analytics-scope"><strong>统计范围</strong><span>当前工作区累计</span><span v-if="backendOverview?.window">已处理 {{ backendOverview.metrics?.ai_processed_conversation_count || 0 }} 个会话</span><span>自动回复和人工接管分别统计，同一会话可能同时计入。</span></section><section class="metrics-grid"><article class="metric-card"><div class="metric-top"><span>会话量</span></div><div class="metric-value">{{ backendOverview?.metrics?.conversation_count ?? conversations.length }}</div><div class="metric-foot">有客户消息的会话数</div></article><article class="metric-card"><div class="metric-top"><span>自动回复率</span></div><div class="metric-value">{{ sampleRate(backendOverview?.metrics?.auto_reply_rate, backendOverview?.metrics?.ai_processed_conversation_count) }}</div><div class="metric-foot">{{ backendOverview?.metrics?.auto_reply_conversation_count ?? 0 }} / {{ backendOverview?.metrics?.ai_processed_conversation_count ?? 0 }} 个已处理会话</div></article><article class="metric-card"><div class="metric-top"><span>人工接管率</span></div><div class="metric-value">{{ sampleRate(backendOverview?.metrics?.human_takeover_rate, backendOverview?.metrics?.ai_processed_conversation_count) }}</div><div class="metric-foot">{{ backendOverview?.metrics?.human_takeover_conversation_count ?? 0 }} / {{ backendOverview?.metrics?.ai_processed_conversation_count ?? 0 }} 个已处理会话</div></article><article class="metric-card"><div class="metric-top"><span>正式工单</span></div><div class="metric-value">{{ backendOverview?.metrics?.tickets_created ?? newTickets.length }}</div><div class="metric-foot">客服确认创建的工单</div></article></section>
 </div>
           <div class="report-group" v-show="report === '会话分析'">
 <section class="panel module-card"><div class="panel-header"><div><h2>会话响应与问题分布</h2><span class="subtle-text">按首条客户消息统计 · 当前授权范围</span></div></div><div class="ticket-analytics-grid"><article><span>未响应会话</span><strong>{{ conversationAnalytics?.unresponded_conversation_count || 0 }}</strong></article><article><span>平均首响</span><strong>{{ serviceTime(conversationAnalytics?.average_first_response_seconds) }}</strong></article><article><span>重复咨询会话</span><strong>{{ conversationAnalytics?.repeated_consultation_count || 0 }}</strong></article><article><span>客户满意度</span><strong>{{ conversationAnalytics?.satisfaction_average == null ? '—' : `${conversationAnalytics.satisfaction_average} / 5` }}</strong><small>{{ conversationAnalytics?.satisfaction_count || 0 }} 条明确评价</small></article><article><span>平均解决时间</span>
@@ -1388,7 +1375,7 @@ refreshBackendState()
         <section class="panel module-card"><div class="panel-header"><div><h2>近 7 日趋势</h2><span class="subtle-text">按北京时间自然日统计</span></div><select v-model="analyticsTrendMetric" aria-label="趋势指标" @change="loadAnalyticsTrend"><option value="conversations">客户会话</option><option value="runs">AI 处理次数</option><option value="tickets">正式工单</option></select><button class="button button-secondary" @click="compareAnalyticsPeriods">比较上一周期</button></div><div class="trend-bars"><button v-for="point in analyticsTrend?.items || []" :key="point.date" class="trend-day" :disabled="analyticsTrendMetric === 'runs'"
           @click="drillAnalytics({kind:analyticsTrendMetric, from:point.date, to:point.date})"><div class="trend-bar-value">{{ point.value }}</div><div class="trend-bar-track"><div class="trend-bar-fill" :style="{ height: `${Math.max(point.value ? 8 : 0, point.value / trendMax * 100)}%` }"></div></div><small>{{ point.date.slice(5) }}</small></button></div><div v-if="analyticsComparison" class="analytics-comparison"><strong>对比上一周期</strong><span v-for="(change, key) in analyticsComparison.changes" :key="key">{{ { conversation_count: '会话', ai_processed_conversation_count: 'AI 处理', auto_reply_conversation_count: '自动回复', human_takeover_conversation_count: '人工接管', tickets_created: '工单', estimated_cost_cny: '成本估算' }[key] }} {{ change.difference > 0 ? '+' : '' }}{{ typeof change.difference === 'number' ? change.difference.toFixed(key === 'estimated_cost_cny' ? 4 : 0) : change.difference }}</span></div></section></div>
           <div class="report-group" v-show="report === '工单分析'">
-<section class="panel module-card"><div class="panel-header"><div><h2>工单与 SLA</h2><span class="subtle-text">当前授权范围 · 截止时间以批次时钟为准</span></div></div><div class="ticket-analytics-grid"><button class="button button-secondary" @click="drillAnalytics({ kind: 'tickets', sla: 'soon' })">30 分钟内到期 · {{ ticketAnalytics?.due_soon_count || 0 }}</button>
+<section class="panel module-card"><div class="panel-header"><div><h2>工单与 SLA</h2><span class="subtle-text">当前授权范围 · 截止时间以模拟业务时间为准</span></div></div><div class="ticket-analytics-grid"><button class="button button-secondary" @click="drillAnalytics({ kind: 'tickets', sla: 'soon' })">30 分钟内到期 · {{ ticketAnalytics?.due_soon_count || 0 }}</button>
           <button class="button button-secondary" @click="drillAnalytics({ kind: 'tickets', sla: 'overdue' })">已逾期未解决 · {{ ticketAnalytics?.overdue_count || 0 }}</button>
           <button class="button button-secondary" @click="drillAnalytics({ kind: 'tickets', sla: 'due' })">
             按时解决率 · {{ ticketAnalytics?.due_count ? Math.round(ticketAnalytics.on_time_resolution_rate * 100) + '%（' + ticketAnalytics.on_time_resolved_count + '/' + ticketAnalytics.due_count + '）' : '暂无到期工单' }}
@@ -1444,8 +1431,8 @@ refreshBackendState()
         <UserAdmin v-else-if="activeView === 'users' && me.system_access" />
         <section v-else-if="activeView === 'settings'" class="panel module-card">
           <h2>渠道与权限</h2>
-          <p>网页、企业微信 · {{ me.scope }}</p>
-          <p>批次时钟 {{ formatDate(template.clock_now || template.initial_time) }}（北京时间） · 策略 v{{ policy.version }}</p>
+          <p>网页、企业微信 · {{ scopeLabel }}</p>
+          <p>模拟业务时间 {{ formatDate(template.clock_now || template.initial_time) }}（Asia/Shanghai） · 策略 v{{ policy.version }}</p>
           <form v-if="can('config:write')" class="modal-body" @submit.prevent="updateWorkspace({high_hours: policy.high_hours, normal_hours: policy.normal_hours})">
             <h2>新工单 SLA</h2>
             <label>高优先级及紧急（小时）<input v-model.number="policy.high_hours" type="number" min="1" max="720" required /></label>
@@ -1454,8 +1441,8 @@ refreshBackendState()
           </form>
           <form v-if="can('config:write')" class="modal-body" @submit.prevent="updateWorkspace({advance_minutes: advanceMinutes})">
             <label>推进时间（分钟）<input v-model.number="advanceMinutes" type="number" min="1" max="43200" required /></label>
-            <small>本批次时间只能向前推进，库存、知识有效期和工单提醒会同步更新。</small>
-            <button class="button button-secondary" :disabled="workspaceBusy">推进批次时钟</button>
+            <small>模拟业务时间只能向前推进，库存、知识有效期和工单提醒会同步更新。</small>
+            <button class="button button-secondary" :disabled="workspaceBusy">推进模拟业务时间</button>
           </form>
           <form v-if="can('config:write')" class="modal-body" @submit.prevent="updateWorkspace({receipt_mode: policy.receipt_mode})">
             <h2>渠道回执</h2>
@@ -1463,21 +1450,11 @@ refreshBackendState()
             <button class="text-button primary" type="button" @click="activeView = 'ai'">前往 AI 配置管理回复策略</button>
             <button class="button button-secondary" :disabled="workspaceBusy">保存渠道回执</button>
           </form>
-          <div v-if="can('cost:read')" class="modal-body">
-            <h2>批次管理</h2>
-            <small>当前批次 {{ me.batch_id }} · 开启新批次后，本工作区所有成员刷新即可进入新批次。历史费用保留，运营指标独立统计。</small>
-            <div class="heading-actions">
-              <button class="button button-secondary" @click="showDemoHistory">历史批次费用</button>
-              <button v-if="can('batch:restart')" class="button button-secondary" :disabled="workspaceBusy" @click="restartDemo">开启新批次</button>
-            </div>
-            <small v-if="previousDemos?.length === 0">暂无历史批次</small>
-            <small v-for="item in previousDemos" :key="item.batch_id">{{ formatDate(item.created_at) }} · {{ item.batch_id }} · 已估算 ¥{{ item.estimated_cost_cny }}<template v-if="Number(item.legacy_estimated_cost_usd)"> · 旧版费用 USD {{ item.legacy_estimated_cost_usd }}</template></small>
-          </div>
           <div class="panel-header"><h2>个人信息</h2><span class="status-chip info">{{ me.demo ? '快捷登录' : '密码登录' }}</span></div>
           <div class="settings-grid">
             <div><small>用户名</small><strong>{{ me.username }}</strong></div>
             <div><small>业务身份</small><strong>{{ me.display_name }} · {{ me.user_id }}</strong></div>
-            <div><small>权限范围</small><strong>{{ me.scope }}{{ me.system_access ? ' · 系统管理' : '' }}</strong></div>
+            <div><small>权限范围</small><strong>{{ scopeLabel }}{{ me.system_access ? ' · 系统管理' : '' }}</strong></div>
             <div><small>登录有效期至</small><strong>{{ formatDate(me.expires_at) }}</strong></div>
           </div>
           <div class="heading-actions">

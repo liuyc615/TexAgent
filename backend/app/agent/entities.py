@@ -23,6 +23,9 @@ QUALITY_TERMS = (
     "质量",
     "色差",
     "色偏",
+    "颜色不一致",
+    "颜色对不上",
+    "颜色有偏差",
     "瑕疵",
     "投诉",
     "退货",
@@ -55,9 +58,10 @@ ORDER_TERMS = (
 )
 DELIVERY_TERMS = ("预计日期", "哪天能交", "交付", "到货", "送到", "承诺", "保证", "确保", "之前送")
 CERT_TERMS = ("认证", "证书", "检测报告", "检测项目", "欧盟", "出口")
-AFTER_SALES_TERMS = ("售后", "退全款", "换掉", "赔我", "售后工单")
+AFTER_SALES_TERMS = ("售后", "退全款", "换掉", "换货", "赔我", "售后工单")
 HANDOFF_TERMS = ("转人工", "真人", "人工处理", "不要机器人", "非常不满意", "别再给我发")
 SPEC_TERMS = (
+    "布幅", "多宽", "平方重", "每平米", "一平方多重", "什么纤维", "占几成",
     "耐磨",
     "成分",
     "门幅",
@@ -82,6 +86,21 @@ PRODUCT_ALIASES = {
     "棉麻平纹布": "JX-260",
     "双面摇粒绒": "JX-400",
 }
+
+
+_WASH_SHRINKAGE = re.compile(
+    r"洗(?:涤后|过后|完后?|后|了以后|了一次后?)[，, ]*"
+    r"(?:这块布|面料|布料|尺寸|长度|宽度|门幅|衣长)?(?:明显|好像|有点|都)?"
+    r"(?:变小|变短|变窄|缩短|缩小|短了|小了|窄了)"
+)
+
+
+def is_quality_request(text: str) -> bool:
+    return any(term in text for term in QUALITY_TERMS) or bool(_WASH_SHRINKAGE.search(text))
+
+
+def needs_wash_review(text: str) -> bool:
+    return any(term in text for term in ("缩水", "水洗", "洗后", "尺寸")) or bool(_WASH_SHRINKAGE.search(text))
 
 
 def extract_entities(text: str) -> dict[str, str]:
@@ -117,7 +136,9 @@ def find_additional_intents(text: str, primary: str) -> list[str]:
     return [
         intent
         for intent, terms in candidates
-        if intent != primary and any(term in lowered for term in terms)
+        if intent != primary and (
+            is_quality_request(lowered) if intent == "quality" else any(term in lowered for term in terms)
+        )
     ]
 
 

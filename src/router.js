@@ -1,4 +1,5 @@
 import { createRouter, createWebHistory } from 'vue-router'
+import { evaluationRoute, validDestination } from './evalNavigation.js'
 import { permittedPage, pages, request, setSession, viewer } from './session.js'
 
 const router = createRouter({
@@ -6,7 +7,7 @@ const router = createRouter({
   routes: [
     { path: '/login', name: 'login', component: () => import('./Login.vue') },
     ...Object.keys(pages).map((view) => ({
-      path: view === 'inbox' ? '/' : '/' + view,
+      path: view === 'evaluations' ? evaluationRoute : view === 'inbox' ? '/' : '/' + view,
       name: view,
       component: () => import('./App.vue'),
       meta: { view },
@@ -20,6 +21,7 @@ router.beforeEach(async (to, from) => {
     try { setSession(await request('/me')) }
     catch { setSession(null) }
   }
+  if (to.name === 'evaluations' && !validDestination(to.params)) return '/evaluations'
   return permittedPage(to.name)
 })
 

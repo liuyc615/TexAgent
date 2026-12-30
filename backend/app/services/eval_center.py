@@ -157,6 +157,10 @@ def parse_dataset(raw):
         check(all(ref in public and spans and all(x.strip() and x in public[ref] for x in spans)
                   for ref, spans in e.evidence_spans.items()), "证据必须来自已发布公开知识原文")
         if e.query_rewrite:
+            check(set(e.query_rewrite) <= {"intent_terms", "required_terms", "forbidden_terms", "preserve_entities"}
+                  and isinstance(e.query_rewrite.get("preserve_entities", {}), dict)
+                  and all(v.strip() for v in e.query_rewrite.get("preserve_entities", {}).values()),
+                  "改写标注字段或实体格式错误")
             check(all(isinstance(x, list) and all(isinstance(v, str) and v.strip() for v in x)
                       for key, x in e.query_rewrite.items() if key in {"required_terms", "forbidden_terms", "intent_terms"}),
                   "改写术语必须为非空字符串列表")

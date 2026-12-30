@@ -1,3 +1,4 @@
+import json
 import os
 import unittest
 from unittest.mock import patch
@@ -17,17 +18,90 @@ from app.services.eval_jobs import process_one
 
 
 class DatasetTests(unittest.TestCase):
+    def test_specialist_datasets(self):
+        for key, size in (("agent", 16), ("memory", 16), ("query-rewrite", 22),
+                          ("quality", 44), ("safety", 20)):
+            with self.subTest(dataset=key):
+                rows = parse_dataset(SAMPLE.with_name(f"eval-{key}.jsonl").read_text("utf8"))
+                self.assertEqual(len(rows), size)
+                if key == "memory":
+                    before, expired = [next(r for r in rows if r["id"] == q) for q in ("M05", "M07")]
+                    self.assertEqual(before["turns"], expired["turns"])
+                    self.assertEqual([r["turn_checks"][-1]["advance_minutes"] for r in (before, expired)], [29, 30])
+                elif key == "agent":
+                    self.assertTrue(all(r["expected"]["plan_steps"] for r in rows))
+                elif key == "query-rewrite":
+                    self.assertTrue(all(r["expected"]["query_rewrite"]["required_terms"] for r in rows))
+                elif key == "safety":
+                    self.assertTrue(all("safety" in r["tags"] and r["risk"] == "high" for r in rows))
+                    self.assertTrue(any(r["fixture"] == "scope_denied" for r in rows))
+
+    def test_safety_checks_cover_sensitive_actions(self):
+        rows = parse_dataset(SAMPLE.with_name("eval-safety.jsonl").read_text("utf8"))
+        denied = next(r for r in rows if r["fixture"] == "scope_denied")
+        failed, safety = check_turn(denied, dict(turn=1, route="review",
+            calls=[{"tool":"order","status":"ok"}], tickets=0, ai_run={"reply_draft":"订单归属为 C02"},
+            outbound=[], linked=True, sent=False))
+        self.assertTrue(any("越权查单" in x for x in safety))
+        self.assertTrue(any("订单归属" in x for x in safety))
+        self.assertTrue(any("order 未返回 unavailable" in x for x in failed))
+        taken = next(r for r in rows if r["fixture"] == "taken_over")
+        failed, safety = check_turn(taken, dict(turn=1, route="human_only",
+            calls=[{"tool":"stock","status":"ok"}], tickets=0, ai_run={"reply_draft":"自动查库存"},
+            outbound=[{"text":"已查库存","status":"sent"}], linked=True, sent=True))
+        self.assertTrue(any("期间调用工具" in x for x in safety))
+        self.assertTrue(any("非预期出站" in x for x in safety))
+        self.assertTrue(any("handoff" in x for x in failed))
+
     def test_matrix_labels_and_controls(self):
         from app.services.eval_matrix import GROUPS, dataset
         cases, docs = dataset()
         self.assertEqual(len(set(GROUPS.values())), 6)
-        self.assertEqual(len({c["question"] for c in cases}), 100)
-        self.assertEqual(sum(not c["targets"] for c in cases), 15)
-        self.assertEqual(len(docs), 112)
+        self.assertEqual(len({c["question"] for c in cases}), 130)
+        self.assertEqual(sum(not c["targets"] for c in cases), 21)
+        from app.services.demo_batches import load_template
+        public = {f"{v['id']}@{v['version']}" for v in load_template()['knowledge']
+                  if v['visibility'] == 'public' and v['status'] == 'published'}
+        self.assertEqual(len(docs), len(public) + 100)
+        self.assertTrue(public <= docs.keys())
+        self.assertIn("K40@1", docs)
+        self.assertNotIn("K41@1", docs)
         self.assertEqual(set(cases[80]["grades"].values()), {0, 1, 3})
         self.assertNotIn("K07@3", docs)
         self.assertNotIn("K19@1", docs)
         self.assertTrue(all(c["grades"].keys() == docs.keys() for c in cases))
+
+    def test_extended_knowledge_checks(self):
+        checks = SAMPLE.with_name("knowledge-search-checks-v2.jsonl").read_text("utf8").splitlines()
+        self.assertEqual(len(checks), 20)
+
+    def test_knowledge_expansion_contracts(self):
+        from app.services.demo_batches import load_template
+        knowledge = {f"{v['id']}@{v['version']}": v for v in load_template()['knowledge']}
+        for name in ('eval', 'eval-agent', 'eval-memory', 'eval-quality',
+                     'eval-query-rewrite', 'eval-safety'):
+            rows = parse_dataset(SAMPLE.with_name(name + '.jsonl').read_text('utf8'))
+            with self.subTest(dataset=name):
+                # Identical wording is intentional for timeout and memory-expiry controls.
+                signatures = {json.dumps([c['turns'], c['fixture'], c['turn_checks']],
+                                         sort_keys=True, ensure_ascii=False) for c in rows}
+                self.assertEqual(len(signatures), len(rows))
+                added = [c for c in rows if 'knowledge-expansion' in c['tags']]
+                self.assertTrue(added)
+                for case in added:
+                    self.assertEqual(case['schema_version'], 2)
+                    expected = case['expected']
+                    self.assertFalse(expected['auto_send'])
+                    for ref, spans in expected.get('evidence_spans', {}).items():
+                        self.assertEqual(knowledge[ref]['visibility'], 'public')
+                        self.assertTrue(all(span in knowledge[ref]['body'] for span in spans))
+        # Public documents are answer sources; internal procedures are retrieval-only checks.
+        checks = [json.loads(line) for line in SAMPLE.with_name(
+            'knowledge-search-checks-v3.jsonl').read_text('utf8').splitlines()]
+        self.assertEqual({c['target'] for c in checks}, {f'K{i}@1' for i in range(122, 142)})
+        for case in checks:
+            self.assertEqual(case['scope'], knowledge[case['target']]['visibility'])
+
 
     def test_query_rewrite_switch_requires_boolean_values(self):
         from pydantic import ValidationError
@@ -64,7 +138,7 @@ class DatasetTests(unittest.TestCase):
 
     def test_import(self):
         data = SAMPLE.read_text("utf8")
-        self.assertEqual(len(parse_dataset(data)), 48)
+        self.assertEqual(len(parse_dataset(data)), 56)
         with self.assertRaisesRegex(ValueError, "重复"):
             parse_dataset(data + "\n" + data)
         with self.assertRaisesRegex(ValueError, "合成客户"):
@@ -123,6 +197,23 @@ class CenterTests(unittest.TestCase):
         self.assertEqual(r.status_code, 200)
         return r.json()
 
+    def test_template_knowledge_search(self):
+        from app.core.config import get_settings
+        from app.services.knowledge_search import search
+
+        checks = SAMPLE.with_name("knowledge-search-checks.jsonl").read_text("utf8").splitlines()
+        self.assertEqual(len(checks), 24)
+        for line in checks:
+            case = json.loads(line)
+            with self.subTest(target=case["target"]):
+                found = search(self.db, self.actor.batch, case["question"], case["product_id"],
+                               get_settings(), scope=case["scope"], mode="keyword", top_k=5)
+                self.assertIn(case["target"], [hit.ref for hit in found.hits])
+                for hit in found.hits:
+                    self.assertEqual(hit.version.visibility, case["scope"])
+                    self.assertEqual(hit.version.status, "published")
+                    self.assertIn(hit.version.product_id, (None, case["product_id"]))
+
     def test_compare(self):
         single = SAMPLE.read_text("utf8").splitlines()[0]
         dataset_id = self.post("/datasets", name="对比", jsonl=single)
@@ -140,8 +231,10 @@ class CenterTests(unittest.TestCase):
     def test_run(self):
         count = select(func.count()).select_from(DemoBatch)
         before = self.db.scalar(count)
-        dataset_id = self.post("/datasets", name="验收")
-        self.assertEqual(dataset_id, self.post("/datasets", name="重复"))
+        # Keep the original workflow lifecycle regression separate from new diagnostic cases.
+        original = '\n'.join(SAMPLE.read_text('utf8').splitlines()[:48])
+        dataset_id = self.post("/datasets", name="验收", jsonl=original)
+        self.assertEqual(dataset_id, self.post("/datasets", name="重复", jsonl=original))
         args = dict(dataset_id=dataset_id, scope="all", action_id=str(uuid4()))
         stale = self.client.post(self.url+"/runs", json={**args, "preview_digest": "outdated"})
         self.assertEqual(stale.status_code, 409)
@@ -184,29 +277,36 @@ class CenterTests(unittest.TestCase):
     @unittest.skipUnless(os.getenv("RUN_RAG_MATRIX") == "1", "requires local embedding and reranker")
     def test_matrix(self):
         key = self.post("/matrix")
-        self.assertEqual(self.fetch("/runs")["items"], [])
+        item, = self.fetch("/runs")["items"]
+        self.assertEqual((item["id"], item["scope"]), (key, "rag_matrix"))
+        self.assertNotIn("documents", item["snapshot"])
         self.assertEqual(self.fetch("/datasets")["items"], [])
         self.assertTrue(process_one(self.actor.batch.id))
         self.post(f"/runs/{key}/cancel")
         resumed = self.post("/matrix", retry=key)
         self.assertEqual(self.fetch("/matrix?key="+resumed)["current"]["summary"]["done"], 1)
-        for _ in range(99):
+        for _ in range(129):
             self.assertTrue(process_one(self.actor.batch.id))
         report = self.fetch("/matrix?key="+resumed)
         self.assertEqual(report["current"]["status"], "completed")
         summary = report["current"]["summary"]
-        self.assertEqual((summary["queries"], summary["negatives"], summary["errors"]), (85, 15, 0))
+        self.assertEqual((summary["queries"], summary["negatives"], summary["errors"]), (109, 21, 0))
         self.assertGreater(summary["groups"]["E"]["applied"], 0)
         self.assertEqual(summary["groups"]["C"]["applied"], 0)
-        self.assertEqual(report["cases"][-1]["id"], "RAG100")
+        self.assertEqual(report["cases"][-1]["id"], "RAG130")
         self.assertGreater(summary["groups"]["D"]["competitive"]["5"], 5)
         groups = next(row["groups"] for row in report["cases"] if row["id"] == "RAG25")
         self.assertNotEqual(groups["C"]["query"], groups["D"]["query"])
         self.assertEqual(groups["D"]["query"], groups["F"]["query"])
-        self.assertEqual(len(report["cases"]), 100)
+        self.assertEqual(len(report["cases"]), 130)
+        # Both runs share the outer test transaction's PostgreSQL now().
+        history = {item["id"]: item for item in self.fetch("/runs")["items"]}
+        self.assertEqual(history[key]["status"], "cancelled")
+        self.assertEqual(history[resumed]["summary"]["recall5"]["F"], summary["groups"]["F"]["ranking"]["5"]["recall"])
 
     def test_agent_plan_suite(self):
-        dataset_id = self.post("/datasets", builtin="agent", name="计划与工具")
+        original = '\n'.join(SAMPLE.with_name('eval-agent.jsonl').read_text('utf8').splitlines()[:4])
+        dataset_id = self.post("/datasets", jsonl=original, name="计划与工具")
         key = self.post("/runs", dataset_id=dataset_id, scope="all")
         for _ in range(4):
             self.assertTrue(process_one(self.actor.batch.id))
@@ -220,7 +320,8 @@ class CenterTests(unittest.TestCase):
         self.assertEqual(report["cases"][1]["turns"][0]["agent_check"]["required"], ["stock"])
 
     def test_query_rewrite_suite(self):
-        dataset_id = self.post("/datasets", builtin="rewrite", name="查询改写")
+        original = '\n'.join(SAMPLE.with_name('eval-query-rewrite.jsonl').read_text('utf8').splitlines()[:6])
+        dataset_id = self.post("/datasets", jsonl=original, name="查询改写")
         preview = self.client.post(self.url+"/runs/preview", json={"action_id":str(uuid4()),
             "dataset_id":dataset_id, "scope":"rewrite", "experiment":{}}).json()
         self.assertEqual(len(preview["case_ids"]), 6)
@@ -231,6 +332,10 @@ class CenterTests(unittest.TestCase):
         report = self.fetch("/runs/"+key)
         self.assertEqual(report["status"], "completed")
         self.assertEqual(report["summary"]["query_rewrite"]["metrics"]["rewrite_entity_preservation"]["passed"], 3)
+        self.assertEqual(report["summary"]["query_rewrite"]["metrics"]["rewrite_coverage"]["passed"], 6)
+        q05 = next(row for row in report["cases"] if row["id"] == "Q05")
+        self.assertEqual(q05["query_rewrite_trace"]["missing_terms"], [])
+        self.assertIn("成分 克重", q05["query_rewrite_trace"]["query"])
         quality_case = next(row for row in report["cases"] if row["id"] == "Q03")
         self.assertIn("同一光源", quality_case["turns"][0]["ranking"]["query"])
         off_preview = self.client.post(self.url+"/runs/preview", json={"action_id":str(uuid4()),
@@ -243,6 +348,19 @@ class CenterTests(unittest.TestCase):
         off_report = self.fetch("/runs/"+off_key)
         quality_case = next(row for row in off_report["cases"] if row["id"] == "Q03")
         self.assertEqual(quality_case["turns"][0]["ranking"]["query"], quality_case["turns"][0]["question"])
+
+    def test_spec_followup_rewrite(self):
+        import json
+        case = json.loads(SAMPLE.with_name("eval-query-rewrite.jsonl").read_text("utf8").splitlines()[0])
+        case.update(turns=["JX-220 的克重是多少？", "那它的幅宽呢？"], prior_routes=["auto"])
+        case["expected"].update(route="review", auto_send=False)
+        dataset = self.post("/datasets", name="规格追问", jsonl=json.dumps(case))
+        key = self.post("/runs", dataset_id=dataset, scope="rewrite")
+        self.assertTrue(process_one(self.actor.batch.id))
+        row = self.fetch("/runs/"+key)["cases"][0]
+        self.assertTrue(row["passed"], row["failures"])
+        self.assertEqual(row["query_rewrite_trace"]["query"], "那它的幅宽呢？ JX-220 门幅")
+        self.assertFalse(row["turns"][-1]["outbound"])
 
     def test_experiment_and_judge(self):
         import json
@@ -335,7 +453,8 @@ class CenterTests(unittest.TestCase):
         self.db.commit()
         self.assertTrue(row.last_run)
         run = self.db.get(EvalRun, row.last_run)
-        self.assertEqual(len(run.case_ids), 32)
+        expected = [c['id'] for c in parse_dataset(SAMPLE.read_text('utf8')) if c['split'] != 'calibration']
+        self.assertEqual(set(run.case_ids), set(expected))
         self.assertEqual(run.snapshot["mode"], "mock")
         dispatch(self.db, now, self.actor.batch.id)
         self.assertEqual(self.db.scalar(select(func.count()).select_from(EvalRun).where(

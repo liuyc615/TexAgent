@@ -41,6 +41,16 @@ def demo_enabled(request: Request) -> bool:
     return get_settings().demo_login_enabled and local_development(request)
 
 
+def recruiter_demo_enabled(request: Request) -> bool:
+    settings = get_settings()
+    return (
+        settings.recruiter_demo_enabled
+        and settings.app_env == "production"
+        and settings.ai_mode == "mock"
+        and request.url.scheme == "https"
+    )
+
+
 def check_write(request: Request, token: str | None = None) -> None:
     if request.method in {"GET", "HEAD", "OPTIONS"}:
         return

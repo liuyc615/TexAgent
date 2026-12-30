@@ -20,7 +20,7 @@ PRICES = dict(cached_price="deepseek_cached_input_cny_per_million", input_price=
 
 class Profile(BaseModel):
     model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
-    provider: Literal["deepseek", "openai", "local", "ollama"]
+    provider: Literal["deepseek", "openai", "bailian", "local", "ollama"]
     kind: Literal["chat", "embedding", "reranker"]
     name: str = Field(min_length=1, max_length=60)
     model: str = Field(min_length=1, max_length=100)
@@ -42,6 +42,14 @@ def endpoints(s, provider):
     if provider == "deepseek":
         return [s.deepseek_base_url]
     urls = [v.strip().rstrip("/") for v in s.model_endpoints.split(",")]
+    if provider == "bailian":
+        # Workspace-specific domains must be explicitly authorized by the server.
+        allowed = [v for v in urls if urlsplit(v).scheme == "https"
+                   and not urlsplit(v).username and not urlsplit(v).query
+                   and not urlsplit(v).fragment and not urlsplit(v).port
+                   and (urlsplit(v).hostname or "").endswith(".maas.aliyuncs.com")
+                   and urlsplit(v).path == "/compatible-mode/v1"]
+        return list(dict.fromkeys(["https://dashscope.aliyuncs.com/compatible-mode/v1", *allowed]))
     if provider == "ollama":
         return [v for v in urls if urlsplit(v).scheme in ("http", "https") and not urlsplit(v).username
                 and not urlsplit(v).query and not urlsplit(v).fragment

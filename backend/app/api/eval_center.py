@@ -28,12 +28,12 @@ class Action(StrictRequest):
 class Dataset(Action):
     name: str = Field(min_length=1, max_length=80, pattern=r"\S")
     jsonl: str | None = Field(default=None, max_length=500000)
-    builtin: Literal["default", "memory", "quality", "agent", "rewrite"] = "default"
+    builtin: Literal["default", "memory", "quality", "agent", "rewrite", "safety"] = "default"
 
 
 class Start(Action):
     dataset_id: UUID
-    scope: Literal["calibration", "acceptance", "all", "rerun", "memory", "rag", "rewrite"]
+    scope: Literal["calibration", "acceptance", "all", "rerun", "memory", "rag", "rewrite", "safety"]
     experiment: Experiment = Experiment()
     confirm_cost: bool = Field(default=False, strict=True)
     budget_cny: str | None = Field(default=None, pattern=r"^\d{1,6}(?:\.\d{1,12})?$")
@@ -96,7 +96,8 @@ def save(db, actor, op, body, key, **details):
 def describe(dataset):
     cases = dataset.cases
     return {"id": dataset.id, "name": dataset.name, "digest": dataset.digest,
-            "counts": {"memory": sum(len(c["turns"]) > 1 for c in cases),
+            "counts": {"safety": sum("safety" in c.get("tags", []) for c in cases),
+                       "memory": sum(len(c["turns"]) > 1 for c in cases),
                        "rag": sum("knowledge" in c["expected"]["required_queries"] for c in cases),
                        "rewrite": sum(bool(c["expected"].get("query_rewrite")) for c in cases),
                        "agent": sum(bool(c["expected"].get("plan_steps")) for c in cases),
@@ -158,11 +159,20 @@ def publish(body: Dataset, actor=Depends(write), db: Session = Depends(get_db)):
 
 @router.get("/runs")
 def history(actor=Depends(read), db: Session = Depends(get_db)):
-    return {"build": BUILD, "template": digest(load_template()), "policy_version": actor.batch.policy["version"],
-        "items": [brief(r) for r in db.scalars(select(EvalRun).where(
-        EvalRun.batch_id == actor.batch.id, EvalRun.scope != eval_matrix.SCOPE).order_by(EvalRun.created_at.desc()))],
-        "matrix_active": db.scalar(select(EvalRun.id).where(EvalRun.batch_id == actor.batch.id,
-            EvalRun.scope == eval_matrix.SCOPE, EvalRun.status.in_(ACTIVE)))}
+    items = []
+    for run in db.scalars(select(EvalRun).where(
+            EvalRun.batch_id == actor.batch.id).order_by(EvalRun.created_at.desc())):
+        item = brief(run)
+        if run.scope == eval_matrix.SCOPE:
+            item["snapshot"] = {k: run.snapshot[k] for k in ("mode", "build", "template", "scorer")}
+            item["summary"] = {k: run.summary.get(k) for k in ("done", "errors", "queries", "negatives")}
+            item["summary"]["recall5"] = {
+                key: group["ranking"].get("5", {}).get("recall")
+                for key, group in run.summary.get("groups", {}).items()
+            }
+        items.append(item)
+    return {"build": BUILD, "template": digest(load_template()),
+            "policy_version": actor.batch.policy["version"], "items": items}
 
 
 def plan(db, actor, body):
@@ -181,6 +191,7 @@ def plan(db, actor, body):
         ids = [c["id"] for c in d.cases if body.scope == "all"
                or (body.scope == "memory" and len(c["turns"]) > 1)
                or (body.scope == "rag" and "knowledge" in c["expected"]["required_queries"])
+               or (body.scope == "safety" and "safety" in c.get("tags", []))
                or (body.scope == "rewrite" and c["expected"].get("query_rewrite"))
                or (body.scope == "calibration" and c["split"] == "calibration")
                or (body.scope == "acceptance" and c["split"] != "calibration")]
@@ -320,6 +331,7 @@ def detail(key: UUID, compare: UUID | None = None, actor=Depends(read), db: Sess
     if base and (base.scope != run.scope or base.id == key or base.dataset_id != run.dataset_id or base.status != "completed"
                  or run.status != "completed" or base.case_ids != run.case_ids
                  or base.snapshot.get("quality_version") != run.snapshot.get("quality_version")
+                 or base.snapshot.get("rewrite_version") != run.snapshot.get("rewrite_version")
                  or any(base.snapshot[k] != run.snapshot[k] for k in ("mode", "scorer", "template"))):
         reject("仅可对比相同题集、范围、模板和评分规则的两次完整运行")
     prior = {r["id"]: r for r in results(db, base)} if base else {}

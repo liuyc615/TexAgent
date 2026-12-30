@@ -1,10 +1,11 @@
 export function fullSuite(d) {
   return !!(d?.splits.calibration && d.splits.validation && d.splits.regression &&
-    d.counts?.memory && d.counts.rag && d.counts.rag < d.total)
+    d.counts?.memory && d.counts.memory < d.total && d.counts.rag && d.counts.rag < d.total)
 }
 
 export function preferred(datasets, key) {
   if (key==='default') return datasets.find(fullSuite)
+  if (key==='safety') return datasets.find(d=>d.counts?.safety===d.total && d.total>0)
   if (key==='rag') return datasets.find(fullSuite) || datasets.find(d=>d.counts?.rag && !d.counts.rewrite)
   const eligible = datasets.filter(d=>d.counts?.[key])
   return eligible.find(d=>d.counts[key]===d.total)
@@ -21,9 +22,16 @@ export function versionNote(run, server) {
   return s.draft?'草稿快照':'当前构建'
 }
 
+export function matchesPublishedSuite(run, server) {
+  const s=run.snapshot, exp=s.experiment || {}
+  return ['all','acceptance'].includes(run.scope) &&
+    s.mode==='mock' && s.retrieval==='keyword' && !exp.rerank && s.workspace_policy && versionNote(run,server)==='当前构建' &&
+    !['top_k','threshold','ttl','query_rewrite_enabled'].some(key=>exp[key]!=null)
+}
+
 export function comparable(r,b) {
   return r.dataset_id===b.dataset_id && r.scope===b.scope && r.total===b.total &&
-    ['mode','template','scorer','quality_version','selection'].every(k=>r.snapshot[k]===b.snapshot[k])
+    ['mode','template','scorer','quality_version','rewrite_version','selection'].every(k=>r.snapshot[k]===b.snapshot[k])
 }
 
 export function diagnose(row, topK) {

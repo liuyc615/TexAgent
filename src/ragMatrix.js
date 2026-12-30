@@ -18,6 +18,26 @@ export function delta(value, base) {
   return (points > 0 ? '+' : '') + points.toFixed(1)
 }
 
+export const comparisons = [
+  ['A','C','关键词换混合'], ['B','C','向量换混合'],
+  ['C','D','加入改写'], ['C','E','加入重排'],
+  ['D','F','改写后再重排'], ['C','F','同时加入改写与重排']
+]
+
+export function pairedEffects(groups, k) {
+  return comparisons.map(([from,to,label])=>{
+    const a=groups[from], b=groups[to]
+    const before=a.ranking[k], after=b.ranking[k]
+    const ms=a.latency[50]==null || b.latency[50]==null ? null : b.latency[50]-a.latency[50]
+    return {
+      from,to,label,
+      recall:delta(after?.recall,before?.recall),
+      ndcg:delta(after?.ndcg,before?.ndcg),
+      latency:ms==null?'—':(ms>0?'+':'')+ms.toFixed(1)
+    }
+  })
+}
+
 export function explainRank(row, base, target, k) {
   const before=row.groups[base], after=row.groups[target]
   if (before.error || after.error) return ['该组出现执行异常，整题不参与对比']

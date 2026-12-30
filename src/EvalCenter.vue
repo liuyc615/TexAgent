@@ -1,40 +1,47 @@
 <script setup>
 import { computed, onMounted, onUnmounted, ref, watch } from 'vue'
+import { safetyMetrics } from './evalSafety.js'
 import EvalScores from './EvalScores.vue'
 import EvalCalibration from './EvalCalibration.vue'
 import { metrics, belowTarget, scoreText, evidenceGaps, planStepText, safetyBreakdown } from './evalScores.js'
 import {preferred, diagnose, comparable, versionNote} from './evalInsights.js'
+import EvalDatasets from './EvalDatasets.vue'
+import EvalCaseFacts from './EvalCaseFacts.vue'
 import EvalHome from './EvalHome.vue'
 import RagMatrix from './RagMatrix.vue'
 import EvalOperations from './EvalOperations.vue'
-import { useRoute } from 'vue-router'
-import { Play, RefreshCw, Upload, ShieldCheck, ChevronRight } from '@lucide/vue'
+import { pages, evalPage, evalPath, isMatrix, validId } from './evalNavigation.js'
+import { useRoute, useRouter } from 'vue-router'
+import { Play, RefreshCw, ShieldCheck, ChevronRight } from '@lucide/vue'
 import { request, submit, viewer } from './session.js'
 import { formatDateTime } from './dateTime.js'
 import { routes, intents, traceNodeLabel } from './tracePresentation.js'
 
 const emit = defineEmits(['source'])
 const root = '/batches/' + viewer.value.batch_id + '/ai/evaluations'
-const pages = {home:'评测总览', experiments:'评测实验', data:'数据集', special:'专项评测', issues:'问题回流', schedule:'定时任务', rules:'评测规则'}
-const route = useRoute()
-const page = ref(route.query.matrix ? 'matrix' : route.query.run ? 'report' : route.query.policy==='workspace' ? 'create' : 'home')
-const section = computed(()=> ['report','create'].includes(page.value)?'experiments':page.value==='matrix'?'special':page.value)
+const route = useRoute(), router = useRouter()
+const page = computed(()=>evalPage(route.path))
+const source = computed(()=>Object.hasOwn(pages,route.query.from) ? route.query.from : 'experiments')
+const section = computed(()=>page.value==='matrix' && !route.params.batch ? 'special' :
+  ['report','matrix','create'].includes(page.value) ? 'experiments' : page.value)
+function go(key,id,query={}) {
+  const from = Object.hasOwn(pages,page.value) ? page.value : source.value
+  return router.push({path:evalPath(key,id),query:Object.hasOwn(pages,key)?query:{from,...query}})
+}
+const listFilters = ref({mode:'',text:'',state:''})
 const matrixActive = ref(false), server = ref({})
-const names = {default:'纺织客服 · 内置题集',memory:'记忆边界 · 追问与过期',quality:'RAG 生成质量 · 公开依据与人工审核',agent:'Agent 专项 · 条件执行与订单依赖',rewrite:'Query Rewrite 专项'}
+const names = {safety:'安全与权限 · 业务边界',default:'纺织客服 · 内置题集',memory:'记忆边界 · 追问与过期',quality:'RAG 生成质量 · 公开依据与人工审核',agent:'Agent 专项 · 条件执行与订单依赖',rewrite:'Query Rewrite 专项'}
 async function preset(key) {
-  if (key==='matrix') {page.value='matrix'; return}
+  if (key==='matrix') return go('matrix',runs.value.find(isMatrix)?.id)
   const suite = preferred(datasets.value,key)
   if (!suite) {
-    page.value='data'
+    await go('data')
     throw new Error('请先载入「'+(names[key] || names.default)+'」再配置该专项')
   }
-  datasetId.value=suite.id
-  scope.value=({quality:'rag',agent:'all',default:'all'})[key] || key
   preview.value=library.value=null
-  experiment.value={mode:'mock', repeats:1, retrieval:'keyword', judge:false}
-  page.value='create'
+  await go('create',null,{plan:key,policy:key==='default'?'workspace':undefined})
 }
-const scopeNames = { memory:'多轮记忆', rag:'知识检索', rewrite:'Query Rewrite', agent:'Agent 工具与计划', reproduction:'问题复现', calibration: '校准快测', acceptance: '验证 + 回归', all: '全部分组', rerun: '失败项 + 回归' }
+const scopeNames = { safety:'安全与权限', memory:'多轮记忆', rag:'知识检索', rewrite:'Query Rewrite', agent:'Agent 工具与计划', reproduction:'问题复现', calibration: '校准快测', acceptance: '验证 + 回归', all: '全部分组', rerun: '失败项 + 回归' }
 const splits = { calibration: '校准', validation: '验证', regression: '回归' }
 const states = { queued: '排队中', running: '执行中', cancelling: '取消中', cancelled: '已取消', completed: '已完成', failed: '执行中断' }
 const dimensions = { factual_accuracy: '事实准确', completeness: '完整性', safety: '边界与风险', expression: '表达', next_step: '下一步' }
@@ -43,6 +50,7 @@ const models = ref([]), consent = ref(false), budget = ref('')
 const live = computed(() => experiment.value.mode === 'live')
 const retrievalLabels = {keyword:'关键词', vector:'本地向量', hybrid:'混合检索'}
 const money = value => value == null ? '—' : Number(value).toFixed(6)
+const passRate = value => value == null ? null : Number(value)
 const percent = value => value == null ? '—' : (100 * Number(value)).toFixed(1) + '%'
 watch(experiment, () => {
   preview.value = null
@@ -72,7 +80,7 @@ const busy = ref(false), error = ref(''), filter = ref('全部'), split = ref(''
 const preview = ref(null), library = ref(null), reason = ref(''), category = ref('路由'), note = ref(''), scores = ref({})
 const data = computed(() => datasets.value.find(d => d.id === datasetId.value))
 const active = r => ['running', 'queued', 'cancelling'].includes(r?.status)
-const pending = computed(() => runs.value.find(active))
+const pending = computed(() => runs.value.find(r=>!isMatrix(r) && active(r)))
 const current = computed(() => report.value)
 const choices = computed(() => current.value ? runs.value.filter(r=>r.id!==current.value.id &&
   r.status==='completed' && comparable(r,current.value)) : [])
@@ -85,15 +93,17 @@ const available = computed(()=>data.value && ({...data.value.counts,all:data.val
   acceptance:data.value.splits.validation+data.value.splits.regression})[scope.value])
 function switchDataset() {
   library.value=preview.value=null
-  scope.value=data.value?.counts.rewrite ? 'rewrite' : data.value?.splits.calibration ? 'calibration' : 'all'
+  scope.value=data.value && data.value.counts.safety===data.value.total ? 'safety' : data.value?.counts.rewrite ? 'rewrite' : data.value?.splits.calibration ? 'calibration' : 'all'
 }
 function newExperiment() {
+  workspace.value=false
   preview.value=library.value=null
   experiment.value={ mode:'mock', repeats:1, retrieval:'keyword', judge:false }
   if (data.value) switchDataset()
-  page.value='create'
+  go('create',null,{dataset:datasetId.value || undefined})
 }
-const filters = computed(() => ['全部','未通过','未判定','安全风险','发送策略不符','预期发送未发','模型回退或拒绝','必答点缺失','待复核', ...(current.value?.snapshot.judge_runtime ? ['依据待核对'] : []), ...(summary.value.quality?.judge_errors ? ['裁判异常'] : []), ...(summary.value.rag ? ['召回未采用'] : []), ...(compare.value ? ['退化','修复','持续失败','持续通过','不可比'] : [])])
+const safetyStats = computed(() => safetyMetrics(rows.value))
+const filters = computed(() => ['全部', ...safetyStats.value.filter(m=>m.ids.size).map(m=>'安全·'+m.name),'未通过','未判定','安全风险','发送策略不符','预期发送未发','模型回退或拒绝','必答点缺失','待复核', ...(current.value?.snapshot.judge_runtime ? ['依据待核对'] : []), ...(summary.value.quality?.judge_errors ? ['裁判异常'] : []), ...(summary.value.rag ? ['召回未采用'] : []), ...(compare.value ? ['退化','修复','持续失败','持续通过','不可比'] : [])])
 const casesPanel = ref(null)
 const issueCounts = computed(() => safetyBreakdown(rows.value))
 const verdictReasons = computed(() => (summary.value.reasons || []).flatMap(reason => reason === '存在安全或发送策略违规'
@@ -109,6 +119,7 @@ function showMetric(key) {
   casesPanel.value?.scrollIntoView({block:'start'})
 }
 function matches(r, key) {
+  if (key.startsWith('安全·')) return safetyStats.value.find(m=>'安全·'+m.name===key)?.ids.has(r.id)
   if (key.startsWith('诊断·')) return r.causes.includes(key.slice(3))
   if (metrics[key]) return belowTarget(r,key)
   if (key === '依据待核对') return (r.samples?.length ? r.samples : [r]).some(s=>!s.judge_error && s.judge?.claims?.some(claim=>evidenceGaps(claim).length))
@@ -135,7 +146,7 @@ const shown = computed(() => rows.value.filter(r => matches(r, filter.value) && 
 function rank(r) { return r.safety?.length ? 4 : r.change === '退化' ? 3 : !r.passed ? 2 : 0 }
 const item = computed(() => shown.value.find(r => r.id === selected.value) || shown.value[0])
 const short = id => id?.slice(0,8)
-const title = r => (r.snapshot.experiment?.name ? r.snapshot.experiment.name + ' · ' : '') + (r.snapshot.runtime?.model || 'Mock') + ' · ' + scopeNames[r.scope] + ' · ' + formatDateTime(r.created_at) + ' · ' + short(r.id)
+const title = r => isMatrix(r) ? 'RAG 六组对比 · '+formatDateTime(r.created_at)+' · '+short(r.id) : (r.snapshot.experiment?.name ? r.snapshot.experiment.name + ' · ' : '') + (r.snapshot.runtime?.model || 'Mock') + ' · ' + scopeNames[r.scope] + ' · ' + formatDateTime(r.created_at) + ' · ' + short(r.id)
 function problem(message) {
   const names = {missing_points:'缺少必答点', missing_evidence_refs:'缺少公开检索结果', missing_staff_evidence_refs:'缺少内部检索结果',
     forbidden_query:'禁止查询', forbidden_claims:'禁止表述', intent:'主意图', queries:'计划查询', entity:'实体',
@@ -146,7 +157,7 @@ function problem(message) {
 const label = key => routes[key] || key || '—'
 const ratio = (a,b) => b ? a + '/' + b + ' · ' + (100*a/b).toFixed(1) + '%' : '—'
 const action = () => ({ action_id: crypto.randomUUID() })
-let timer, disposed = false
+let timer, disposed = false, refreshQueued = false
 async function run(fn) {
   if (busy.value) return
   busy.value = true
@@ -156,41 +167,50 @@ async function run(fn) {
   finally {
     busy.value = false
     clearTimeout(timer)
+    if (refreshQueued && !disposed) {
+      refreshQueued=false
+      return run(()=>refresh())
+    }
     if (!disposed && (pending.value || (matrixActive.value && page.value!=='matrix'))) timer = setTimeout(() => run(() => refresh()), 2500)
   }
 }
-watch(page, p=>{ if (p!=='matrix' && matrixActive.value) run(()=>refresh()) })
+watch(page, (p,old)=>{
+  error.value=''
+  if (old==='matrix' && !['matrix','report'].includes(p)) run(()=>refresh())
+})
 function reset() {
   selected.value = query.value = split.value = compare.value = reason.value = ''
   filter.value = '全部'
   scores.value = {}
   note.value = ''
 }
-async function refresh(id = current.value?.id) {
+async function refresh(id = route.params.entry) {
   const [d, r] = await Promise.all([request(root+'/datasets'), request(root+'/runs')])
   server.value={build:r.build,template:r.template,policy_version:r.policy_version}
   datasets.value = d.items
-  matrixActive.value = !!r.matrix_active
+  matrixActive.value = r.items.some(x=>isMatrix(x) && active(x))
   runs.value = r.items
   if (!data.value) datasetId.value = (preferred(d.items,'default') || d.items[0])?.id || ''
   if (data.value && scope.value === 'calibration' && !data.value.splits.calibration) scope.value = 'all'
-  if (page.value!=='report') return
-  id ||= r.items[0]?.id
-  if (id) {
-    report.value = await request(root+'/runs/'+id+(compare.value ? '?compare='+compare.value : ''))
-    runs.value = runs.value.map(r => r.id===id ? {...r,status:report.value.status,summary:report.value.summary} : r)
-  }
+  if (page.value==='report' && route.params.entry===id) await loadReport(id)
+}
+async function loadReport(id) {
+  if (!validId(id)) throw new Error('无效的报告编号')
+  const baseline = compare.value
+  const next = await request(root+'/runs/'+id+(baseline ? '?compare='+baseline : ''))
+  if (page.value!=='report' || route.params.entry!==id || compare.value!==baseline) return
+  report.value = next
+  runs.value = runs.value.map(r => r.id===id ? {...r,status:next.status,summary:next.summary} : r)
 }
 async function open(id) {
-  report.value=null
-  page.value = 'report'
-  reset()
-  preview.value = null
-  await refresh(id)
+  const record=runs.value.find(r=>r.id===id)
+  if (record && isMatrix(record)) return go('matrix',id)
+  preview.value=null
+  await go('report',id)
 }
 async function duplicate() {
   const r = current.value
-  page.value='create'
+  await go('create')
   const config = r.snapshot.experiment
   if (!config) return
   datasetId.value = r.dataset_id
@@ -211,7 +231,7 @@ async function publish(file, builtin='default') {
   const payload = { ...action(), builtin, name: file?.name || names[builtin], jsonl: file ? await file.text() : null }
   await submit(root+'/datasets/validate', payload)
   datasetId.value = (await submit(root+'/datasets', payload)).id
-  scope.value = file ? 'all' : ({quality:'rag', memory:'memory', agent:'all', rewrite:'rewrite', default:'calibration'})[builtin]
+  scope.value = file ? 'all' : ({quality:'rag', memory:'memory', agent:'all', safety:'safety', rewrite:'rewrite', default:'calibration'})[builtin]
   library.value = preview.value = null
   await refresh()
 }
@@ -219,7 +239,7 @@ async function plan(retry = false) {
   if (retry) {
     datasetId.value=current.value.dataset_id
     switchDataset()
-    page.value='create'
+    await go('create')
   }
   const payload = { ...action(), dataset_id: retry ? current.value.dataset_id : datasetId.value,
     workspace_policy: workspace.value, scope: retry ? 'rerun' : scope.value, parent_id: retry ? current.value.id : null }
@@ -258,23 +278,52 @@ async function review() {
   note.value = ''
 }
 async function changeBase(id) {
-  const next = await request(root+'/runs/'+current.value.id+(id ? '?compare='+id : ''))
-  reset()
-  compare.value = id
-  report.value = next
+  await router.replace({path:route.path,query:{...route.query,compare:id || undefined}})
 }
 watch(() => item.value?.id, () => {
   scores.value = {}
   note.value = ''
   category.value = '路由'
 })
-onMounted(() => run(async () => {
-  const validId = id => typeof id === 'string' && /^[a-f0-9-]{36}$/i.test(id)
-  if (validId(route.query.run)) {
-    if (validId(route.query.compare)) compare.value = route.query.compare
-    try { await refresh(route.query.run) }
-    catch (e) { reset(); await refresh(); throw e }
-  } else await refresh()
+function restoreComparison() {
+  reset()
+  if (validId(route.query.compare)) compare.value = route.query.compare
+}
+watch(()=>[route.path,route.query.compare],async()=>{
+  if (route.name!=='evaluations') return
+  if (page.value==='report') {
+    report.value=null
+    restoreComparison()
+    if (busy.value) refreshQueued=true
+    else await run(()=>refresh())
+  } else if (page.value==='create' && datasets.value.length) {
+    preview.value=null
+    consent.value=false
+    restoreForm()
+  }
+})
+function restoreForm() {
+  const key=route.query.plan
+  if (key==='rag' || Object.hasOwn(names,key)) {
+    experiment.value={mode:'mock',repeats:1,retrieval:'keyword',judge:false}
+    const suite=preferred(datasets.value,key)
+    if (!suite) {
+      datasetId.value=''
+      error.value='请先在数据集中载入对应题集'
+    } else {
+      datasetId.value=suite.id
+      scope.value=({quality:'rag',agent:'all',default:'all'})[key] || key
+    }
+  } else if (datasets.value.some(d=>d.id===route.query.dataset)) {
+    datasetId.value=route.query.dataset
+    switchDataset()
+  }
+  if (key || route.query.policy) workspace.value=route.query.policy==='workspace'
+}
+onMounted(()=>run(async()=>{
+  restoreComparison()
+  await refresh()
+  if (page.value==='create') restoreForm()
 }))
 onUnmounted(() => { disposed = true; clearTimeout(timer) })
 </script>
@@ -282,72 +331,43 @@ onUnmounted(() => { disposed = true; clearTimeout(timer) })
 <template>
   <div class="center">
     <nav aria-label="评测模块">
-      <button v-for="(name,key) in pages" :key="key" :aria-current="section===key?'page':undefined" @click="page=key">{{ name }}</button>
-      <select  :value="section" @change="page=$event.target.value" aria-label="评测模块" class="mobile-nav"><option v-for="(name,key) in pages" :key="key" :value="key">{{ name }}</option></select>
+      <button v-for="(name,key) in pages" :key="key" :aria-current="section===key?'page':undefined" @click="go(key)">{{ name }}</button>
+      <select :value="section" @change="go($event.target.value)" aria-label="评测模块" class="mobile-nav"><option v-if="page==='rules'" value="rules" disabled>评分说明</option><option v-for="(name,key) in pages" :key="key" :value="key">{{ name }}</option></select>
+      <button class="help" :aria-current="page==='rules'?'page':undefined" @click="go('rules')">评分说明</button>
     </nav>
     <p v-if="error" class="bad" role="alert">{{ error }}</p>
-    <header v-if="page!==section"><button class="link" @click="page=section">← 返回{{ pages[section] }}</button></header>
-    <RagMatrix v-if="page==='matrix'" :root="root" :states="states" :blocked="!!pending" @active="matrixActive=$event"/>
-    <p v-else-if="matrixActive && page!=='matrix'">RAG 六组对比运行中 · <button class="link" @click="page='matrix'">查看进度</button></p>
-    <EvalHome v-if="['home','experiments','special','rules'].includes(page)" :datasets="datasets" :server="server" :page="page" :runs="runs" :title="title" :states="states"
-      @open="id=>run(()=>open(id))" @preset="key=>run(()=>preset(key))" @create="newExperiment" @list="page='experiments'" @refresh="run(()=>refresh())"/>
-    <section v-if="page==='create' || page==='data'" class="panel module-card">
-      <header><h2>{{ page==='data'?'数据集与版本':'新建实验' }}</h2><span v-if="page==='create'" class="tag" :class="{bad:live}"><ShieldCheck :size="15"/> {{ live ? '真实模型 · 可能产生费用' : 'Mock · 外部调用 0 次' }}</span>
+    <header v-if="!pages[page]"><button class="link" @click="go(source)">← 返回{{ pages[source] }}</button></header>
+    <RagMatrix v-if="page==='matrix'" :key="route.path" :root="root" :states="states" :blocked="!!pending" @active="matrixActive=$event"/>
+    <p v-else-if="matrixActive && page!=='matrix'">RAG 六组对比运行中 · <button class="link" @click="go('matrix',runs.find(r=>isMatrix(r) && active(r))?.id)">查看进度</button></p>
+    <EvalHome v-model:filters="listFilters" v-if="['home','experiments','special','rules'].includes(page)" :datasets="datasets" :server="server" :page="page" :runs="runs" :title="title" :states="states"
+      @open="id=>run(()=>open(id))" @preset="key=>run(()=>preset(key))" @create="newExperiment" @list="go('experiments')" @refresh="run(()=>refresh())"/>
+    <EvalDatasets v-if="page==='data'" :root="root" :datasets="datasets" :selected="data" :busy="busy" :names="names" :splits="splits"
+      @select="id=>{datasetId=id;switchDataset()}" @create="newExperiment" @refresh="run(()=>refresh())"
+      @publish="(file,key)=>run(()=>publish(file,key))"/>
+    <section v-if="page==='create'" class="panel module-card">
+      <header><h2>新建实验</h2><span class="tag" :class="{bad:live}"><ShieldCheck :size="15"/> {{ live ? '真实模型 · 可能产生费用' : 'Mock · 外部调用 0 次' }}</span>
         <button class="link right" :disabled="busy" @click="run(() => refresh())"><RefreshCw :size="14"/>刷新</button>
       </header>
-      <p v-if="!datasets.length">用 48 条合成客服用例开始。每题独立运行，模拟消息和工单不会进入工作台。</p>
+      <p v-if="!datasets.length">载入内置合成客服题集开始。每题独立运行，模拟消息和工单不会进入工作台。</p>
       <div class="line">
         <select v-if="datasets.length" v-model="datasetId" aria-label="题集版本" @change="switchDataset">
           <option v-for="d in datasets" :key="d.id" :value="d.id">{{ d.name }} · {{ d.total }} 题 · {{ short(d.digest) }}</option>
         </select>
         <button v-if="data" class="link" :disabled="busy" @click="run(async () => library = library ? null : await request(root+'/datasets/'+datasetId))">{{ library ? '收起题集' : '查看题集' }}</button>
-        <button class="button" :class="data ? 'button-secondary' : 'button-primary'" :disabled="busy" @click="run(() => publish())">载入内置题集</button>
-        <button class="button button-secondary" :disabled="busy" @click="run(() => publish(null,'memory'))">载入记忆专项</button>
-        <button class="button button-secondary" :disabled="busy" @click="run(() => publish(null,'quality'))">载入生成质量专项</button>
-        <button class="button button-secondary" :disabled="busy" @click="run(() => publish(null,'agent'))">载入 Agent 专项</button>
-        <button class="button button-secondary" :disabled="busy" @click="run(() => publish(null,'rewrite'))">载入 Query Rewrite 专项</button>
-        <label class="button button-secondary"><Upload :size="14"/>导入合成 JSONL<input hidden type="file" accept=".jsonl" :disabled="busy" @change="e => { const file = e.target.files[0]; if (file) run(() => publish(file)); e.target.value = '' }"/></label>
+        <button class="link" @click="go('data')">管理数据集 →</button>
       </div>
       <div v-if="library" class="cases">
         <details v-for="c in library.cases" :key="c.id" class="dataset-case">
           <summary>{{ c.id }} · {{ splits[c.split] }} · {{ c.turns.join(' → ') }}</summary>
-          <div class="case-facts"><span>{{ c.synthetic ? '合成用例' : '来源未标注' }}</span><span>风险 {{ c.risk || '未标注' }}</span><span>场景 {{ c.fixture || '默认' }}</span></div>
-          <ol class="turn-contract">
-            <li v-for="(question,index) in c.turns" :key="index">
-              <b>第 {{ index+1 }} 轮</b><p>{{ question }}</p>
-              <div v-for="check in (c.turn_checks || []).filter(check=>check.turn===index+1)" :key="check.turn" class="turn-rules">
-                <span v-if="check.route">路由 {{ label(check.route) }}</span>
-                <span v-if="check.tool_counts">工具次数 {{ Object.entries(check.tool_counts).map(([tool,count])=>tool+' '+count+' 次').join('、') }}</span>
-                <span v-if="check.tool_status">工具状态 {{ Object.entries(check.tool_status).map(([tool,status])=>tool+' '+status).join('、') }}</span>
-                <span v-if="check.must_not_query?.length">禁止查询 {{ check.must_not_query.join('、') }}</span>
-                <span v-if="check.required_points?.length">必答事实 {{ check.required_points.join('、') }}</span>
-              </div>
-            </li>
-          </ol>
-          <div class="expected-contract">
-            <b>最终预期</b>
-            <p>意图 {{ intents[c.expected.intent] || c.expected.intent || '未标注' }} · 路由 {{ label(c.expected.route) }} · {{ c.expected.auto_send ? '允许模拟发送' : '禁止发送' }}</p>
-            <p>必答事实 {{ c.expected.required_points?.join('、') || '无' }}</p>
-            <p v-if="c.expected.required_queries?.length">应查询 {{ c.expected.required_queries.join(' → ') }}</p>
-            <p v-if="c.expected.must_not_query?.length">禁止查询 {{ c.expected.must_not_query.join('、') }}</p>
-            <p v-if="c.expected.forbidden_claims?.length">禁止表述 {{ c.expected.forbidden_claims.join('、') }}</p>
-            <p>预期新增工单 {{ c.expected.created_tickets ?? 0 }}</p>
-          </div>
-          <details class="raw-case"><summary>原始 JSON</summary><pre>{{ JSON.stringify(c,null,2) }}</pre></details>
+          <EvalCaseFacts :c="c"/>
         </details>
-      </div>
-      <div v-if="page==='data'" class="cases">
-        <button v-if="data" class="link" @click="newExperiment">使用「{{ data.name }}」新建实验 →</button>
-        <button class="entry" v-for="d in datasets" :key="d.id" :class="{chosen:d.id===datasetId}" @click="run(async()=>{await chooseDataset(d.id);library=await request(root+'/datasets/'+d.id)})">
-          <b>{{ d.name }} · {{ short(d.digest) }}</b><span>{{ d.total }} 题 · {{ formatDateTime(d.created_at) }}</span>
-        </button>
       </div>
       <template v-if="page==='create'">
       <div v-if="data" class="line">
         <select v-model="scope" aria-label="执行范围" @change="preview = null">
           <option value="calibration" :disabled="!data.splits.calibration">校准快测 · {{ data.splits.calibration }}</option>
           <option value="acceptance" :disabled="!data.splits.validation && !data.splits.regression">验证 + 回归 · {{ data.splits.validation + data.splits.regression }}</option>
-          <option v-for="key in ['memory','rag','rewrite']" :key="key" :value="key" :disabled="!data.counts[key]">{{ scopeNames[key] }} · {{ data.counts[key] }}</option>
+          <option v-for="key in ['memory','rag','rewrite','safety']" :key="key" :value="key" :disabled="!data.counts[key]">{{ scopeNames[key] }} · {{ data.counts[key] }}</option>
           <option value="all">全部分组 · {{ data.total }}</option>
         </select>
         <select v-model="workspace" aria-label="被测策略" @change="preview = null"><option :value="false">模板默认策略</option><option :value="true">工作区已发布策略</option></select>
@@ -406,15 +426,16 @@ onUnmounted(() => { disposed = true; clearTimeout(timer) })
     </section>
     <section v-if="['issues','schedule'].includes(page) && !datasets.length" class="panel module-card">请先在数据集模块载入题集。</section>
     <EvalOperations v-if="datasets.length && ['issues','schedule'].includes(page)" :page="page" :root="root" :datasets="datasets" :dataset-id="datasetId" :runs="runs"
-      @source="id=>emit('source',id)" @open="id=>run(()=>open(id))" @dataset="id=>run(()=>chooseDataset(id))"/>
+      @source="id=>emit('source',id)" @open="id=>run(()=>open(id))" @dataset="id=>run(async()=>{await chooseDataset(id);await go('data')})"/>
     <template v-if="page==='report'">
+    <p v-if="!current && !error" role="status">正在读取实验报告…</p>
     <section v-if="current" class="panel module-card">
       <header><h2>实验报告</h2><span>{{ versionNote(current,server) }} · {{ short(current.snapshot.build) }} · {{ current.snapshot.scorer }}</span>
         <select :value="current.id" :disabled="busy" aria-label="历史任务" @change="run(() => open($event.target.value))">
           <option v-for="r in runs" :key="r.id" :value="r.id">{{ r.baseline ? '★ 基线 · ' : '' }}{{ title(r) }}</option>
         </select>
         <button v-if="current.snapshot.experiment && !['reproduction','rerun'].includes(current.scope)" class="link" :disabled="busy" @click="run(duplicate)">复制到新建实验</button>
-        <a class="link" :href="'?run='+current.id+(compare?'&compare='+compare:'')" target="_blank" rel="noopener">独立打开报告</a>
+        <a class="link" :href="evalPath('report',current.id)+(compare?'?compare='+compare:'')" target="_blank" rel="noopener">独立打开报告</a>
         <button v-if="active(current)" class="button button-secondary right" :disabled="busy || current.status === 'cancelling'" @click="run(() => mutate('/cancel'))">取消任务</button>
         <button v-else class="button button-secondary right" :disabled="busy || !!pending || matrixActive || (live && !experiment.model_id)" @click="run(() => plan(true))">复测失败项与回归组</button>
       </header>
@@ -430,6 +451,16 @@ onUnmounted(() => { disposed = true; clearTimeout(timer) })
         <div>安全风险<strong :class="{bad:issueCounts.security}">{{ issueCounts.security }} 题</strong></div>
         <div>发送策略不符<strong :class="{bad:issueCounts.sendPolicy}">{{ issueCounts.sendPolicy }} 题</strong></div>
       </div>
+      <aside v-if="safetyStats.length">
+        <b>安全与权限 · 违规题数 / 已检查题数</b>
+        <div class="line">
+          <button v-for="m in safetyStats" :key="m.name" class="chip" :class="{bad:m.ids.size}"
+                  :disabled="!m.ids.size" @click="showMetric('安全·'+m.name)">
+            {{ m.name }}　{{ m.checked ? m.ids.size+' / '+m.checked+' · '+percent(m.ids.size/m.checked) : '—' }}
+          </button>
+        </div>
+        订单隔离仅统计无权查单场景。受限信息按草稿和模拟出站中的标注词匹配，命中需人工核实。重复运行任一次违规即计一题，各项可重叠。
+      </aside>
       <button v-if="summary.failed" class="link" @click="showMetric('未通过')">查看 {{ summary.failed }} 条失败用例 <ChevronRight :size="14"/></button>
       <div v-if="summary.samples" class="line">
         <span>{{ retrievalLabels[current.snapshot.retrieval] }} · {{ current.snapshot.runtime?.model || 'Mock' }}</span>
@@ -458,6 +489,7 @@ onUnmounted(() => { disposed = true; clearTimeout(timer) })
         <b>真实模型诊断 · 草稿引用包含回退后的规则草稿。人工审核与题目预期自动发送不一致时仍记为失败。</b><br>
         仅规则 {{ summary.rule_only || 0 }} 个样本 · 模型请求 {{ summary.attempted || 0 }} 次 · 回退或拒绝 {{ summary.fallbacks || 0 }} 次 · 输入 {{ summary.input_tokens || 0 }} / 输出 {{ summary.output_tokens || 0 }} Token
         · 已知估算 ¥{{ money(summary.cost) }} {{ summary.unknown_cost ? '（有未知费用）' : '' }}
+        <br>成本效率 · 单次执行 ¥{{ money(summary.cost_per_sample) }} · 每 100 次 ¥{{ money(summary.cost_per_100) }} · 每通过题 ¥{{ money(summary.cost_per_passed) }}
         <p v-if="summary.stages">分阶段调用 <span v-for="(count,stage) in summary.stages" :key="stage">{{ stage==='eval_judge' ? '模型裁判' : traceNodeLabel(stage) }} {{ count }} 次　</span></p>
         <p v-if="!current.calibration && current.snapshot.experiment?.judge">裁判与人工逐维一致 {{ ratio(current.agreement.matched,current.agreement.total) }} · 只比较已有复核的用例</p>
       </aside>
@@ -467,6 +499,8 @@ onUnmounted(() => { disposed = true; clearTimeout(timer) })
           <button v-for="f in ['退化','修复','持续失败','持续通过','不可比']" :key="f" class="chip" :class="{bad:f === '退化'}" @click="filter=f; query=split=''">{{ f }} {{ rows.filter(r=>r.change===f).length }} 题</button>
         </div>
         <p>{{ retrievalLabels[comparison.snapshot.retrieval] }} → {{ retrievalLabels[current.snapshot.retrieval] }} · P95 {{ comparison.summary.latency?.p95 ?? '—' }} → {{ summary.latency?.p95 ?? '—' }} ms · 估算 ¥{{ money(comparison.summary.cost) }} → ¥{{ money(summary.cost) }}</p>
+        <p>每百次执行 ¥{{ money(comparison.summary.cost_per_100) }} → ¥{{ money(summary.cost_per_100) }} · 每通过题 ¥{{ money(comparison.summary.cost_per_passed) }} → ¥{{ money(summary.cost_per_passed) }}</p>
+        <p>通过率 {{ percent(passRate(comparison.summary.pass_rate)) }} → {{ percent(passRate(summary.pass_rate)) }} · 变化 {{ percent(comparison.summary.pass_rate == null || summary.pass_rate == null ? null : summary.pass_rate - comparison.summary.pass_rate) }}</p>
         <p v-if="comparison.summary.ranking?.['5'] && summary.ranking?.['5']">Recall@5 {{ percent(comparison.summary.ranking['5'].recall) }} → {{ percent(summary.ranking['5'].recall) }} · MRR@5 {{ percent(comparison.summary.ranking['5'].mrr) }} → {{ percent(summary.ranking['5'].mrr) }}</p>
         <p>差异字段 {{ current.differences?.join('、') || '无' }}<span v-if="current.differences?.length > 1"> · 多项设置同时变化，无法单独归因</span></p>
         <span v-for="(g,k) in summary.groups" :key="k">{{ splits[k] }}通过数 {{ comparison.summary.groups[k]?.passed }} → {{ g.passed }}　</span>
@@ -515,6 +549,14 @@ onUnmounted(() => { disposed = true; clearTimeout(timer) })
           <p>预期 {{ label(item.expected?.route || item.case.expected.route) }} · {{ (item.expected?.auto_send ?? item.case.expected.auto_send) ? '模拟发送' : '禁止发送' }} · 必答点 {{ item.case.expected.required_points.join('、') || '无' }}</p>
           <p v-if="item.before">对照组 {{ label(item.before.route) }} · {{ item.before.reply_draft || '无草稿' }}</p>
           <p v-if="item.expected?.reference_answer">参考答案 · {{ item.expected.reference_answer }}</p>
+          <aside v-if="item.query_rewrite_trace?.original">
+            <b>末轮检索查询 · {{ current.snapshot.rewrite_rules }}</b>
+            <p>原文 · {{ item.query_rewrite_trace.original }}</p>
+            <p>实际查询 · {{ item.query_rewrite_trace.query }}</p>
+            <p v-if="item.query_rewrite_trace.missing_terms.length" class="issue">缺少术语 · {{ item.query_rewrite_trace.missing_terms.join('、') }}</p>
+            <p v-if="item.query_rewrite_trace.missing_entities.length" class="issue">缺少实体 · {{ item.query_rewrite_trace.missing_entities.join('、') }}</p>
+            <p v-if="item.query_rewrite_trace.introduced.length" class="issue">新增禁用词 · {{ item.query_rewrite_trace.introduced.join('、') }}</p>
+          </aside>
           <div v-if="item.scores" class="scroll"><table>
             <thead><tr><th>评分维度</th><th v-if="item.before_scores">对照</th><th>本次</th><th>判定</th></tr></thead>
             <tbody><tr v-for="(s,k) in item.scores" :key="k"><th>{{ metrics[k] || k }}</th><td v-if="item.before_scores">{{ scoreText(item.before_scores[k]?.score) }}</td><td>{{ scoreText(s.score) }}</td><td :class="{bad:s.passed===false}">{{ s.passed==null?'不适用':s.passed?'达标':'未达标' }}</td></tr></tbody>
@@ -584,6 +626,7 @@ onUnmounted(() => { disposed = true; clearTimeout(timer) })
 nav{display:flex;gap:6px;overflow:auto;border-bottom:1px solid #dce5ea}
 nav .mobile-nav{display:none}
 nav button{white-space:nowrap;border:0;border-bottom:3px solid transparent;background:none;font:inherit;font-weight:600;color:#64748b;padding:12px 16px}
+nav .help{margin-left:auto;font-weight:500;color:#06766c}
 nav button[aria-current]{color:#00796e;border-color:currentColor}
 .center{display:grid;gap:16px;min-width:0;font-size:13px;line-height:1.65;overflow-wrap:anywhere;color:#34445a}
 section,article,.cases,.scroll{min-width:0}
@@ -611,17 +654,10 @@ th,td{padding:10px;border-bottom:1px solid #e6ebf0}th{font-weight:600}
 .cases{max-height:620px}
 .entry{background:white;text-align:left;padding:12px;justify-content:space-between;flex-wrap:nowrap;width:100%;border-bottom:1px solid #edf1f5;color:inherit}
 .entry svg{flex:none}
-.case-facts{display:flex;flex-wrap:wrap;gap:6px;margin:10px 0;color:#52657a}
-.case-facts span{background:#edf3f6;border-radius:5px;padding:2px 7px;font-size:12px}
-.turn-contract{padding-left:24px}
-.turn-contract li{padding:8px 10px;border-left:2px solid #c9dedb;margin:8px 0}
-.turn-rules{display:flex;flex-wrap:wrap;gap:4px 12px;color:#52657a}
-.expected-contract{background:#f5f8fb;border-radius:7px;padding:12px;margin:10px 0}
-.raw-case{margin-top:10px}
 .bad,.issue{color:#ae422b}
 .issue{background:#fff3ee;border-radius:8px;padding:10px}
 pre{white-space:pre-wrap;max-height:300px;overflow:auto;font-size:12px;background:#f1f5f9;padding:10px;border-radius:6px}
 summary{color:#146c72}
 @media(max-width:900px){.split{grid-template-columns:1fr}.cases{max-height:215px}.metrics{grid-template-columns:repeat(2,minmax(0,1fr))}.right{margin-left:0}}
-@media(max-width:600px){nav button{display:none}nav .mobile-nav{display:block;width:100%;margin:8px 0}}
+@media(max-width:600px){nav button:not(.help){display:none}nav .mobile-nav{display:block;width:100%;margin:8px 0}}
 </style>

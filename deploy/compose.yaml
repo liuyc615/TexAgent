@@ -84,6 +84,7 @@ services:
       replicas: ${API_REPLICAS:-1}
     environment:
       <<: *backend-env
+      RECRUITER_DEMO_ENABLED: ${RECRUITER_DEMO_ENABLED:-false}
       DB_POOL_SIZE: ${API_DB_POOL_SIZE:-5}
       DB_MAX_OVERFLOW: ${API_DB_MAX_OVERFLOW:-10}
     restart: unless-stopped

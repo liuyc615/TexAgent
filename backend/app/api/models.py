@@ -43,7 +43,7 @@ def library(actor: Actor = Depends(require("config:read")), db: Session = Depend
         safe.update(id=key, builtin=key in inherited(s), has_key=bool(mask), masked_key=mask)
         items.append(safe)
     return dict(items=items, revision=row.revision if row else 0, folders={k: folders(k) for k in ("embedding", "reranker")},
-                endpoints={k: endpoints(s, k) for k in ("deepseek", "openai", "ollama")})
+                endpoints={k: endpoints(s, k) for k in ("deepseek", "openai", "bailian", "ollama")})
 
 
 def probe_vector(settings):
