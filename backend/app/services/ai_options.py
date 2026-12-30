@@ -41,6 +41,7 @@ def effective_options(batch, settings: Settings) -> dict:
         "retrieval_mode": default_retrieval(settings),
         "rerank_enabled": settings.reranker_mode == "local" and settings.embedding_mode == "local",
         **defaults, "generation_enabled": True, "retry_enabled": True,
+        "planning_enabled": False,
         "knowledge_min_lexical_score": settings.knowledge_min_lexical_score,
         "reply_instructions": "", "intent_instructions": "",
         **{key: val for key, val in batch.policy.items() if key in AIOptions.model_fields},

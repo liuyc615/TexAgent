@@ -31,6 +31,7 @@ class AIOptions(StrictRequest):
     reranker_timeout_ms: int | None = Field(default=None, ge=100, le=30000, strict=True)
     knowledge_top_k: int | None = Field(default=None, ge=1, le=10)
     understanding_enabled: bool | None = None
+    planning_enabled: bool | None = None
     generation_enabled: bool | None = None
     temperature: float | None = Field(default=None, ge=0, le=2, allow_inf_nan=False)
     max_tokens: int | None = Field(default=None, ge=64, le=4096)

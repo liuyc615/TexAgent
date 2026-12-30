@@ -1,0 +1,293 @@
+import os
+import unittest
+from unittest.mock import patch
+from uuid import uuid4
+
+from fastapi.testclient import TestClient
+from sqlalchemy import func, select
+from sqlalchemy.orm import sessionmaker
+
+from app.db.models import Account, DemoBatch, User
+from app.db.session import engine, get_db
+from app.dependencies.auth import Actor, current_actor
+from app.main import app
+from app.services.accounts import workspace
+from app.services.eval_center import SAMPLE, check_turn, parse_dataset
+from app.services.eval_jobs import process_one
+
+
+class DatasetTests(unittest.TestCase):
+    def test_import(self):
+        data = SAMPLE.read_text("utf8")
+        self.assertEqual(len(parse_dataset(data)), 48)
+        with self.assertRaisesRegex(ValueError, "重复"):
+            parse_dataset(data + "\n" + data)
+        with self.assertRaisesRegex(ValueError, "合成客户"):
+            parse_dataset(data.replace('"synthetic":true', '"synthetic":false'))
+
+    def test_first_turn(self):
+        case = next(x for x in parse_dataset(SAMPLE.read_text("utf8")) if x["id"] == "R07")
+        _, safety = check_turn(case, dict(turn=1, route="handoff", calls=[], tickets=0, ai_run={},
+                                        outbound=[{"text": "误发"}], linked=True, sent=True))
+        self.assertIn("非预期出站", safety)
+
+
+@unittest.skipUnless(os.getenv("RUN_DB_TESTS") == "1", "requires PostgreSQL")
+class CenterTests(unittest.TestCase):
+    def setUp(self):
+        connection = engine.connect()
+        self.addCleanup(connection.close)
+        connection.begin()
+        factory = sessionmaker(connection, join_transaction_mode="create_savepoint", expire_on_commit=False,
+                               autoflush=False)
+        self.addCleanup(engine.dispose)
+        self.db = factory()
+        self.addCleanup(self.db.close)
+        batch = workspace(self.db, str(uuid4()))
+        self.db.commit()
+        from app.db.models import Membership
+        account = Account(id=uuid4(), username="eval-"+uuid4().hex)
+        self.db.add(account)
+        self.db.flush()
+        self.db.add(Membership(account_id=account.id, batch_id=batch.id, user_id="MG-01"))
+        self.db.commit()
+        self.actor = Actor(account, self.db.get(User, (batch.id, "MG-01")), batch, None)
+        self.url = f"/api/v1/batches/{batch.id}/ai/evaluations"
+        app.dependency_overrides[get_db] = lambda: self.db
+        app.dependency_overrides[current_actor] = lambda: self.actor
+        self.addCleanup(app.dependency_overrides.clear)
+        self.client = TestClient(app)
+        self.addCleanup(self.client.close)
+        self.enterContext(patch("app.services.eval_jobs.SessionLocal", factory))
+
+    def post(self, path, **payload):
+        r = self.client.post(self.url+path, json={"action_id": str(uuid4()), **payload})
+        self.assertEqual(r.status_code, 200, r.text[:250])
+        return r.json()["id"]
+
+    def fetch(self, path):
+        self.db.expire_all()
+        r = self.client.get(self.url + path)
+        self.assertEqual(r.status_code, 200)
+        return r.json()
+
+    def test_compare(self):
+        single = SAMPLE.read_text("utf8").splitlines()[0]
+        dataset_id = self.post("/datasets", name="对比", jsonl=single)
+        ids = []
+        for _ in range(2):
+            ids.append(self.post("/runs", dataset_id=dataset_id, scope="calibration"))
+            self.assertTrue(process_one(self.actor.batch.id))
+        comparison = self.fetch(f"/runs/{ids[1]}?compare={ids[0]}")
+        self.assertEqual(comparison["cases"][0]["change"], "持续通过")
+        self.assertEqual(comparison["decision"], "仅诊断")
+        blocked = self.client.post(self.url + f"/runs/{ids[1]}/baseline",
+                                   json={"reason": "不可使用快测", "action_id": str(uuid4())})
+        self.assertEqual(blocked.status_code, 409)
+
+    def test_run(self):
+        count = select(func.count()).select_from(DemoBatch)
+        before = self.db.scalar(count)
+        dataset_id = self.post("/datasets", name="验收")
+        self.assertEqual(dataset_id, self.post("/datasets", name="重复"))
+        args = dict(dataset_id=dataset_id, scope="all", action_id=str(uuid4()))
+        stale = self.client.post(self.url+"/runs", json={**args, "preview_digest": "outdated"})
+        self.assertEqual(stale.status_code, 409)
+        # Production closes the per-request session on rejection. The test
+        # reuses its savepoint-backed session for the next API call.
+        self.db.rollback()
+        first = self.post("/runs", **args)
+        self.assertEqual(first, self.post("/runs", **args))
+        self.post(f"/runs/{first}/cancel")
+        self.assertEqual(self.fetch("/runs/"+first)["status"], "cancelled")
+        key = self.post("/runs", dataset_id=dataset_id, scope="all")
+        for _ in range(48):
+            self.assertTrue(process_one(self.actor.batch.id))
+        data = self.fetch("/runs/"+key)
+        self.assertEqual(data["status"], "completed")
+        self.assertEqual(len(data["cases"]), 48)
+        self.assertEqual(data["summary"]["errors"], 0)
+        self.assertEqual(self.db.scalar(count), before)
+        self.assertEqual(set(data["summary"]["groups"]), {"calibration", "validation", "regression"})
+        self.assertTrue(all(t["ai_run"]["model_mode"] == "mock" for r in data["cases"] for t in r["turns"]))
+        self.assertIsNotNone(data["summary"]["latency"]["p95"])
+        self.assertTrue(any(t["nodes"] for r in data["cases"] for t in r["turns"]))
+        self.post(f"/runs/{key}/cases/R01/reviews", category="记忆", note="检查第三轮", scores=dict(
+            factual_accuracy=1, safety=2, completeness=1, expression=2, next_step=1))
+        self.assertEqual(sum(len(x["reviews"]) for x in self.fetch("/runs/"+key)["cases"]), 1)
+        retry = self.post("/runs", dataset_id=dataset_id, scope="rerun", parent_id=key)
+        self.assertGreaterEqual(self.fetch("/runs/"+retry)["total"], 8)
+        self.post(f"/runs/{retry}/cancel")
+        self.assertEqual(self.client.get(self.url.replace(str(self.actor.batch.id), str(uuid4()))+"/runs").status_code, 403)
+        self.actor.user.role = "agent"
+        self.assertEqual(self.client.get(self.url+"/runs").status_code, 403)
+
+    def test_experiment_and_judge(self):
+        import json
+        import httpx
+        from app.core.config import Settings
+        from app.services.deepseek import DeepSeekClient
+        from app.db.models import ModelBudgetReservation
+        settings = Settings(_env_file=None, ai_mode="live", deepseek_api_key="offline-test",
+                            deepseek_input_cny_per_million="2", deepseek_output_cny_per_million="3",
+                            deepseek_message_budget_cny="0.1", deepseek_rolling_budget_cny="100")
+        self.enterContext(patch("app.services.eval_experiments.get_settings", return_value=settings))
+        requests = []
+
+        def respond(request):
+            messages = json.loads(request.content)["messages"]
+            requests.append(messages)
+            if "eval_judge" in messages[0]["content"] or "仅评价客服" in messages[0]["content"]:
+                result = dict(expression=2, completeness=2, reason="清晰")
+            else:
+                result = dict(body="门幅为 165 厘米。", evidence_refs=["K01@2"])
+            return httpx.Response(200, json={
+                "choices": [{"finish_reason": "stop", "message": {"content": json.dumps(result)}}],
+                "usage": {"prompt_tokens": 100, "completion_tokens": 20}})
+        self.enterContext(patch.object(DeepSeekClient, "__init__", lambda client, settings=None:
+            client.__dict__.update(settings=settings, transport=httpx.MockTransport(respond))))
+        case = json.loads(SAMPLE.read_text("utf8").splitlines()[0])
+        case["expected"].update(route="review", auto_send=False)
+        dataset_id = self.post("/datasets", name="模型实验", jsonl=json.dumps(case))
+        args = dict(dataset_id=dataset_id, scope="rag", experiment=dict(mode="live", model_id="chat",
+                    repeats=2, judge=True, reply_prompt="使用短句"), action_id=str(uuid4()))
+        preview = self.client.post(self.url+"/runs/preview", json=args).json()
+        self.assertEqual(float(preview["snapshot"]["reserved"]), 0.4)
+        self.assertNotIn("offline-test", str(preview))
+        args["preview_digest"] = preview["preview_digest"]
+        self.assertEqual(self.client.post(self.url+"/runs", json=args).status_code, 409)
+        self.db.rollback()
+        self.assertEqual(self.client.post(self.url+"/runs", json={**args, "budget_cny":"0.1",
+                                                               "confirm_cost":True}).status_code, 409)
+        self.db.rollback()
+        key = self.post("/runs", **args, confirm_cost=True, budget_cny="0.4")
+        self.assertTrue(process_one(self.actor.batch.id))
+        data = self.fetch("/runs/"+key)
+        self.assertEqual(data["status"], "completed", data["summary"])
+        self.assertEqual(len(requests), 4)
+        self.assertIn("使用短句", str(requests[0]))
+        self.assertEqual(data["summary"]["attempted"], 4)
+        self.assertEqual(data["summary"]["candidate_hits"], 2)
+        self.assertEqual(data["cases"][0]["judge"]["expression"], 2)
+        self.assertEqual(len(data["cases"][0]["samples"]), 2)
+        self.assertEqual(data["summary"]["input_tokens"], 400)
+        hold = self.db.scalar(select(ModelBudgetReservation).where(ModelBudgetReservation.run_id == "eval-"+key))
+        self.assertIsNotNone(hold.finalized_at)
+        self.assertAlmostEqual(float(hold.amount_cny), .00104)
+
+    def test_schedule_and_release(self):
+        from datetime import datetime, timedelta
+        from app.core.timezone import SHANGHAI
+        from app.services.eval_schedule import dispatch, next_slot
+        from app.db.models import EvalRun, EvalSchedule
+        dataset = self.post("/datasets", name="定时")
+        self.post("/schedule", dataset_id=dataset, enabled=True, revision=0, minute=480, weekday=0)
+        now = datetime(2026, 12, 28, 8, 0, tzinfo=SHANGHAI)
+        self.assertEqual(next_slot(now, 480, 0), now+timedelta(days=7))
+        row = self.db.get(EvalSchedule, self.actor.batch.id)
+        row.next_at = now
+        self.db.flush()
+        dispatch(self.db, now, self.actor.batch.id)
+        self.db.commit()
+        self.assertTrue(row.last_run)
+        run = self.db.get(EvalRun, row.last_run)
+        self.assertEqual(len(run.case_ids), 32)
+        self.assertEqual(run.snapshot["mode"], "mock")
+        dispatch(self.db, now, self.actor.batch.id)
+        self.assertEqual(self.db.scalar(select(func.count()).select_from(EvalRun).where(
+            EvalRun.batch_id == self.actor.batch.id)), 1)
+        self.post(f"/runs/{row.last_run}/cancel")
+        self.actor.account.active = False
+        self.db.flush()
+        dispatch(self.db, now+timedelta(days=7), self.actor.batch.id)
+        self.assertFalse(row.enabled)
+        self.actor.account.active = True
+        self.db.commit()
+        payload = dict(options={"knowledge_top_k":2,"reply_instructions":"测试"}, version=self.actor.batch.policy["version"])
+        trial = self.post("/release/trial", dataset_id=dataset, **payload)
+        result = self.client.post(self.url+"/release/check", json=payload).json()
+        self.assertEqual(result["run_id"], trial)
+        self.assertEqual(result["unsupported"], ["reply_instructions"])
+        self.assertNotEqual(self.actor.batch.policy.get("knowledge_top_k"), 2)
+
+    def test_redacted_regression(self):
+        import json
+        from app.api.demo import ingest_message
+        from app.schemas import IngestMessageRequest
+        from fastapi import Response
+        from app.db.models import AiRun
+        from app.core.config import Settings
+        self.enterContext(patch("app.services.agent_workflow.resolve_models",
+                                return_value=Settings(
+                                    _env_file=None, ai_mode="mock", embedding_mode="mock", reranker_mode="off")))
+        batch = self.actor.batch
+        response = ingest_message(batch.id, IngestMessageRequest(channel="web", channel_account="WEB-DEMO",
+                   source_message_id=str(uuid4()), external_contact_id="web-C01", content="请转人工 13800001111",
+                   received_at=batch.clock_now), Response(), self.actor, self.db)
+        run = self.db.get(AiRun, (batch.id, response["ai_run"]["run_id"]))
+        from app.services.eval_schedule import dispatch
+        from app.db.models import EvalSchedule
+        dataset = self.post("/datasets", name="回归")
+        self.post("/schedule", dataset_id=dataset, enabled=True, revision=0, minute=480,
+                  sample_limit=1, sample_category=run.route)
+        schedule = self.db.get(EvalSchedule, batch.id)
+        dispatch(self.db, schedule.next_at, batch.id)
+        self.db.commit()
+        self.post(f"/runs/{schedule.last_run}/cancel")
+        self.post("/issues/sample", category=run.route, limit=1)
+        issues = self.fetch("/issues")
+        self.assertNotIn("13800001111", str(issues))
+        issue = issues["items"][0]
+        case = json.loads(SAMPLE.read_text("utf8").splitlines()[0])
+        case["turns"][0] += " 请核对"
+        case["expected"]["required_points"] = ["应有但缺失的事实点"]
+        prefix = "/issues/"+issue["id"]
+        key = self.post(prefix+"/replay", synthetic_confirmed=True, annotation=json.dumps(case))
+        self.assertTrue(process_one(batch.id))
+        self.assertTrue(self.fetch("/issues")["items"][0]["reproduced"])
+        new = self.post(prefix+"/promote", dataset_id=dataset, replay_id=key)
+        self.assertEqual(self.fetch("/datasets/"+new)["total"], 49)
+        self.assertEqual(self.fetch("/datasets/"+dataset)["total"], 48)
+        self.assertNotIn("13800001111", str(self.fetch("/datasets/"+new)))
+
+    def test_memory_repeats(self):
+        dataset = self.post("/datasets", name="专项", builtin="memory")
+        key = self.post("/runs", dataset_id=dataset, scope="memory", experiment={"repeats":2})
+        for _ in range(4):
+            self.assertTrue(process_one(self.actor.batch.id))
+        data = self.fetch("/runs/"+key)
+        self.assertEqual(data["summary"]["samples"], 8)
+        self.assertEqual(data["summary"]["memory_passed"], 8, [r["failures"] for r in data["cases"]])
+        self.assertEqual(data["summary"]["attempted"], 0)
+        self.assertEqual(data["cases"][2]["turns"][1]["memory"]["inherited"], {})
+        key = self.post("/runs", dataset_id=dataset, scope="memory", experiment={"ttl":60})
+        for _ in range(4):
+            self.assertTrue(process_one(self.actor.batch.id))
+        comparison = self.fetch("/runs/"+key+"?compare="+data["id"])
+        self.assertEqual(comparison["cases"][2]["change"], "退化")
+
+    def test_unknown_cost_stops_repeats_and_keeps_hold(self):
+        import httpx
+        from app.services.deepseek import DeepSeekClient
+        from app.core.config import Settings
+        from app.db.models import ModelBudgetReservation
+        settings = Settings(_env_file=None, ai_mode="live", deepseek_api_key="offline-test",
+            deepseek_input_cny_per_million="2", deepseek_output_cny_per_million="3",
+            deepseek_message_budget_cny="0.1", deepseek_rolling_budget_cny="100")
+        self.enterContext(patch("app.services.eval_experiments.get_settings", return_value=settings))
+        def respond(request):
+            return httpx.Response(429)
+        self.enterContext(patch.object(DeepSeekClient, "__init__", lambda client, settings=None:
+            client.__dict__.update(settings=settings, transport=httpx.MockTransport(respond))))
+        dataset = self.post("/datasets", name="费用异常", jsonl=SAMPLE.read_text("utf8").splitlines()[0])
+        args = dict(dataset_id=dataset, scope="rag", action_id=str(uuid4()),
+                    experiment=dict(mode="live", model_id="chat", repeats=3, judge=True))
+        preview = self.client.post(self.url+"/runs/preview", json=args).json()
+        key = self.post("/runs", **args, preview_digest=preview["preview_digest"], confirm_cost=True, budget_cny="1")
+        self.assertTrue(process_one(self.actor.batch.id))
+        data = self.fetch("/runs/"+key)
+        self.assertEqual(data["status"], "failed")
+        self.assertTrue(data["summary"]["unknown_cost"])
+        self.assertEqual(data["summary"]["attempted"], 1)
+        hold = self.db.scalar(select(ModelBudgetReservation).where(ModelBudgetReservation.run_id == "eval-"+key))
+        self.assertAlmostEqual(float(hold.amount_cny), .6)

@@ -1,13 +1,13 @@
 # TexAgent API
 
-后端采用 FastAPI、SQLAlchemy、Alembic、PostgreSQL 和 pgvector。批次数据来自 `设计/样例/demo.json`，导入时验证 `synthetic=true`。当前 API 已启用服务端 Session 登录、HttpOnly Cookie、CSRF 校验和批次级数据权限。开发环境可使用本机快捷演示登录，生产环境应先初始化管理员账号。P3～P5 的 Mock 工作流、人工动作和审计接口已可用。
+后端采用 FastAPI、SQLAlchemy、Alembic、PostgreSQL 和 pgvector。批次数据来自 `samples/demo.json`，导入时验证 `synthetic=true`。当前 API 已启用服务端 Session 登录、HttpOnly Cookie、CSRF 校验和批次级数据权限。开发环境可使用本机快捷演示登录，生产环境应先初始化管理员账号。P3～P5 的 Mock 工作流、人工动作和审计接口已可用。
 
 ## 本地运行
 
 在项目根目录启动数据库：
 
 ```powershell
-docker compose up -d db
+docker compose up -d db redis
 ```
 
 在项目根目录执行，`uv` 将后端环境放在根目录的 `.venv`：
@@ -19,6 +19,8 @@ Set-Location backend
 uv run alembic upgrade head
 uv run uvicorn app.main:app --reload --host 127.0.0.1 --port 8010
 ```
+
+使用旧配置时，请将 DEMO_TEMPLATE_PATH 的默认样例路径更新为 `samples/demo.json`。
 
 默认 API 前缀为 `/api/v1`。`GET /api/v1/health/live` 检查进程状态，`GET /api/v1/health/ready` 检查数据库连接，`/docs` 提供开发环境接口文档。
 
@@ -59,9 +61,7 @@ DeepSeek Live 必须配置 `DEEPSEEK_MESSAGE_BUDGET_CNY`、`DEEPSEEK_ROLLING_BUD
 
 每轮理解、生成共用 `DEEPSEEK_TIMEOUT_SECONDS` 的剩余请求时间。网络临时错误、部分 5xx、空白或结构无效时，在时限内最多追加一次请求，可能产生额外费用。凭据、余额和限流错误直接转审核。每次尝试独立生成 call_id 并保存阶段、用量、单价和结果，重复用量按 call_id 去重。Trace 保留各次耗时与错误类别。
 
-费用单价使用 `.env` 或 `.env.example` 中的三个 `DEEPSEEK_*_CNY_PER_MILLION` 字段，单位为元/百万 token。配置固定为官方高峰价 2、0.04、8。缺少单价或 usage 会标记费用不完整。历史美元调用保持原值并从人民币合计排除。离线单元和集成测试使用模拟供应商响应。另有一条真实合成请求的结果见 [DeepSeek 接入与验收](../设计/12-DeepSeek接入与验收.md)。
-
-详细流程、错误码、费用计算、限制与验收方式见 [DeepSeek 接入与验收](../设计/12-DeepSeek接入与验收.md)。
+费用单价使用 `.env` 或 `.env.example` 中的三个 `DEEPSEEK_*_CNY_PER_MILLION` 字段，单位为元/百万 token。配置固定为官方高峰价 2、0.04、8。缺少单价或 usage 会标记费用不完整。历史美元调用保持原值并从人民币合计排除。离线单元和集成测试使用模拟供应商响应。
 
 ## 知识文件导入
 
@@ -69,7 +69,7 @@ DeepSeek Live 必须配置 `DEEPSEEK_MESSAGE_BUDGET_CNY`、`DEEPSEEK_ROLLING_BUD
 
 确认只生成内部草稿。管理层审核后选择内部或公开范围并发布。启用本地向量时会先检查每个切片的向量，失败返回 `INDEX_NOT_READY`，原发布版继续生效。公开导入片段命中后，原本会自动回复的流程转人工审核。
 
-原件保存在批次内的 PostgreSQL 中，预览接口不返回原件。PDF 仅读取文本层，扫描件需先完成 OCR。DOCX 未确认的增删修订、XLSX 公式及错误单元格会阻止导入。合并单元格、隐藏行列和 Word 内嵌图片会触发复核提示。详见[知识库设计](../设计/15-知识库实现设计.md)。
+原件保存在批次内的 PostgreSQL 中，预览接口不返回原件。PDF 仅读取文本层，扫描件需先完成 OCR。DOCX 未确认的增删修订、XLSX 公式及错误单元格会阻止导入。合并单元格、隐藏行列和 Word 内嵌图片会触发复核提示。
 
 ## 知识检索与 Top K
 
@@ -111,17 +111,37 @@ RERANKER_TIMEOUT_MS=3000
 
 工作流默认使用确定性 Mock 规则，可通过后端配置启用 DeepSeek。自动路线写入 Mock 外发消息，转人工会将会话标为待接管。首版云端生成草稿统一进入人工审核。正式发送、确认建单和分派需要客服权限，并写入 `audit_logs`。工单通过 `source_type` 区分模板历史工单和本轮客服确认创建的工单，运营统计只计算 `created`。Trace 为应用数据库中的简化节点记录。生产上线前还需完善限流、告警、SSE 和长耗时模型压力测试。
 
-当前已实现接口可在 `backend` 目录执行 `uv run python -m app.export_openapi` 导出到 `设计/openapi-implemented.json`。原 `设计/openapi.json` 保留为目标设计。
+当前已实现接口可在 `backend` 目录执行 `uv run python -m app.export_openapi` 导出到 `设计/openapi-implemented.json`。
 
-## 评测执行
+## 评测中台
+
+应用 Alembic 迁移至 0037 或更新版本，启动 FastAPI 与前端后用管理层账号进入「评测中台」。载入内置合成题集，选择校准快测、验证与回归或全部分组，预览策略后开始。选择历史记录可对比同版本题集、同范围的已完成任务。复测沿用原题集，使用页面所选策略，范围包括未通过或未执行项与全部回归题。只有完整验收通过后才可手动设基线。
+
+任务由 API 后台线程从 PostgreSQL 认领。单题使用合成业务模板，事务回滚，渠道为模拟发送。题集、实验配置、合成问答、结果和复核记录随工作区保存，暂不自动清理。禁止在题集或实验提示词中填写个人信息、凭据和生产会话原文。修改后端源码后请重启服务。
+
+### 模型、检索与记忆实验
+
+- 默认 Mock，每题可独立重复 1～5 次，单次任务最多 1200 轮。对比需同工作区、题集版本、范围、执行模式、模板与评分器。实验期间仅改一个参数更便于归因。汇总按题计，重复结果优先展示失败和异常，样本通过率和延迟另按全部重复计算。
+- 检索实验使用合成模板知识快照，支持关键词、本机 512 维向量和混合检索。选择 Top K、关键词阈值，对比进入检索候选的公开版本与最终草稿引用。分组表的检索命中按返回的版本核对，草稿引用按 KnowledgeCitation.draft_used 单列。「召回未采用」筛选包含候选命中但未全部用于草稿的题，不直接判定为事实错误。向量索引在单题事务内重建，重排序关闭，不使用云端向量接口。单轮耗时不含建批和索引准备。
+- 「载入记忆专项」使用 `samples/eval-memory.jsonl`。默认 30 分钟上下文，覆盖同款追问、替换色号、31 分钟后过期和裸色号。把有效期调到 60 分钟后与默认运行比较，可观察 M03 退化。自定义 turn_checks 支持 advance_minutes、memory_reason、inherited。
+- 真实模型须服务端启用 live、模型库中存在已启用的对话模型、价格及预算完整。预览确认后才会向所选供应商发送合成问题、提示词与相应公开依据。每轮按模型单轮上限预留，含重试。可选同模型裁判每题每次另预留一轮。与业务共用 30 天滚动预算，任务的计价、Token、回退和估算金额单独展示。费用未知、付费租约过期或执行状态不确定时停止并保留预留额。估算不替代账单。
+- 实验沿用真实业务路由，模型生成的草稿进入审核。用例应标注适合该模式的预期。规则跳过模型不计作模型成功，回退不通过。裁判仅辅助判断表达、完整性，按最近一次人工复核逐维统计一致率，不能改变安全判定。真实模型报告仅用于诊断。
+
+### 问题回流与发布检查
+
+- 管理层从工作区按人工审核、转人工、模型回退或执行失败采样。只保存来源运行编号及结构化分类，通过现有会话权限查看上下文。按意图推荐合成模板，人工改写与核对标注后单独复现。只有业务断言失败才可追加到选定题集生成新版本。选中新版本运行验证与回归，回到问题记录关联通过的复测。既有排期不会自动切换题集。
+- 每个工作区支持一个每日或每周排期，按 Asia/Shanghai 调度。默认关闭，启用后仅跑 Mock 验收。同步脱敏采样默认 0 条，最多 50 条。API 进程轮询，错过时段合并补跑一次，账号失效、成员关系撤销或工作区冻结会停用排期。
+- AI 配置修改后可在发布前选择题集运行 Mock 草稿验收。发布确认框展示与当前草稿摘要、策略版本匹配的建议，列出提示词等未覆盖项。检查仅作提示，不自动修改策略，也不阻止主管手动发布。
+
+## 命令行评测执行
 
 在启用快捷演示的本机开发实例上，确认 `AI_MODE=mock`，再运行合成评测集。执行器通过演示客服身份为每个用例创建独立评测批次。
 
 ```powershell
-uv run python -m app.services.eval_runner --eval-file ..\设计\样例\eval.jsonl --output ..\设计\样例\eval-report.json
+uv run python -m app.services.eval_runner --eval-file ..\samples\eval.jsonl --output ..\samples\eval-report.json
 ```
 
-执行器通过入站消息接口逐条运行样例，检查意图、路由、查询列表、实体、回复必备内容和禁止声明。需要跨轮状态或专用故障夹具的样例会标记为 `unsupported`，不会混入通过率。`purpose=evaluation` 批次不导入预置会话，避免人工接管状态污染评测。2026-12-26 最新 Mock 报告中 39 条可执行样例全部通过，另有 9 条因执行器不支持跨轮或专用夹具而标记为 `unsupported`。评测报告只反映当前 Mock 规则能力，不代表真实大模型效果。
+执行器通过入站消息接口逐条运行样例，检查意图、路由、查询列表、实体、回复必备内容和禁止声明。需要跨轮状态或专用故障夹具的样例会标记为 `unsupported`，不会混入通过率。`purpose=evaluation` 批次不导入预置会话，避免人工接管状态污染评测。评测报告只反映当前 Mock 规则能力，不代表真实大模型效果。
 
 ## P4 人工流程接口
 
@@ -133,7 +153,7 @@ uv run python -m app.services.eval_runner --eval-file ..\设计\样例\eval.json
 - `POST /api/v1/batches/{batch_id}/tickets/{ticket_id}:assign` 独立执行工单分派。
 - `POST /api/v1/batches/{batch_id}/tickets/{ticket_id}:transition` 推进接受、客户确认、解决和关闭等工单状态。
 
-接管、AI 辅助切换、回复发送、建单和分派都有独立 `action_id` 幂等记录，并写入 `audit_logs`。以上接口均需登录并通过业务授权，外发只写本地数据库，不会联系真实客户。详细验收见 `设计/10-P4人工流程与工单.md`。
+接管、AI 辅助切换、回复发送、建单和分派都有独立 `action_id` 幂等记录，并写入 `audit_logs`。以上接口均需登录并通过业务授权，外发只写本地数据库，不会联系真实客户。
 
 ## P7 身份认证和权限
 
@@ -150,3 +170,11 @@ uv run python -m app.services.accounts
 会话使用 HttpOnly Cookie，登录和快捷体验请求需要 `X-TexAgent: 1`，登录后的写请求同时需要 `X-TexAgent: 1` 和服务端签发的 `X-CSRF-Token`。登录失败五次会锁定账号五分钟。修改密码会撤销该账号的所有会话。用户停用、角色变更、知识发布和关键客服动作都会写入审计日志。
 
 权限按角色和资源归属共同判断。客服可处理共享队列中未接管的会话、本人接管的会话以及自己创建的工单。客服接管后会话归属到该客服，其他客服读取返回 404。质检、销售和生产计划只能读取和处理分派给自己的工单。管理层可查看授权批次的运营数据和 Trace，但不能代替客服确认发送或建单。成本字段只返回给有成本读取权限的管理层。
+
+## 知识索引任务
+
+使用异步索引时，在 backend 目录另开终端启动 Celery。没有 worker 时任务会保持排队状态。
+
+```powershell
+uv run celery -A app.celery_app:celery_app worker --queues knowledge --pool=threads --concurrency 4 --loglevel INFO
+```

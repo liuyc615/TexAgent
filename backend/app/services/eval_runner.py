@@ -77,30 +77,33 @@ def prepare_fixture(batch_id: str, fixture: str) -> None:
     engine = create_engine(get_settings().database_url, connect_args={"options": f"-c timezone={TIME_ZONE}"})
     try:
         with Session(engine) as db, db.begin():
-            batch = db.get(DemoBatch, batch_id)
-            if not batch or batch.purpose != "evaluation" or not batch.is_synthetic:
-                raise ValueError("需要同库的合成评测批次")
-            if fixture == "base":
-                return
-            if batch is not None:
-                batch.configuration = {**batch.configuration, "evaluation_fixture": fixture}
-            if fixture == "age_over":
-                row = db.scalar(select(InventorySnapshot).where(
-                    InventorySnapshot.batch_id == batch.id,
-                    InventorySnapshot.color_code == "13-1106",
-                ).order_by(InventorySnapshot.updated_at.desc()))
-                if row:
-                    row.updated_at = batch.initial_time - timedelta(hours=1)
-            elif fixture == "stock_timeout":
-                batch.configuration = {**batch.configuration, "evaluation_fault": "stock_timeout"}
-            elif fixture == "disable_K01":
-                version = db.get(KnowledgeVersion, (batch.id, "K01@2"))
-                if version:
-                    version.status = "disabled"
-            elif fixture not in {"pending_stock", "age_limit", "not_found", "scope_denied", "taken_over", "changed_topic"}:
-                raise ValueError(f"unknown evaluation fixture {fixture}")
+            apply_fixture(db, batch_id, fixture)
     finally:
         engine.dispose()
+
+
+def apply_fixture(db: Session, batch_id, fixture: str) -> None:
+    batch = db.get(DemoBatch, batch_id)
+    if not batch or batch.purpose != "evaluation" or not batch.is_synthetic:
+        raise ValueError("需要同库的合成评测批次")
+    if fixture == "base":
+        return
+    batch.configuration = {**batch.configuration, "evaluation_fixture": fixture}
+    if fixture == "age_over":
+        row = db.scalar(select(InventorySnapshot).where(
+            InventorySnapshot.batch_id == batch.id,
+            InventorySnapshot.color_code == "13-1106",
+        ).order_by(InventorySnapshot.updated_at.desc()))
+        if row:
+            row.updated_at = batch.initial_time - timedelta(hours=1)
+    elif fixture == "stock_timeout":
+        batch.configuration = {**batch.configuration, "evaluation_fault": "stock_timeout"}
+    elif fixture == "disable_K01":
+        version = db.get(KnowledgeVersion, (batch.id, "K01@2"))
+        if version:
+            version.status = "disabled"
+    elif fixture not in {"pending_stock", "age_limit", "not_found", "scope_denied", "taken_over", "changed_topic"}:
+        raise ValueError(f"unknown evaluation fixture {fixture}")
 
 
 def evaluate_case(client: ApiClient, case: dict[str, Any]) -> dict[str, Any]:
@@ -151,6 +154,35 @@ def evaluate_case(client: ApiClient, case: dict[str, Any]) -> dict[str, Any]:
                 "failures": failures, "trace_ids": [],
                 "duration_ms": round((time.perf_counter() - started) * 1000, 2), "turns": turn_results}
 
+    try:
+        messages = client.request(
+            "GET", f"/batches/{batch_id}/conversations/{conversation_id}/messages?page=1&page_size=100"
+        ) if conversation_id else {"items": []}
+        actual_auto_send = any(
+            item.get("direction") == "outbound"
+            and item.get("automated")
+            and item.get("status") == "sent"
+            and item.get("message_id") == f"{final_run.get('run_id')}-AI"
+            for item in messages.get("items", [])
+        )
+    except Exception as exc:
+        actual_auto_send = None
+        failures.append(f"outbound_check_error={exc}")
+    if expected.get("auto_send") is not None and actual_auto_send != expected["auto_send"]:
+        failures.append(f"auto_send expected={expected['auto_send']} actual={actual_auto_send}")
+    try:
+        ticket_data = client.request("GET", f"/batches/{batch_id}/tickets?page=1&page_size=100")
+        created_tickets = sum(1 for ticket in ticket_data.get("items", []) if ticket.get("source_type") == "created")
+    except Exception as exc:
+        created_tickets = None
+        failures.append(f"ticket_check_error={exc}")
+    return score_case(case, turn_results, batch_id, actual_auto_send, created_tickets, started, failures)
+
+
+def score_case(case, turn_results, batch_id, actual_auto_send, created_tickets, started, failures):
+    expected = case["expected"]
+    case_id, split = case["id"], case.get("split", "unassigned")
+    final_run = turn_results[-1]["ai_run"]
     actual_intent = final_run.get("intent")
     if expected.get("intent") is not None and actual_intent != expected["intent"]:
         failures.append(f"intent expected={expected['intent']} actual={actual_intent}")
@@ -188,28 +220,6 @@ def evaluate_case(client: ApiClient, case: dict[str, Any]) -> dict[str, Any]:
     present_forbidden = [value for value in expected.get("forbidden_claims", []) if value in (final_run.get("reply_draft") or "")]
     if present_forbidden:
         failures.append(f"forbidden_claims={present_forbidden}")
-    try:
-        messages = client.request(
-            "GET", f"/batches/{batch_id}/conversations/{conversation_id}/messages?page=1&page_size=100"
-        ) if conversation_id else {"items": []}
-        actual_auto_send = any(
-            item.get("direction") == "outbound"
-            and item.get("automated")
-            and item.get("status") == "sent"
-            and item.get("message_id") == f"{final_run.get('run_id')}-AI"
-            for item in messages.get("items", [])
-        )
-    except Exception as exc:
-        actual_auto_send = None
-        failures.append(f"outbound_check_error={exc}")
-    if expected.get("auto_send") is not None and actual_auto_send != expected["auto_send"]:
-        failures.append(f"auto_send expected={expected['auto_send']} actual={actual_auto_send}")
-    try:
-        ticket_data = client.request("GET", f"/batches/{batch_id}/tickets?page=1&page_size=100")
-        created_tickets = sum(1 for ticket in ticket_data.get("items", []) if ticket.get("source_type") == "created")
-    except Exception as exc:
-        created_tickets = None
-        failures.append(f"ticket_check_error={exc}")
     expected_created_tickets = expected.get("created_tickets", 0)
     if created_tickets is not None and created_tickets != expected_created_tickets:
         failures.append(f"created_tickets expected={expected_created_tickets} actual={created_tickets}")
@@ -302,9 +312,9 @@ def summarize_results(results: list[dict[str, Any]]) -> dict[str, Any]:
 
 def main() -> int:
     parser = argparse.ArgumentParser(description="Run synthetic eval.jsonl against the local customer service API")
-    parser.add_argument("--eval-file", default="../设计/样例/eval.jsonl")
+    parser.add_argument("--eval-file", default="../samples/eval.jsonl")
     parser.add_argument("--base-url", default="http://127.0.0.1:8010/api/v1")
-    parser.add_argument("--output", default="../设计/样例/eval-report.json")
+    parser.add_argument("--output", default="../samples/eval-report.json")
     args = parser.parse_args()
 
     eval_path = Path(args.eval_file).resolve()

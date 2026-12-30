@@ -22,8 +22,9 @@ from app.db.models import (
     TraceEvent,
 )
 from app.services.deepseek import compose as deepseek_compose
+from app.services.deepseek import plan_tasks as deepseek_plan_tasks
 from app.services.deepseek import understand as deepseek_understand
-from app.services.deepseek import IntentPrediction, PROMPT_VERSION, ReplyPrediction, summarize_calls
+from app.services.deepseek import AgentPlan, IntentPrediction, PROMPT_VERSION, ReplyPrediction, summarize_calls
 from app.services.knowledge_search import search
 from app.services.ai_options import model_settings
 from app.services import citations, specifications, conversation_memory as memory
@@ -40,6 +41,12 @@ class WorkflowState(TypedDict):
     route: str
     risk_level: str
     required_queries: list[str]
+    complexity: NotRequired[str]
+    plan_steps: NotRequired[list[dict[str, object]]]
+    plan_error: NotRequired[str | None]
+    plan_results: NotRequired[list[dict]]
+    stock_gate: NotRequired[dict | None]
+    order_bindings: NotRequired[list[str]]
     evidence_refs: list[str]
     staff_evidence_refs: list[str]
     evidence: list[dict[str, object]]
@@ -114,6 +121,33 @@ def _additional_intents(text: str, primary: str) -> list[str]:
 def _missing_slots(intent: str, entities: dict[str, str]) -> list[str]:
     required = {"stock": ("product_id", "color_code"), "spec": ("product_id",), "order": ("order_id",)}.get(intent, ())
     return [slot for slot in required if not entities.get(slot)]
+
+
+def _task_complexity(intent, secondary, queries, route):
+    if route in {"handoff", "human_only"} or {intent, *secondary} - {"stock", "order", "spec"}:
+        return "policy"
+    return "complex" if secondary or len(queries) > 1 else "simple"
+
+
+def _validate_plan(value: AgentPlan, allowed_tools: list[str]) -> tuple[list[dict[str, object]] | None, str | None]:
+    steps = value.steps
+    tools = [step.tool for step in steps]
+    if len(tools) != len(set(tools)) or set(tools) != set(allowed_tools):
+        return None, "PLAN_TOOL_SET_MISMATCH"
+    expected_intent = {"stock": "stock", "order": "order", "knowledge": "spec"}
+    for index, step in enumerate(steps):
+        if step.intent != expected_intent[step.tool]:
+            return None, "PLAN_TOOL_INTENT_MISMATCH"
+        if any(dep < 0 or dep >= index for dep in step.depends_on):
+            return None, "PLAN_DEPENDENCY_INVALID"
+        if len(step.depends_on) != len(set(step.depends_on)):
+            return None, "PLAN_DEPENDENCY_DUPLICATE"
+    return [step.model_dump() for step in steps], None
+
+
+def _reserved_by(calls: list[dict[str, object]]) -> Decimal:
+    return sum((Decimal(str(call["budget_reserved_cny"])) for call in calls
+                if call.get("budget_reserved_cny") is not None), Decimal(0))
 
 
 def _reply_validation_error(prediction: ReplyPrediction, state: WorkflowState, fallback: str) -> str | None:
@@ -229,11 +263,23 @@ def build_workflow(db: Session, *, force_mock: bool = False, runtime=None):
             intent = "other"
         calls = list(state.get("llm_calls", []))
         llm = None
+        intent_source = "rules"
+        model_skipped = None
         policy = _batch_policy(state["batch"])
         settings = model_settings(runtime or resolve_models(db, getattr(state["batch"], "id", None), get_settings()), policy)
         prompts = (getattr(state["batch"], "configuration", None) or {}).get("ai_instructions", {})
         deadline = started + settings.deepseek_timeout_seconds
-        if not force_mock and settings.ai_mode == "live" and settings.deepseek_enable_understanding:
+        if force_mock:
+            model_skipped = "MOCK_MODE"
+        elif settings.ai_mode != "live":
+            model_skipped = "MOCK_MODE"
+        elif not settings.deepseek_enable_understanding:
+            model_skipped = "DISABLED"
+        elif any(term in lowered for term in HANDOFF_TERMS):
+            model_skipped = "EXPLICIT_HANDOFF"
+        elif intent != "other":
+            model_skipped = "RULE_CONFIDENT"
+        else:
             llm = deepseek_understand(text, entities, deadline=deadline, settings=settings,
                                       instructions=prompts.get("intent_instructions", ""),
                                       retry=policy.get("retry_enabled", True),
@@ -253,6 +299,7 @@ def build_workflow(db: Session, *, force_mock: bool = False, runtime=None):
                         llm.status, llm.error_code = "rejected", "RULE_POLICY_PRIORITY"
                 else:
                     intent = candidate.intent
+                    intent_source = "model"
             calls.extend(llm.attempts())
         additional_intents = _additional_intents(text, intent)
         return {
@@ -262,7 +309,8 @@ def build_workflow(db: Session, *, force_mock: bool = False, runtime=None):
             "deadline": deadline, "llm_calls": calls,
             "trace_events": _append_trace(
                 state, "understand", started, {"message_id": state["message"].id},
-                {"intent": intent, "entities": entities, "model_call": llm.metadata() if llm else None,
+                {"intent": intent, "entities": entities, "intent_source": intent_source,
+                 "model_skipped": model_skipped, "model_call": llm.metadata() if llm else None,
                  "attempts": [{"attempt": c["attempt"], "error_code": c["error_code"],
                                "duration_ms": c["duration_ms"]} for c in llm.attempts()] if llm else [],
                  "context_reason": ref.get("reason"), "input_ids": ref.get("input_ids", []),
@@ -313,7 +361,10 @@ def build_workflow(db: Session, *, force_mock: bool = False, runtime=None):
                 queries = ["order"]
         elif intent == "other":
             route_name, risk = ("handoff", "high") if any(term in state["message"].content.casefold() for term in HANDOFF_TERMS) else ("review", "medium")
-        secondary_intents = [] if route_name in {"handoff", "human_only"} else state["additional_intents"]
+        secondary_intents = [] if route_name in {"handoff", "human_only"} else list(state["additional_intents"])
+        if (intent in {"stock", "spec"} and entities.get("order_id")
+                and "order" not in secondary_intents and route_name not in {"handoff", "human_only"}):
+            secondary_intents.append("order")
         for secondary in secondary_intents:
             if secondary == "stock" and entities.get("product_id") and entities.get("color_code"):
                 queries.append("stock")
@@ -324,29 +375,144 @@ def build_workflow(db: Session, *, force_mock: bool = False, runtime=None):
         if secondary_intents:
             queries = list(dict.fromkeys(queries))
             route_name, risk = "review", "high"
+        complexity = _task_complexity(intent, secondary_intents, queries, route_name)
+        bindings = []
+        if complexity == "complex" and entities.get("order_id") and "order" in queries:
+            for name, tool in (("stock", "stock"), ("spec", "knowledge")):
+                if name in [intent, *secondary_intents] and _missing_slots(name, entities):
+                    bindings.append(tool)
+                    if tool not in queries:
+                        queries.append(tool)
         return {
+            "additional_intents": secondary_intents, "order_bindings": bindings,
             "route": route_name,
             "risk_level": risk,
             "required_queries": queries,
+            "complexity": complexity,
             "trace_events": _append_trace(
                 state, "route", started, {"intent": intent},
                 {"route": route_name, "queries": queries, "risk_level": risk,
+                 "complexity": complexity,
                  "missing_slots": _missing_slots(intent, entities) if route_name == "clarify" else [],
-                 "additional_intents": state["additional_intents"]},
+                 "additional_intents": secondary_intents},
             ),
+        }
+
+    def plan(state: WorkflowState) -> dict:
+        started = time.perf_counter()
+        batch = state["batch"]
+        policy = _batch_policy(batch)
+        settings = model_settings(runtime or resolve_models(db, getattr(batch, "id", None), get_settings()), policy)
+        calls = list(state.get("llm_calls", []))
+        text = state["message"].content
+        intents = {state["intent"], *state["additional_intents"]}
+        tools = state["required_queries"]
+        bindings = state["order_bindings"]
+        mapping = {"stock": "stock", "order": "order", "knowledge": "spec"}
+        error = None
+        gate = None
+        steps = []
+        llm = None
+        # Single-task high-risk routes stay under the existing business policy.
+        if not intents <= set(mapping.values()):
+            error = "PLAN_POLICY_REVIEW"
+        elif any(i in intents and t not in bindings and _missing_slots(i, state["entities"])
+                 for t, i in mapping.items()):
+            error = "PLAN_MISSING_FIELDS"
+        elif "order" in intents and not state["conversation"].customer_id:
+            error = "PLAN_ORDER_SCOPE"
+        elif len(tools) < 2 or set(tools) - mapping.keys() or {mapping[t] for t in tools} != intents:
+            error = "PLAN_UNSUPPORTED"
+        elif calls and calls[-1]["status"] in {"fallback", "rejected"}:
+            error = "PLAN_UNCERTAIN_INTENT"
+        elif (len({pid for alias, pid in PRODUCT_ALIASES.items() if alias in text}
+                  | set(re.findall(r"JX-\d{3}", text.upper()))) > 1
+              or any(len(set(re.findall(pattern, text.upper()))) > 1 for pattern in
+                     (r"(?<![A-Z0-9-])\d{2}-\d{4}(?![A-Z0-9-])", r"TX-\d{8}-\d{3}"))):
+            error = "PLAN_AMBIGUOUS_ENTITY"
+        elif any(word in text for word in ("如果", "若", "超过", "达到", "否则", "才查", "至少", "以上",
+                                           "大于", "低于", "小于", "不足", "够", "不满", "多于", "少于")):
+            # Only apply a quantity condition to a single, clearly identified follow-up.
+            match = re.search(r"(?<![无没])(?:库存|现货)\s*(达到|超过|至少)\s*(\d{1,9}(?:\.\d{1,2})?)\s*米[，, ]*(?:再|才|就)", text)
+            if (match and not bindings and len(tools) == 2 and "stock" in tools and "否则" not in text
+                    and any(w in text[match.end():] for w in (SPEC_TERMS if "knowledge" in tools else ORDER_TERMS))
+                    and len(re.findall(r"\d+\s*米", text)) == 1):
+                gate = {"operator": "gt" if match[1] == "超过" else "ge", "meters": match[2]}
+            else:
+                error = "PLAN_UNSUPPORTED_CONDITION"
+        if not error:
+            ordered = sorted(tools, key=lambda t: t != "stock") if gate else tools
+            if bindings:
+                ordered = sorted(tools, key=lambda t: t != "order")
+            steps = [{"tool": t, "intent": mapping[t], "depends_on": [0] if (gate and i) or t in bindings else []}
+                     for i, t in enumerate(ordered)]
+            if not force_mock and settings.ai_mode == "live" and policy.get("planning_enabled", False):
+                limit = state.get("live_budget_remaining", settings.deepseek_message_budget_cny)
+                llm = deepseek_plan_tasks(
+                    text=text, intent=state["intent"], entities=state["entities"], allowed_tools=ordered,
+                    gate=gate, order_bindings=bindings,
+                    deadline=state["deadline"], settings=settings,
+                    budget_remaining=limit - _reserved_by(calls) if limit is not None else None,
+                    retry=policy.get("retry_enabled", True) and not any(c["attempt"] > 1 for c in calls),
+                )
+                if isinstance(llm.value, AgentPlan):
+                    steps, error = _validate_plan(llm.value, tools)
+                    if not error and gate and (steps[0]["tool"] != "stock" or steps[1]["depends_on"] != [0]):
+                        error = "PLAN_CONDITION_MISMATCH"
+                    if not error and bindings and (steps[0]["tool"] != "order" or any(
+                            0 not in s["depends_on"] for s in steps if s["tool"] in bindings)):
+                        error = "PLAN_DEPENDENCY_INVALID"
+                    if error:
+                        llm.status, llm.error_code = "rejected", error
+                else:
+                    error = llm.error_code or "PLAN_INVALID"
+                calls.extend(llm.attempts())
+        if error:
+            steps = []
+        return {
+            "plan_steps": steps, "plan_error": error, "stock_gate": gate,
+            "llm_calls": calls, "route": "review",
+            "trace_events": _append_trace(
+                state, "plan", started, {"queries": tools},
+                {"steps": steps, "source": "model" if llm else "rules",
+                 "condition": gate, "order_bindings": bindings, "reason_code": error,
+                 "model_call": llm.metadata() if llm else None,
+                 "attempts": [{k: c[k] for k in ("attempt", "error_code", "duration_ms")}
+                              for c in llm.attempts()] if llm else []},
+                status="degraded" if error else "succeeded", error_code=error),
         }
 
     def query_business_data(state: WorkflowState) -> dict:
         started = time.perf_counter()
         batch = state["batch"]
         message = state["message"]
-        entities = state["entities"]
+        entities = dict(state["entities"])
         evidence: list[dict[str, object]] = []
         references: list[str] = []
         staff_references: list[str] = []
         knowledge_trace = None
         spec_check = {}
-        for query_name in state["required_queries"]:
+        results = []
+        steps = state.get("plan_steps")
+        queries = [s["tool"] for s in steps] if steps else state["required_queries"]
+        for index, query_name in enumerate(queries):
+            if steps:
+                if any(results[dep]["status"] != "ok" for dep in steps[index]["depends_on"]):
+                    results.append({"tool": query_name, "status": "dependency_failed"})
+                    continue
+                if index and state.get("stock_gate"):
+                    gate = state["stock_gate"]
+                    amount = Decimal(evidence[0]["available_quantity"])
+                    limit = Decimal(gate["meters"])
+                    if amount < limit or (gate["operator"] == "gt" and amount == limit):
+                        results.append({"tool": query_name, "status": "condition_not_met"})
+                        continue
+            offset = len(evidence)
+            capture_call = query_name in {"stock", "knowledge", "order"} and "evaluation_calls" in db.info
+            if capture_call:
+                db.info["evaluation_calls"].append({
+                    "tool": query_name, "arguments": dict(entities), "status": "started",
+                })
             if query_name == "stock":
                 row = db.scalar(select(InventorySnapshot).where(
                     InventorySnapshot.batch_id == batch.id,
@@ -378,14 +544,17 @@ def build_workflow(db: Session, *, force_mock: bool = False, runtime=None):
                 search_query = f"{message.content} {intent_terms.get(state['intent'], '')}".strip()
                 search_started = time.perf_counter()
                 search_settings = model_settings(runtime or resolve_models(db, batch.id, get_settings()), _batch_policy(batch))
-                if force_mock:
+                if force_mock and not db.info.get("experiment_settings"):
                     search_settings = search_settings.model_copy(update={"embedding_mode": "mock", "reranker_mode": "off", "retrieval_mode": "keyword", "embedding_endpoint": ""})
                 found = search(db, batch, search_query, product_id, search_settings,
                                color_code=entities.get("color_code"))
                 knowledge_trace = found.trace()
+                if capture_call:
+                    db.info["evaluation_candidates"] = [c.ref.split("#")[0] for c in found.candidates]
+                    db.info["evaluation_degraded"] = bool(found.error)
                 knowledge_trace["search_ms"] = round((time.perf_counter() - search_started) * 1000, 2)
                 knowledge_trace["vector_requested"] = search_settings.embedding_mode == "local"
-                if state["intent"] == "spec" and product_id:
+                if (steps or state["intent"] == "spec") and product_id:
                     spec_check = specifications.assess(found, product_id, message.content)
                     knowledge_trace.update({k: spec_check[k] for k in (
                         "requested_fields", "missing_fields", "conflict_fields")})
@@ -426,22 +595,53 @@ def build_workflow(db: Session, *, force_mock: bool = False, runtime=None):
                     CustomerOrder.customer_id == conversation.customer_id,
                 )) if conversation.customer_id else None
                 if order:
+                    if state.get("order_bindings"):
+                        source = {"product_id": order.product_id, "color_code": order.color_code}
+                        if any(entities.get(k, v) != v for k, v in source.items()):
+                            evidence.append({"kind": "order", "status": "entity_conflict"})
+                            if capture_call:
+                                db.info["evaluation_calls"][-1]["status"] = "entity_conflict"
+                            results.append({"tool": "order", "status": "entity_conflict"})
+                            continue
+                        entities.update(source)
                     evidence.append({"kind": "order", "status": "ok", "order_id": order.id, "stage": order.stage, "estimated_date": order.estimated_date.isoformat() if order.estimated_date else None})
                     references.append(f"order:{order.id}")
                 else:
                     evidence.append({"kind": "order", "status": "unavailable"})
+            if capture_call:
+                db.info["evaluation_calls"][-1]["status"] = (
+                    evidence[offset]["status"] if len(evidence) > offset else "no_result"
+                )
+            if steps:
+                status = evidence[offset]["status"]
+                if query_name == "knowledge":
+                    status = "degraded" if knowledge_trace["degraded"] else spec_check.get("reason") or status
+                results.append({"tool": query_name, "status": status})
         return {
+            "plan_results": results, "entities": entities,
             "evidence": evidence, "spec_check": spec_check,
             "evidence_refs": references,
             "staff_evidence_refs": staff_references,
             "trace_events": _append_trace(
-                state, "query", started, {"queries": state["required_queries"]},
+                state, "query", started, {"queries": [r["tool"] for r in results
+                    if r["status"] not in {"dependency_failed", "condition_not_met"}] if steps else queries},
                 {"results": [{k: v for k, v in item.items() if k not in {"body", "approved"}} for item in evidence],
                  **({"knowledge": knowledge_trace} if knowledge_trace else {})},
                 status="degraded" if knowledge_trace and knowledge_trace["degraded"] else "succeeded",
                 error_code=knowledge_trace["error_code"] if knowledge_trace else None,
             ),
         }
+
+    def verify_plan(state: WorkflowState) -> dict:
+        started = time.perf_counter()
+        results = state["plan_results"]
+        error = None
+        if ([r["tool"] for r in results] != [s["tool"] for s in state["plan_steps"]]
+                or any(r["status"] not in {"ok", "condition_not_met"} for r in results)):
+            error = "PLAN_INCOMPLETE"
+        return {"plan_error": error, "route": "review", "trace_events": _append_trace(
+            state, "verify_plan", started, {}, {"step_results": results, "reason_code": error},
+            status="degraded" if error else "succeeded", error_code=error)}
 
     def risk_check(state: WorkflowState) -> dict:
         started = time.perf_counter()
@@ -501,7 +701,26 @@ def build_workflow(db: Session, *, force_mock: bool = False, runtime=None):
                 {"draft_created": True, "visibility": "internal_only", "auto_send": False},
             )}
         order_result = next((item for item in state["evidence"] if item["kind"] == "order" and item["status"] == "ok"), None)
-        if state["additional_intents"] and route_name == "review" and state["intent"] != "quality":
+        if state.get("complexity") == "complex":
+            reason = state.get("plan_error")
+            if reason:
+                reply = ("请补充相关的型号、色号或订单号，方便客服逐项核实。" if reason == "PLAN_MISSING_FIELDS"
+                         else "本次查询未能完整核实，需客服逐项确认后再回复。")
+            else:
+                parts = []
+                for item in state["evidence"]:
+                    if item["kind"] == "stock":
+                        parts.append(f"当前可用库存为 {item['available_quantity']} 米。")
+                    elif item["kind"] == "order":
+                        parts.append(f"订单当前进度为“{item['stage']}”。")
+                if state.get("spec_check"):
+                    parts.append(state["spec_check"]["reply"])
+                if any(r["status"] == "condition_not_met" for r in state["plan_results"]):
+                    parts.append("未满足库存条件，未继续后续查询。")
+                reply = "".join(parts) + "以上信息需客服复核。"
+                used_refs = [ref for ref in state["evidence_refs"] if ref.startswith(("inventory:", "order:"))
+                             or ref in state.get("spec_check", {}).get("by_ref", {})]
+        elif state["additional_intents"] and route_name == "review" and state["intent"] != "quality":
             if state["intent"] == "delivery" and "stock" in state["additional_intents"]:
                 reply = "库存结果需客服核对，交期承诺需人工确认，暂时无法保证明早到货。"
             else:
@@ -607,7 +826,9 @@ def build_workflow(db: Session, *, force_mock: bool = False, runtime=None):
         policy = _batch_policy(state["batch"])
         settings = model_settings(runtime or resolve_models(db, getattr(state["batch"], "id", None), get_settings()), policy)
         prompts = (getattr(state["batch"], "configuration", None) or {}).get("ai_instructions", {})
-        if calls and calls[-1].get("error_code") == "LOW_CONFIDENCE":
+        if state.get("complexity") == "complex":
+            route_name = "review"
+        elif calls and calls[-1].get("error_code") == "LOW_CONFIDENCE":
             reason = "LOW_CONFIDENCE"
             if route_name not in {"handoff", "human_only"}:
                 route_name = "review"
@@ -619,14 +840,13 @@ def build_workflow(db: Session, *, force_mock: bool = False, runtime=None):
             not force_mock
             and settings.ai_mode == "live"
             and policy.get("generation_enabled", True)
+            and state.get("complexity") != "complex"
             and state["intent"] not in {"stock", "greeting"}
             and route_name not in {"clarify", "handoff", "human_only"}
         ):
             llm = deepseek_compose(
                 deadline=state["deadline"],
-                budget_remaining=(state.get("live_budget_remaining", settings.deepseek_message_budget_cny) - sum(
-                    (Decimal(str(c["budget_reserved_cny"])) for c in calls
-                     if c.get("budget_reserved_cny") is not None), Decimal(0))
+                budget_remaining=(state.get("live_budget_remaining", settings.deepseek_message_budget_cny) - _reserved_by(calls)
                     if settings.deepseek_message_budget_cny is not None else None),
                 settings=settings, instructions=prompts.get("reply_instructions", ""),
                 retry=policy.get("retry_enabled", True) and not any(c["attempt"] > 1 for c in calls),
@@ -662,18 +882,26 @@ def build_workflow(db: Session, *, force_mock: bool = False, runtime=None):
         }
 
     def query_next(state: WorkflowState) -> str:
+        if state["complexity"] == "complex":
+            return "plan"
         return "query" if state["required_queries"] else "risk_check"
 
     graph = StateGraph(WorkflowState)
     graph.add_node("understand", understand)
     graph.add_node("route", route)
+    graph.add_node("plan", plan)
+    graph.add_node("verify_plan", verify_plan)
     graph.add_node("query", query_business_data)
     graph.add_node("risk_check", risk_check)
     graph.add_node("compose", compose)
     graph.add_edge(START, "understand")
     graph.add_edge("understand", "route")
-    graph.add_conditional_edges("route", query_next, {"query": "query", "risk_check": "risk_check"})
-    graph.add_edge("query", "risk_check")
+    graph.add_conditional_edges("route", query_next, ["plan", "query", "risk_check"])
+    graph.add_conditional_edges("plan", lambda s: "query" if s["plan_steps"] else "risk_check",
+                                ["query", "risk_check"])
+    graph.add_conditional_edges("query", lambda s: "verify_plan" if s.get("plan_steps") else "risk_check",
+                                ["verify_plan", "risk_check"])
+    graph.add_edge("verify_plan", "risk_check")
     graph.add_edge("risk_check", "compose")
     graph.add_edge("compose", END)
     return graph.compile()
@@ -715,13 +943,21 @@ def run_message(db: Session, batch: DemoBatch, message: Message, conversation: C
     else:
         run_id, trace_id = f"AR-{uuid4().hex[:16]}", f"TR-{uuid4().hex[:16]}"
     reservation_id = run_id if not claimed or claimed.attempt_count == 1 else f"{run_id}-{claimed.attempt_count}"
-    settings = resolve_models(db, batch.id, get_settings())
+    evaluation = getattr(batch, "purpose", None) == "evaluation" and db.info.get("offline_evaluation") is True
+    if evaluation:
+        settings = db.info.get("experiment_settings") or get_settings().model_copy(update={
+            "ai_mode": "mock", "embedding_mode": "mock", "reranker_mode": "off",
+            "retrieval_mode": "keyword", "embedding_endpoint": "",
+        })
+    else:
+        settings = resolve_models(db, batch.id, get_settings())
     live_budget = settings.deepseek_message_budget_cny
     budget_block_reason = None
     budget_reserved = Decimal(0)
     initial_policy = _batch_policy(batch)
-    if settings.ai_mode == "live" and (
+    if not evaluation and settings.ai_mode == "live" and (
         initial_policy.get("generation_enabled", True)
+        or initial_policy.get("planning_enabled", False)
         or initial_policy.get("understanding_enabled", settings.deepseek_enable_understanding)
     ):
         from app.services.model_budget import reserve
@@ -749,7 +985,11 @@ def run_message(db: Session, batch: DemoBatch, message: Message, conversation: C
         "live_budget_remaining": live_budget,
         "live_budget_block_reason": budget_block_reason,
     }
-    result = build_workflow(db, runtime=settings).invoke(state)
+    if evaluation and settings.ai_mode == "live" and not db.info.get("eval_prepaid"):
+        raise RuntimeError("evaluation budget not reserved")
+    graph = (build_workflow(db, force_mock=True, runtime=settings)
+             if evaluation and settings.ai_mode == "mock" else build_workflow(db, runtime=settings))
+    result = graph.invoke(state)
     if ref.get("reason") == "follow" and result["route"] == "auto":
         result.update(route="review", risk_level="medium")
         result["trace_events"].append({

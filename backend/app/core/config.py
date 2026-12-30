@@ -59,7 +59,7 @@ class Settings(BaseSettings):
     celery_result_backend: str = "redis://127.0.0.1:6379/1"
     knowledge_task_concurrency: int = Field(default=4, ge=1, le=32)
     database_url: str = "postgresql+psycopg://agent:agent_dev_only@localhost:5432/textile_agent"
-    demo_template_path: str = "设计/样例/demo.json"
+    demo_template_path: str = "samples/demo.json"
     embedding_mode: str = Field(default="mock", pattern="^(mock|local)$")
     embedding_model: str = "BAAI/bge-small-zh-v1.5"
     embedding_model_path: str | None = None

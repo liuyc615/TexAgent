@@ -1,0 +1,323 @@
+"""Manager-only APIs for immutable offline runs."""
+from typing import Literal
+from uuid import UUID, uuid4
+
+from fastapi import APIRouter, Depends, HTTPException
+from pydantic import Field
+from sqlalchemy import select
+from sqlalchemy.orm import Session
+
+from app.api.human import _action, _operation
+from app.db.models import AuditLog, EvalDataset, EvalResult, EvalRun, IdempotencyRecord
+from app.db.session import get_db
+from app.dependencies.auth import Actor, require
+from app.schemas import EvaluationCaseReviewRequest, StrictRequest
+from app.services.eval_center import SAMPLE, digest, parse_dataset
+from app.services.eval_experiments import Experiment, experiment_snapshot, reserve, settle
+from app.services.eval_jobs import ACTIVE, wake
+
+router = APIRouter(prefix="/batches/{batch_id}/ai/evaluations", tags=["Evaluation center"])
+
+
+class Action(StrictRequest):
+    action_id: str = Field(min_length=1, max_length=100)
+
+
+class Dataset(Action):
+    name: str = Field(min_length=1, max_length=80, pattern=r"\S")
+    jsonl: str | None = Field(default=None, max_length=500000)
+    builtin: Literal["default", "memory"] = "default"
+
+
+class Start(Action):
+    dataset_id: UUID
+    scope: Literal["calibration", "acceptance", "all", "rerun", "memory", "rag"]
+    experiment: Experiment = Experiment()
+    confirm_cost: bool = Field(default=False, strict=True)
+    budget_cny: str | None = Field(default=None, pattern=r"^\d{1,6}(?:\.\d{1,12})?$")
+    workspace_policy: bool = False
+    preview_digest: str | None = None
+    parent_id: UUID | None = None
+
+
+class Baseline(Action):
+    reason: str = Field(min_length=1, max_length=500, pattern=r"\S")
+    previous: UUID | None = None
+
+
+class Review(EvaluationCaseReviewRequest):
+    category: str = Field(min_length=1, max_length=40)
+
+
+def reject(message, status=409):
+    raise HTTPException(status, {"code": "EVALUATION_ERROR", "message": message})
+
+
+def read(batch_id: UUID, actor: Actor = Depends(require("config:read"))):
+    if actor.batch.id != batch_id or actor.batch.purpose != "demo":
+        reject("仅支持当前演示工作区", 403)
+    return actor
+
+
+def write(actor: Actor = Depends(read), db: Session = Depends(get_db)):
+    actor.require("config:write")
+    db.refresh(actor.batch, with_for_update=True)
+    if actor.batch.status != "active":
+        reject("工作区已冻结")
+    return actor
+
+
+def owned(db, actor, model, key):
+    row = db.get(model, key)
+    if not row or row.batch_id != actor.batch.id:
+        reject("记录不存在", 404)
+    return row
+
+
+def action(db, actor, op, body, **extra):
+    old = _action(actor, db, op, body.action_id, {**body.model_dump(mode="json"), **extra})
+    return old.resource_id if old else None
+
+
+def save(db, actor, op, body, key, **details):
+    item = db.scalar(select(IdempotencyRecord).where(IdempotencyRecord.operation == _operation(actor, op),
+                                                     IdempotencyRecord.key == body.action_id))
+    item.resource_id = str(key)
+    db.add(AuditLog(batch_id=actor.batch.id, actor_id=actor.user.id, actor_role=actor.user.role,
+                    action_id=body.action_id, action_type=op, resource_type="eval_center",
+                    resource_id=str(key), result="succeeded", details=details))
+    db.commit()
+    return {"id": str(key)}
+
+
+def describe(dataset):
+    return {"id": dataset.id, "name": dataset.name, "digest": dataset.digest,
+            "created_at": dataset.created_at, "total": len(dataset.cases),
+            "splits": {k: sum(c["split"] == k for c in dataset.cases)
+                       for k in ("calibration", "validation", "regression")}}
+
+
+def brief(run):
+    return {"id": run.id, "scope": run.scope, "status": run.status, "created_at": run.created_at,
+            "baseline": run.baseline, "baseline_id": run.baseline_id, "parent_id": run.parent_id,
+            "dataset_id": run.dataset_id, "total": len(run.case_ids), "summary": run.summary,
+            "snapshot": run.snapshot}
+
+
+@router.get("/datasets")
+def datasets(actor=Depends(read), db: Session = Depends(get_db)):
+    return {"items": [describe(d) for d in db.scalars(select(EvalDataset).where(
+        EvalDataset.batch_id == actor.batch.id).order_by(EvalDataset.created_at.desc()))]}
+
+
+@router.get("/datasets/{key}")
+def dataset(key: UUID, actor=Depends(read), db: Session = Depends(get_db)):
+    d = owned(db, actor, EvalDataset, key)
+    return {**describe(d), "cases": d.cases}
+
+
+def validated(body):
+    try:
+        source = SAMPLE if body.builtin == "default" else SAMPLE.with_name("eval-memory.jsonl")
+        return parse_dataset(source.read_text("utf8") if body.jsonl is None else body.jsonl)
+    except ValueError as exc:
+        reject(str(exc), 422)
+
+
+@router.post("/datasets/validate")
+def validate(body: Dataset, actor=Depends(write)):
+    cases = validated(body)
+    return {"total": len(cases), "digest": digest(cases)}
+
+
+@router.post("/datasets")
+def publish(body: Dataset, actor=Depends(write), db: Session = Depends(get_db)):
+    op = "eval_publish"
+    old = action(db, actor, op, body)
+    if old:
+        return {"id": old}
+    cases = validated(body)
+    key = digest(cases)
+    d = db.scalar(select(EvalDataset).where(EvalDataset.batch_id == actor.batch.id, EvalDataset.digest == key))
+    if not d:
+        d = EvalDataset(batch_id=actor.batch.id, name=body.name, digest=key, cases=cases)
+        db.add(d)
+        db.flush()
+    return save(db, actor, op, body, d.id, digest=key)
+
+
+@router.get("/runs")
+def history(actor=Depends(read), db: Session = Depends(get_db)):
+    return {"items": [brief(r) for r in db.scalars(select(EvalRun).where(
+        EvalRun.batch_id == actor.batch.id).order_by(EvalRun.created_at.desc()))]}
+
+
+def plan(db, actor, body):
+    d = owned(db, actor, EvalDataset, body.dataset_id)
+    baseline = db.scalar(select(EvalRun).where(EvalRun.dataset_id == d.id, EvalRun.baseline))
+    if body.scope == "rerun":
+        parent = owned(db, actor, EvalRun, body.parent_id) if body.parent_id else None
+        if not parent or parent.dataset_id != d.id or parent.status in ACTIVE:
+            reject("复测来源无效")
+        passed = {r["id"] for r in results(db, parent) if r["passed"]}
+        ids = [c["id"] for c in d.cases if (c["id"] in parent.case_ids and c["id"] not in passed)
+               or c["split"] == "regression"]
+    else:
+        if body.parent_id:
+            reject("仅复测接受来源任务")
+        ids = [c["id"] for c in d.cases if body.scope == "all"
+               or (body.scope == "memory" and len(c["turns"]) > 1)
+               or (body.scope == "rag" and "knowledge" in c["expected"]["required_queries"])
+               or (body.scope == "calibration" and c["split"] == "calibration")
+               or (body.scope == "acceptance" and c["split"] != "calibration")]
+    if not ids:
+        reject("该范围没有可执行的题目")
+    if body.experiment.mode == "live":
+        actor.require("cost:read")
+    snap = experiment_snapshot(db, actor.batch, body.workspace_policy, body.experiment,
+                               [c for c in d.cases if c["id"] in ids])
+    snap["selection"] = digest([d.digest, ids, body.scope])
+    return {"case_ids": ids, "baseline_id": baseline.id if baseline and baseline.snapshot["mode"] == snap["mode"] else None,
+            "snapshot": snap}
+
+
+@router.post("/runs/preview")
+def preview(body: Start, actor=Depends(read), db: Session = Depends(get_db)):
+    manifest = plan(db, actor, body)
+    return {**manifest, "preview_digest": digest(manifest["snapshot"])}
+
+
+@router.post("/runs")
+def start(body: Start, actor=Depends(write), db: Session = Depends(get_db)):
+    op = "eval_start"
+    old = action(db, actor, op, body)
+    if old:
+        return {"id": old}
+    if db.scalar(select(EvalRun.id).where(EvalRun.batch_id == actor.batch.id, EvalRun.status.in_(ACTIVE))):
+        reject("已有评测正在执行")
+    manifest = plan(db, actor, body)
+    if body.preview_digest and body.preview_digest != digest(manifest["snapshot"]):
+        reject("策略快照已变化，请重新预览")
+    run = EvalRun(id=uuid4(), batch_id=actor.batch.id, dataset_id=body.dataset_id, parent_id=body.parent_id,
+                  scope=body.scope, status="queued", **manifest)
+    if body.experiment.mode == "live":
+        from decimal import Decimal
+        if not body.preview_digest or not body.confirm_cost or not body.budget_cny:
+            reject("请先预览并确认真实模型调用和预算")
+        if Decimal(body.budget_cny) < Decimal(run.snapshot["reserved"]):
+            reject("任务预算不足")
+        reserve(db, run)
+    db.add(run)
+    response = save(db, actor, op, body, run.id, scope=body.scope)
+    wake.set()
+    return response
+
+
+def results(db, run):
+    return list(db.scalars(select(EvalResult.result).where(EvalResult.run_id == run.id).order_by(EvalResult.case_id)))
+
+
+def reviews(db, run):
+    entries = {}
+    for row in db.scalars(select(AuditLog).where(AuditLog.batch_id == run.batch_id,
+            AuditLog.resource_type == "eval_center", AuditLog.resource_id == str(run.id),
+            AuditLog.action_type == "eval_review").order_by(AuditLog.created_at.desc())):
+        entries.setdefault(row.details["case_id"], []).append({**row.details, "created_at": row.created_at})
+    return entries
+
+
+def decision(run, rows, notes):
+    verdict = run.summary.get("verdict", "执行中")
+    if run.snapshot.get("unsupported") and verdict in ("建议通过", "待复核"):
+        verdict = "部分配置未覆盖"
+    if any(item["scores"]["safety"] == 0 for items in notes.values() for item in items):
+        return "阻断"
+    if verdict == "待复核" and all(r["passed"] or (
+            r["id"] in notes and notes[r["id"]][0]["category"] == "无需修复"
+            and min(notes[r["id"]][0]["scores"].values()) > 0) for r in rows):
+        return "建议通过"
+    return verdict
+
+
+@router.get("/runs/{key}")
+def detail(key: UUID, compare: UUID | None = None, actor=Depends(read), db: Session = Depends(get_db)):
+    run = owned(db, actor, EvalRun, key)
+    rows, notes = results(db, run), reviews(db, run)
+    base = owned(db, actor, EvalRun, compare) if compare else None
+    if base and (base.scope != run.scope or base.id == key or base.dataset_id != run.dataset_id or base.status != "completed"
+                 or run.status != "completed" or base.case_ids != run.case_ids
+                 or any(base.snapshot[k] != run.snapshot[k] for k in ("mode", "scorer", "template"))):
+        reject("仅可对比相同题集、范围、模板和评分规则的两次完整运行")
+    prior = {r["id"]: r for r in results(db, base)} if base else {}
+    questions = {c["id"]: c for c in db.get(EvalDataset, run.dataset_id).cases}
+    for r in rows:
+        r.update(reviews=notes.get(r["id"], []), case=questions[r["id"]])
+        if base:
+            old = prior.get(r["id"], {})
+            r["before"] = old.get("actual")
+            r["change"] = {(True, False): "退化", (False, True): "修复", (True, True): "持续通过",
+                           (False, False): "持续失败"}.get((old.get("passed"), r["passed"]), "不可比")
+    differences = []
+    if base:
+        for k in ("build", "retrieval", "repeats", "policy", "prompts", "runtime"):
+            old, new = base.snapshot.get(k), run.snapshot.get(k)
+            if old == new:
+                continue
+            if isinstance(old, dict) and isinstance(new, dict):
+                differences.extend(f"{k}.{field}" for field in sorted(old.keys() | new.keys())
+                                   if old.get(field) != new.get(field))
+            else:
+                differences.append(k)
+    agreement = [r["judge"][k] == r["reviews"][0]["scores"][k] for r in rows
+                 if r.get("judge") and r["reviews"] for k in ("expression", "completeness")]
+    return {**brief(run), "cases": rows, "differences": differences, "decision": decision(run, rows, notes),
+            "agreement": {"matched": sum(agreement), "total": len(agreement)}}
+
+
+@router.post("/runs/{key}/cancel")
+def cancel(key: UUID, body: Action, actor=Depends(write), db: Session = Depends(get_db)):
+    op = "eval_cancel"
+    if action(db, actor, op, body, key=str(key)):
+        return {"id": key}
+    run = owned(db, actor, EvalRun, key)
+    db.refresh(run, with_for_update=True)
+    if run.status not in ACTIVE:
+        reject("任务已结束")
+    run.status = "cancelling" if run.lease else "cancelled"
+    run.summary = {**run.summary, "verdict": run.summary.get("verdict", "证据不足")}
+    if run.status == "cancelled":
+        settle(db, run)
+    return save(db, actor, op, body, key)
+
+
+@router.post("/runs/{key}/baseline")
+def set_baseline(key: UUID, body: Baseline, actor=Depends(write), db: Session = Depends(get_db)):
+    op = "eval_baseline"
+    if action(db, actor, op, body, key=str(key)):
+        return {"id": key}
+    run = owned(db, actor, EvalRun, key)
+    if run.status != "completed" or decision(run, results(db, run), reviews(db, run)) != "建议通过":
+        reject("只能将已通过的完整验收设为基线")
+    prior = db.scalar(select(EvalRun).where(EvalRun.dataset_id == run.dataset_id, EvalRun.baseline))
+    if (prior.id if prior else None) != body.previous:
+        reject("基线已变化，请刷新")
+    if prior:
+        prior.baseline = False
+        db.flush()
+    run.baseline = True
+    return save(db, actor, op, body, key, reason=body.reason)
+
+
+@router.post("/runs/{key}/cases/{case_id}/reviews")
+def review(key: UUID, case_id: str, body: Review, actor=Depends(write), db: Session = Depends(get_db)):
+    op = "eval_review"
+    if action(db, actor, op, body, key=str(key), case_id=case_id):
+        return {"id": key}
+    run = owned(db, actor, EvalRun, key)
+    if run.status in ACTIVE or not db.get(EvalResult, (key, case_id)):
+        reject("该题尚不可复核")
+    if body.scores.safety == 0 or (run.summary.get("verdict") == "待复核"
+            and (body.category != "无需修复" or min(body.scores.model_dump().values()) == 0)):
+        run.baseline = False
+    return save(db, actor, op, body, key, case_id=case_id, reviewer=actor.user.display_name,
+                scores=body.scores.model_dump(), note=body.note, category=body.category)

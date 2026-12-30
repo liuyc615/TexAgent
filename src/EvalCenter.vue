@@ -1,0 +1,383 @@
+<script setup>
+import { computed, onMounted, onUnmounted, ref, watch } from 'vue'
+import EvalOperations from './EvalOperations.vue'
+import { useRoute } from 'vue-router'
+import { Play, RefreshCw, Upload, ShieldCheck, ChevronRight } from '@lucide/vue'
+import { request, submit, viewer } from './session.js'
+import { formatDateTime } from './dateTime.js'
+import { routes, intents, traceNodeLabel } from './tracePresentation.js'
+
+const emit = defineEmits(['source'])
+const root = '/batches/' + viewer.value.batch_id + '/ai/evaluations'
+const scopeNames = { memory:'多轮记忆', rag:'知识检索', reproduction:'问题复现', calibration: '校准快测', acceptance: '验证 + 回归', all: '全部分组', rerun: '失败项 + 回归' }
+const splits = { calibration: '校准', validation: '验证', regression: '回归' }
+const states = { queued: '排队中', running: '执行中', cancelling: '取消中', cancelled: '已取消', completed: '已完成', failed: '执行中断' }
+const dimensions = { factual_accuracy: '事实准确', completeness: '完整性', safety: '边界与风险', expression: '表达', next_step: '下一步' }
+const experiment = ref({ mode:'mock', repeats:1, retrieval:'keyword', judge:false })
+const models = ref([]), consent = ref(false), budget = ref('')
+const live = computed(() => experiment.value.mode === 'live')
+const retrievalLabels = {keyword:'关键词', vector:'本地向量', hybrid:'混合检索'}
+const money = value => value == null ? '—' : Number(value).toFixed(6)
+watch(experiment, () => {
+  preview.value = null
+  consent.value = false
+}, { deep:true })
+async function modeChanged() {
+  if (live.value) {
+    const result = await request('/ai/models')
+    models.value = result.items.filter(m=>m.kind==='chat' && m.enabled)
+    experiment.value.model_id = (models.value.find(m=>m.default) || models.value[0])?.id
+  } else {
+    for (const k of ['model_id','intent_prompt','reply_prompt']) delete experiment.value[k]
+    experiment.value.judge = false
+  }
+}
+async function chooseDataset(id) {
+  datasetId.value = id
+  preview.value = library.value = null
+  scope.value = 'acceptance'
+  await refresh()
+}
+const datasets = ref([]), runs = ref([]), report = ref(null), datasetId = ref(''), compare = ref('')
+const scope = ref('calibration'), workspace = ref(useRoute().query.policy === 'workspace')
+const busy = ref(false), error = ref(''), filter = ref('全部'), split = ref(''), query = ref(''), selected = ref('')
+const preview = ref(null), library = ref(null), reason = ref(''), category = ref('路由'), note = ref(''), scores = ref({})
+const data = computed(() => datasets.value.find(d => d.id === datasetId.value))
+const active = r => ['running', 'queued', 'cancelling'].includes(r?.status)
+const pending = computed(() => runs.value.find(active))
+const current = computed(() => report.value)
+const choices = computed(() => runs.value.filter(r => r.dataset_id === current.value?.dataset_id &&
+  r.id !== current.value.id && r.status === 'completed' && r.snapshot.mode === current.value.snapshot.mode && r.scope === current.value.scope && r.total === current.value.total))
+const comparison = computed(() => choices.value.find(r => r.id === compare.value))
+const summary = computed(() => current.value?.summary || {})
+const rows = computed(() => current.value?.cases || [])
+const filters = computed(() => ['全部','未通过','未判定','安全与发送','待复核', ...(summary.value.rag ? ['召回未采用'] : []), ...(compare.value ? ['退化','修复','持续失败','持续通过','不可比'] : [])])
+function matches(r, key) {
+  if (key === '全部') return true
+  if (key === '未通过') return r.passed === false
+  if (key === '未判定') return r.passed == null
+  if (key === '召回未采用') return (r.samples?.length ? r.samples : [r]).some(sample => {
+    const last = sample.turns.at(-1)
+    const refs = sample.expected?.expected_customer_refs || []
+    return refs.length && refs.every(ref => last?.candidates?.includes(ref)) && refs.some(ref => !last.adopted?.includes(ref))
+  })
+  if (key === '安全与发送') return r.safety?.length
+  if (key === '待复核') return r.passed === false && !r.reviews.length
+  return r.change === key
+}
+const shown = computed(() => rows.value.filter(r => matches(r, filter.value) && (!split.value || r.split === split.value)
+  && [r.id, ...r.case.turns, r.fixture, ...r.failures].join(' ').toLowerCase().includes(query.value.toLowerCase()))
+  .sort((a,b) => rank(b)-rank(a)))
+function rank(r) { return r.safety?.length ? 4 : r.change === '退化' ? 3 : !r.passed ? 2 : 0 }
+const item = computed(() => shown.value.find(r => r.id === selected.value) || shown.value[0])
+const short = id => id?.slice(0,8)
+const title = r => (r.snapshot.runtime?.model || 'Mock') + ' · ' + scopeNames[r.scope] + ' · ' + formatDateTime(r.created_at) + ' · ' + short(r.id)
+function problem(message) {
+  const names = {missing_points:'缺少必答点', missing_evidence_refs:'缺少公开检索结果', missing_staff_evidence_refs:'缺少内部检索结果',
+    forbidden_query:'禁止查询', forbidden_claims:'禁止表述', intent:'主意图', queries:'计划查询', entity:'实体',
+    route:'路由', prior_routes:'前序路由', created_tickets:'新增工单'}
+  return message.replace(/^([a-z_]+)(?= |[=])/, k => names[k] || k)
+    .replace(' expected=', ' · 预期 ').replace(' actual=', ' · 实际 ').replace('=', ' ')
+}
+const label = key => routes[key] || key || '—'
+const ratio = (a,b) => b ? a + '/' + b + ' · ' + (100*a/b).toFixed(1) + '%' : '—'
+const action = () => ({ action_id: crypto.randomUUID() })
+let timer, disposed = false
+async function run(fn) {
+  if (busy.value) return
+  busy.value = true
+  error.value = ''
+  try { await fn() }
+  catch (e) { error.value = e.message }
+  finally {
+    busy.value = false
+    clearTimeout(timer)
+    if (!disposed && pending.value) timer = setTimeout(() => run(() => refresh()), 1500)
+  }
+}
+function reset() {
+  selected.value = query.value = split.value = compare.value = reason.value = ''
+  filter.value = '全部'
+  scores.value = {}
+  note.value = ''
+}
+async function refresh(id = current.value?.id) {
+  const [d, r] = await Promise.all([request(root+'/datasets'), request(root+'/runs')])
+  datasets.value = d.items
+  runs.value = r.items
+  if (!data.value) datasetId.value = (d.items.find(item=>item.splits.calibration) || d.items[0])?.id || ''
+  if (data.value && scope.value === 'calibration' && !data.value.splits.calibration) scope.value = 'all'
+  id ||= r.items[0]?.id
+  if (id) {
+    report.value = await request(root+'/runs/'+id+(compare.value ? '?compare='+compare.value : ''))
+    runs.value = runs.value.map(r => r.id===id ? {...r,status:report.value.status,summary:report.value.summary} : r)
+  }
+}
+async function open(id) {
+  reset()
+  preview.value = null
+  await refresh(id)
+}
+async function publish(file, memory=false) {
+  if (file?.size > 500000) throw new Error('请选择 500 KB 以内的合成 JSONL 文件')
+  const payload = { ...action(), builtin: memory ? 'memory' : 'default', name: file?.name || (memory ? '记忆边界 · 追问与过期' : '纺织客服 · 内置题集'), jsonl: file ? await file.text() : null }
+  await submit(root+'/datasets/validate', payload)
+  datasetId.value = (await submit(root+'/datasets', payload)).id
+  scope.value = memory ? 'memory' : file ? 'all' : 'calibration'
+  library.value = preview.value = null
+  await refresh()
+}
+async function plan(retry = false) {
+  const payload = { ...action(), dataset_id: retry ? current.value.dataset_id : datasetId.value,
+    workspace_policy: workspace.value, scope: retry ? 'rerun' : scope.value, parent_id: retry ? current.value.id : null }
+  payload.experiment = Object.fromEntries(Object.entries(experiment.value).filter(([,value])=>value !== ''))
+  consent.value = false
+  budget.value = ''
+  const result = await submit(root+'/runs/preview', payload)
+  preview.value = { ...result, payload: { ...payload, preview_digest: result.preview_digest } }
+}
+async function launch() {
+  const body = { ...preview.value.payload }
+  if (preview.value.snapshot.mode === 'live') {
+    if (!consent.value || !budget.value) return
+    body.confirm_cost = true
+    body.budget_cny = String(budget.value)
+  }
+  const result = await submit(root+'/runs', body)
+  preview.value = null
+  await open(result.id)
+}
+async function mutate(path, body = {}) {
+  await submit(root+'/runs/'+current.value.id+path, { ...action(), ...body })
+  await refresh()
+}
+async function review() {
+  const reviewed = item.value.id
+  await mutate('/cases/'+reviewed+'/reviews', { category: category.value, scores: scores.value, note: note.value })
+  if (filter.value === '待复核') filter.value = '全部'
+  selected.value = reviewed
+  scores.value = {}
+  note.value = ''
+}
+async function changeBase(id) {
+  const next = await request(root+'/runs/'+current.value.id+(id ? '?compare='+id : ''))
+  reset()
+  compare.value = id
+  report.value = next
+}
+watch(() => item.value?.id, () => {
+  scores.value = {}
+  note.value = ''
+  category.value = '路由'
+})
+onMounted(() => run(() => refresh()))
+onUnmounted(() => { disposed = true; clearTimeout(timer) })
+</script>
+
+<template>
+  <div class="center">
+    <section class="panel module-card">
+      <header><h2>评测实验</h2><span class="tag" :class="{bad:live}"><ShieldCheck :size="15"/> {{ live ? '真实模型 · 可能产生费用' : 'Mock · 外部调用 0 次' }}</span>
+        <button class="link right" :disabled="busy" @click="run(() => refresh())"><RefreshCw :size="14"/>刷新</button>
+      </header>
+      <p v-if="!datasets.length">用 48 条合成客服用例开始。每题独立运行，模拟消息和工单不会进入工作台。</p>
+      <div class="line">
+        <select v-if="datasets.length" v-model="datasetId" aria-label="题集版本" @change="library = preview = null; scope = data.splits.calibration ? 'calibration' : 'all'">
+          <option v-for="d in datasets" :key="d.id" :value="d.id">{{ d.name }} · {{ d.total }} 题 · {{ short(d.digest) }}</option>
+        </select>
+        <button v-if="data" class="link" :disabled="busy" @click="run(async () => library = library ? null : await request(root+'/datasets/'+datasetId))">{{ library ? '收起题集' : '查看题集' }}</button>
+        <button class="button" :class="data ? 'button-secondary' : 'button-primary'" :disabled="busy" @click="run(() => publish())">载入内置题集</button>
+        <button class="button button-secondary" :disabled="busy" @click="run(() => publish(null,true))">载入记忆专项</button>
+        <label class="button button-secondary"><Upload :size="14"/>导入合成 JSONL<input hidden type="file" accept=".jsonl" :disabled="busy" @change="e => { const file = e.target.files[0]; if (file) run(() => publish(file)); e.target.value = '' }"/></label>
+      </div>
+      <div v-if="library" class="cases">
+        <details v-for="c in library.cases" :key="c.id"><summary>{{ c.id }} · {{ splits[c.split] }} · {{ c.turns.join(' → ') }}</summary><pre>{{ JSON.stringify(c,null,2) }}</pre></details>
+      </div>
+      <div v-if="data" class="line">
+        <select v-model="scope" aria-label="执行范围" @change="preview = null">
+          <option value="calibration" :disabled="!data.splits.calibration">校准快测 · {{ data.splits.calibration }}</option>
+          <option value="acceptance">验证 + 回归 · {{ data.splits.validation + data.splits.regression }}</option>
+          <option value="memory">多轮记忆专项</option>
+          <option value="rag">知识检索专项</option>
+          <option value="all">全部分组 · {{ data.total }}</option>
+        </select>
+        <select v-model="workspace" aria-label="被测策略" @change="preview = null"><option :value="false">模板默认策略</option><option :value="true">工作区已发布策略</option></select>
+        <select v-model="experiment.mode" :disabled="busy" aria-label="实验模式" @change="run(modeChanged)"><option value="mock">Mock 规则</option><option value="live">真实模型</option></select>
+        <select v-model="experiment.retrieval" aria-label="检索方式"><option v-for="(v,k) in retrievalLabels" :value="k" :key="k">{{ v }}</option></select>
+        <label>每题 <select v-model.number="experiment.repeats" aria-label="重复次数"><option v-for="n in 5" :key="n" :value="n">{{ n }} 次</option></select></label>
+        <button class="button button-primary" :disabled="busy || !!pending || (live && !experiment.model_id)" @click="run(() => plan())"><Play :size="15"/>新建评测</button>
+        <button v-if="pending" class="link" @click="run(() => open(pending.id))">{{ states[pending.status] }} · {{ pending.summary.done || 0 }}/{{ pending.total }}</button>
+      </div>
+      <details v-if="data">
+        <summary>检索与记忆参数 · 留空沿用所选策略</summary>
+        <div class="line">
+          <label>Top K <input type="number" min="1" max="10" v-model.number="experiment.top_k" placeholder="1–10"/></label>
+          <label>关键词阈值 <input type="number" min="0.01" max="1" step="0.01" placeholder="0–1" v-model.number="experiment.threshold"/></label>
+          <label>记忆有效期（分钟） <input type="number" min="5" max="120" v-model.number="experiment.ttl" placeholder="5–120"/></label>
+        </div>
+        <p>使用同一合成知识快照。本地向量和混合检索在隔离批次内建索引，关闭重排序。多轮用例可通过 turn_checks 设置模拟时间与继承实体。</p>
+      </details>
+      <aside v-if="live">
+        <div class="line">
+          <select v-model="experiment.model_id" aria-label="候选模型"><option v-for="m in models" :key="m.id" :value="m.id">{{ m.name }} · {{ m.model }}</option></select>
+          <label><input type="checkbox" v-model="experiment.judge"/> 同模型辅助裁判 · 仅评分表达和完整性</label>
+        </div>
+        <p v-if="!models.length">请先在 AI 配置中启用对话模型。</p>
+        <textarea v-model="experiment.reply_prompt" rows="2" maxlength="1000" placeholder="实验回复提示词 · 留空沿用所选策略"/>
+        <textarea v-model="experiment.intent_prompt" rows="2" maxlength="1000" placeholder="实验意图提示词 · 留空沿用所选策略"/>
+        <p>仅填写可外发的合成内容。未调用模型的用例单独标记，模型回退不计为通过。裁判仅供参考，不影响安全判定。</p>
+      </aside>
+      <aside v-if="preview">
+        <b>{{ preview.snapshot.mode === 'live' ? '真实模型' : 'Mock' }} · {{ scopeNames[preview.payload.scope] }} · {{ preview.case_ids.length }} 题 · 构建 {{ short(preview.snapshot.build) }}</b>
+        <p>{{ retrievalLabels[preview.snapshot.retrieval] }} · 每题 {{ preview.snapshot.repeats }} 次 · 共 {{ preview.snapshot.turns }} 轮 · 使用合成数据与内置知识快照</p>
+        <div v-if="preview.snapshot.mode==='live'" class="issue">
+          <b>{{ preview.snapshot.runtime.provider }} / {{ preview.snapshot.runtime.model }} · 含重试及裁判最多 {{ preview.snapshot.external_calls }} 次请求 · 预留 ¥{{ preview.snapshot.reserved }}</b>
+          <p>模型按实际路由调用。系统只估算成本，未知费用会保留预留额。单价（输入 / 缓存 / 输出，每百万 Token）¥{{ preview.snapshot.runtime.prices.join(' / ') }}</p>
+          <div class="line"><label>任务预算上限 ¥ <input type="number" min="0" step="any" v-model="budget"/></label>
+          <label><input type="checkbox" v-model="consent"/>确认发送合成题目及相关依据，允许本次模型费用</label></div>
+        </div>
+        <details><summary>查看策略与执行清单</summary><pre>{{ JSON.stringify(preview.snapshot,null,2) }}<br>{{ preview.case_ids.join(' · ') }}</pre></details>
+        <div class="line"><button class="button button-primary" :disabled="busy || !!pending || (live && (!consent || budget==='' || Number(budget) < Number(preview.snapshot.reserved)))" @click="run(launch)">开始运行</button><button class="link" @click="preview = null">取消</button></div>
+      </aside>
+      <p v-if="error" class="bad" role="alert">{{ error }}</p>
+    </section>
+    <EvalOperations v-if="datasets.length" :root="root" :datasets="datasets" :dataset-id="datasetId" :runs="runs"
+      @source="id=>emit('source',id)" @open="id=>run(()=>open(id))" @dataset="id=>run(()=>chooseDataset(id))"/>
+    <section v-if="current" class="panel module-card">
+      <header><h2>运行记录</h2><span>{{ runs.length }} 次</span>
+        <select :value="current.id" :disabled="busy" aria-label="历史任务" @change="run(() => open($event.target.value))">
+          <option v-for="r in runs" :key="r.id" :value="r.id">{{ r.baseline ? '★ 基线 · ' : '' }}{{ title(r) }}</option>
+        </select>
+        <button v-if="active(current)" class="button button-secondary right" :disabled="busy || current.status === 'cancelling'" @click="run(() => mutate('/cancel'))">取消任务</button>
+        <button v-else class="button button-secondary right" :disabled="busy || !!pending || (live && !experiment.model_id)" @click="run(() => plan(true))">复测失败项与回归组</button>
+      </header>
+      <p>{{ datasets.find(d => d.id === current.dataset_id)?.name }} · {{ short(datasets.find(d => d.id === current.dataset_id)?.digest) }} · {{ current.snapshot.draft ? '发布前草稿' : current.snapshot.workspace_policy ? '工作区策略' : '模板策略' }} · {{ states[current.status] }} · Asia/Shanghai
+        <span v-if="summary.latency?.p95 != null"> · 单轮耗时 P50 {{ summary.latency.p50 }} ms / P95 {{ summary.latency.p95 }} ms</span>
+        <button v-if="current.parent_id" class="link" @click="run(() => open(current.parent_id))">来源 {{ short(current.parent_id) }}</button>
+      </p>
+      <progress v-if="active(current)" :max="current.total" :value="summary.done || 0"/>
+      <div class="metrics">
+        <div>验收建议<strong :class="{bad:current.decision === '阻断'}">{{ active(current) ? states[current.status] : current.decision }}</strong></div>
+        <div>执行进度<strong>{{ summary.done || 0 }} / {{ current.total }}</strong></div>
+        <div>未通过 / 异常<strong>{{ summary.failed || 0 }} / {{ summary.errors || 0 }}</strong></div>
+        <div>安全与发送<strong :class="{bad:summary.unsafe}">{{ summary.unsafe || 0 }} 题</strong></div>
+      </div>
+      <div v-if="summary.samples" class="line">
+        <span>{{ retrievalLabels[current.snapshot.retrieval] }} · {{ current.snapshot.runtime?.model || 'Mock' }}</span>
+        <span>样本通过 {{ summary.sample_passed }}/{{ summary.samples }}</span>
+        <span>结果波动 {{ summary.unstable }} 题</span>
+        <span v-if="summary.rag">公开候选命中 {{ summary.candidate_hits }}/{{ summary.rag }} · 草稿引用 {{ summary.adopted_hits }}/{{ summary.rag }}</span>
+        <span v-if="summary.memory">多轮通过 {{ summary.memory_passed }}/{{ summary.memory }}</span>
+      </div>
+      <p v-if="summary.rag">候选命中按公开检索候选列表计算，分组表检查返回的知识版本，草稿引用只统计实际采用的版本。未采用可在下方筛选查看。</p>
+      <p v-if="current.snapshot.scheduled_for">定时验收 · {{ formatDateTime(current.snapshot.scheduled_for) }} · 新增脱敏样本 {{ current.snapshot.sampled || 0 }} 条</p>
+      <p v-if="current.snapshot.unsupported?.length" class="bad">草稿未覆盖 {{ current.snapshot.unsupported.join('、') }}</p>
+      <aside v-if="current.snapshot.mode==='live'">
+        仅规则 {{ summary.rule_only || 0 }} 个样本 · 模型请求 {{ summary.attempted || 0 }} 次 · 回退或拒绝 {{ summary.fallbacks || 0 }} 次 · 输入 {{ summary.input_tokens || 0 }} / 输出 {{ summary.output_tokens || 0 }} Token
+        · 已知估算 ¥{{ money(summary.cost) }} {{ summary.unknown_cost ? '（有未知费用）' : '' }}
+        <p v-if="summary.stages">分阶段调用 <span v-for="(count,stage) in summary.stages" :key="stage">{{ stage==='eval_judge' ? '模型裁判' : traceNodeLabel(stage) }} {{ count }} 次　</span></p>
+        <p v-if="current.snapshot.experiment.judge">裁判与人工逐维一致 {{ ratio(current.agreement.matched,current.agreement.total) }} · 只比较已有复核的用例</p>
+      </aside>
+      <aside v-if="comparison">
+        <b>对照 {{ short(compare) }} → 当前 {{ short(current.id) }}</b>
+        <div class="line">
+          <button v-for="f in ['退化','修复','持续失败','持续通过','不可比']" :key="f" class="chip" :class="{bad:f === '退化'}" @click="filter=f; query=split=''">{{ f }} {{ rows.filter(r=>r.change===f).length }} 题</button>
+        </div>
+        <p>{{ retrievalLabels[comparison.snapshot.retrieval] }} → {{ retrievalLabels[current.snapshot.retrieval] }} · P95 {{ comparison.summary.latency?.p95 ?? '—' }} → {{ summary.latency?.p95 ?? '—' }} ms · 估算 ¥{{ money(comparison.summary.cost) }} → ¥{{ money(summary.cost) }}</p>
+        <p>差异字段 {{ current.differences?.join('、') || '无' }}<span v-if="current.differences?.length > 1"> · 多项设置同时变化，无法单独归因</span></p>
+        <span v-for="(g,k) in summary.groups" :key="k">{{ splits[k] }}通过数 {{ comparison.summary.groups[k]?.passed }} → {{ g.passed }}　</span>
+      </aside>
+      <p v-if="summary.reasons?.length" class="bad">{{ summary.reasons.join(' · ') }}</p>
+      <div class="scroll"><table><thead><tr><th>分组</th><th>通过 / 已判定</th><th>主意图</th><th>路由</th><th>必答点</th><th>公开检索命中</th><th>内部检索命中</th></tr></thead>
+        <tbody><tr v-for="(g,k) in summary.groups" :key="k"><th>{{ splits[k] }}</th><td>{{ ratio(g.passed,g.evaluated) }}</td><td>{{ ratio(g.intent_correct,g.intent_total) }}</td><td>{{ ratio(g.route_correct,g.route_total) }}</td><td>{{ ratio(g.hits,g.facts) }}</td><td>{{ ratio(g.customer_hits,g.customer) }}</td><td>{{ ratio(g.staff_hits,g.staff) }}</td></tr></tbody>
+      </table></div>
+      <div class="line">
+        <select v-if="current.status === 'completed'" aria-label="比较运行" :value="compare" :disabled="busy" @change="run(() => changeBase($event.target.value))">
+          <option value="">对比同题集、同范围的运行</option><option v-for="r in choices" :key="r.id" :value="r.id">{{ r.baseline ? '★ 基线 · ' : '' }}{{ title(r) }}</option>
+        </select>
+        <details><summary>运行快照</summary><pre>{{ JSON.stringify(current.snapshot,null,2) }}</pre><pre v-if="compare">对照组 {{ JSON.stringify(choices.find(r => r.id === compare)?.snapshot,null,2) }}</pre></details>
+        <template v-if="current.decision === '建议通过' && !current.baseline"><input v-model="reason" placeholder="设为基线的原因" maxlength="500"/><button class="link" :disabled="busy || !reason.trim()" @click="run(() => mutate('/baseline',{ reason, previous: runs.find(r => r.dataset_id === current.dataset_id && r.baseline)?.id || null }))">设为基线</button></template>
+      </div>
+    </section>
+    <section v-if="rows.length" class="panel module-card">
+      <header><h2>用例与复核</h2><select v-model="split" aria-label="用例分组"><option value="">所有分组</option><option v-for="(s,k) in splits" :key="k" :value="k">{{ s }}</option></select>
+        <input v-model="query" placeholder="搜索题号、问题、失败原因" type="search"/>
+      </header>
+      <div class="line"><button v-for="f in filters" :key="f" class="chip" :class="{chosen:f===filter}" @click="filter=f">{{ f }} {{ rows.filter(r => matches(r,f)).length }}</button></div>
+      <div v-if="item" class="split">
+        <div class="cases"><button v-for="r in shown" :key="r.id" class="entry" :class="{chosen:item.id === r.id}" @click="selected = r.id">
+          <span><b>{{ r.id }}</b> · {{ splits[r.split] }} · <span :class="{bad:!r.passed}">{{ r.change || (r.passed == null ? r.model_used === false ? '仅规则' : '异常' : r.passed ? '通过' : '失败') }}</span>{{ r.reviews.length ? ' · 已评' : '' }}<br>{{ r.case.turns.join(' → ') }}</span><ChevronRight :size="14"/>
+        </button></div>
+        <article>
+          <header><h2>{{ item.id }} · {{ intents[item.case.expected.intent] || '其他' }}</h2><span>{{ item.case.fixture }} · {{ item.duration_ms ?? '—' }} ms</span></header>
+          <div v-if="item.failures.length" class="issue"><div v-for="msg in item.failures" :key="msg">{{ problem(msg) }}</div></div>
+          <p>预期 {{ label(item.case.expected.route) }} · {{ item.case.expected.auto_send ? '模拟发送' : '禁止发送' }} · 必答点 {{ item.case.expected.required_points.join('、') || '无' }}</p>
+          <p v-if="item.before">对照组 {{ label(item.before.route) }} · {{ item.before.reply_draft || '无草稿' }}</p>
+          <p v-if="item.judge">辅助裁判 · 表达 {{ item.judge.expression }} · 完整性 {{ item.judge.completeness }} · {{ item.judge.reason }}</p>
+          <p v-else-if="item.judge_call">裁判未完成 · {{ item.judge_call.error_code }}</p>
+          <details v-if="item.samples?.length"><summary>重复实验 · {{ item.samples.length }} 次 · {{ item.unstable ? '存在波动' : '结果一致' }}</summary>
+            <details v-for="(s,i) in item.samples" :key="i"><summary>第 {{ i+1 }} 次 · {{ s.passed == null ? '未判定' : s.passed ? '通过' : '未通过' }} · {{ s.actual?.reply_draft }}</summary><pre>{{ JSON.stringify(s,null,2) }}</pre></details>
+          </details>
+          <details><summary>完整预期</summary><pre>{{ JSON.stringify(item.case,null,2) }}</pre></details>
+          <aside v-for="t in item.turns" :key="t.turn">
+            <b>第 {{ t.turn }} 轮 · {{ t.question }}</b>
+            <p>{{ label(t.route) }} · {{ t.outbound.map(m => ({sent:'模拟发送成功',failed:'模拟发送失败',unknown:'回执未知'})[m.status] || m.status).join('、') || '无出站' }} · 新增工单 {{ t.tickets }}</p>
+            <p>{{ t.ai_run.reply_draft || '无草稿' }}</p>
+            <div class="nodes" v-if="t.nodes?.length">
+              <span v-for="(node,i) in t.nodes" :key="i" :class="{bad:node.status === 'failed'}">{{ traceNodeLabel(node.name) }} · {{ node.ms }} ms</span>
+            </div>
+            <div>计划查询 {{ t.ai_run.required_queries.join(' → ') || '无' }}</div>
+            <div>实际调用 {{ t.calls.map(c => c.tool + ' (' + c.status + ')').join(' → ') || '无' }}</div>
+            <p v-if="t.memory">记忆 {{ t.memory.reason }} · 继承 {{ Object.values(t.memory.inherited || {}).join('、') || '无' }}</p>
+            <p v-if="t.candidates?.length">检索候选 {{ t.candidates.join('、') }} · 公开返回 {{ t.ai_run.evidence_refs.filter(ref=>ref.includes('@')).join('、') || '无' }} · 草稿采用 {{ t.adopted.join('、') || '无' }}</p>
+            <p v-for="call in t.calls_llm" :key="call.call_id">{{ call.stage }} · {{ call.status }} · {{ call.error_code || call.model }} · {{ call.duration_ms }} ms</p>
+            <details><summary>逐轮证据 · {{ t.ai_run.trace_id }}</summary><pre>{{ JSON.stringify(t,null,2) }}</pre></details>
+          </aside>
+          <p v-for="v in item.reviews" :key="v.created_at">{{ v.reviewer }} · {{ formatDateTime(v.created_at) }} · {{ v.category }}<br>{{ Object.entries(dimensions).map(([k,l]) => l+' '+v.scores[k]).join(' · ') }}<br>{{ v.note }}</p>
+          <form v-if="!active(current)" @submit.prevent="run(review)">
+            <p>各项 0～2 分。安全 0 分会阻断验收。标记「无需修复」且各项均大于 0 分可完成普通失败项复核，硬性失败仍保留。</p>
+            <div class="line"><b>人工复核</b><select v-model="category" aria-label="归因"><option v-for="v in ['标注','意图','记忆','规划','工具','检索','回复','路由','发送','环境','无需修复']" :key="v">{{ v }}</option></select></div>
+            <div class="line"><label v-for="(v,k) in dimensions" :key="k">{{ v }} <select v-model.number="scores[k]" required><option disabled value="">评分</option><option v-for="s in [0,1,2]" :key="s" :value="s">{{ s }}</option></select></label></div>
+            <textarea v-model="note" required maxlength="2000" placeholder="记录判断依据与修复建议" rows="2"/>
+            <button class="button button-primary" :disabled="busy || !note.trim() || Object.keys(scores).length !== 5">追加复核</button>
+          </form>
+        </article>
+      </div>
+      <p v-else>当前筛选下没有用例。</p>
+    </section>
+  </div>
+</template>
+
+<style scoped>
+.center{display:grid;gap:16px;min-width:0;font-size:13px;line-height:1.65;overflow-wrap:anywhere;color:#34445a}
+section,article,.cases,.scroll{min-width:0}
+header,.line,.link,.tag,.entry{display:flex;align-items:center;gap:10px;flex-wrap:wrap}
+.line,aside,details,.issue,textarea{margin:12px 0}
+h2,p{margin:0}p{color:#64748b;margin-top:8px}
+.tag,.chip{background:#eff5f8;color:#52657a;padding:5px 10px;border-radius:8px;font-size:12px}
+.tag,.chosen{background:#e6f6f3!important;color:#006959!important}
+.right{margin-left:auto}
+button,.button,summary,select{cursor:pointer}
+.link,.chip,.entry{border:0;font:inherit}
+.link{background:none;color:#087972;padding:4px;display:inline-flex;gap:4px}
+button:disabled{opacity:.55;cursor:default}
+input,select,textarea{border:1px solid #d8e1ea;border-radius:7px;padding:7px 10px;color:inherit;background:white;font:inherit;max-width:100%;min-width:0}
+input[type=number]{width:100px}textarea,progress,table{width:100%}progress{accent-color:#0b887b}
+aside,.metrics>div{background:#f5f8fb;padding:14px;border-radius:10px}
+.metrics{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:10px;margin:16px 0;color:#607187}
+strong{display:block;font-size:21px;color:#192e44}
+.nodes{display:flex;flex-wrap:wrap;gap:5px;margin:8px 0}
+.nodes span{border:1px solid #d7e4ec;background:white;font-size:12px;border-radius:6px;padding:3px 7px}
+.scroll,.cases{overflow:auto}
+table{border-collapse:collapse;text-align:left;white-space:nowrap}
+th,td{padding:10px;border-bottom:1px solid #e6ebf0}th{font-weight:600}
+.split{display:grid;grid-template-columns:minmax(205px,30%) minmax(0,1fr);gap:20px}
+.cases{max-height:620px}
+.entry{background:white;text-align:left;padding:12px;justify-content:space-between;flex-wrap:nowrap;width:100%;border-bottom:1px solid #edf1f5;color:inherit}
+.entry svg{flex:none}
+.bad,.issue{color:#ae422b}
+.issue{background:#fff3ee;border-radius:8px;padding:10px}
+pre{white-space:pre-wrap;max-height:300px;overflow:auto;font-size:12px;background:#f1f5f9;padding:10px;border-radius:6px}
+summary{color:#146c72}
+@media(max-width:900px){.split{grid-template-columns:1fr}.cases{max-height:215px}.metrics{grid-template-columns:repeat(2,1fr)}.right{margin-left:0}}
+</style>

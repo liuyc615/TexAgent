@@ -15,7 +15,7 @@ from app.dependencies.auth import Actor, require
 from app.schemas import EvaluationCaseReviewRequest
 
 router = APIRouter(tags=["AI evaluations"])
-SAMPLES = Path(__file__).resolve().parents[3] / "设计" / "样例"
+SAMPLES = Path(__file__).resolve().parents[3] / "samples"
 
 
 def _report():

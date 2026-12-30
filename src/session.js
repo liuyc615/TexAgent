@@ -8,7 +8,7 @@ export const roles = {
 export const pages = {
   overview: 'analytics:read', inbox: 'conversation:read', tickets: 'ticket:read',
   knowledge: 'knowledge:read', customers: 'conversation:read', analytics: 'analytics:read',
-  ai: 'config:read', users: 'user:manage', settings: 'ticket:read',
+  ai: 'config:read', evaluations: 'config:read', users: 'user:manage', settings: 'ticket:read',
 }
 export const can = (permission) => viewer.value?.permissions.includes(permission) === true
 export const home = () => viewer.value?.role === 'manager' ? 'analytics'

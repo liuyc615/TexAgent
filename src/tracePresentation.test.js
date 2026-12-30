@@ -2,6 +2,28 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import { presentTraceEvent, presentTrace, formatDuration, traceOutcome, traceNodeLabel, traceStatus } from './tracePresentation.js'
 
+test('multi-step plan and skipped results are readable and do not inflate evidence', () => {
+  const trace = presentTrace({ events: [
+    { node: 'plan', output: { source: 'model', condition: { operator: 'gt', meters: '500' },
+      steps: [{ tool: 'stock' }, { tool: 'knowledge', depends_on: [0] }] } },
+    { node: 'query', output: { results: [{ kind: 'stock', status: 'ok', available_quantity: 500 }] } },
+    { node: 'verify_plan', output: { step_results: [
+      { tool: 'stock', status: 'ok' }, { tool: 'knowledge', status: 'condition_not_met' },
+    ] } },
+  ] })
+  assert.match(trace.events[0].summary, /模型规划.*超过500.*依赖第1步/)
+  assert.match(trace.events[2].summary, /未满足条件/)
+  assert.equal(trace.evidence.length, 1)
+})
+
+test('selective intent decisions explain why model understanding was skipped', () => {
+  const event = presentTraceEvent({ node: 'understand', output: {
+    intent: 'stock', entities: { product_id: 'JX-220' }, intent_source: 'rules',
+    model_skipped: 'RULE_CONFIDENT',
+  } })
+  assert.match(event.summary, /规则已明确识别，跳过模型理解/)
+})
+
 test('trace nodes have readable labels and preserve unknown node names', () => {
   assert.equal(traceNodeLabel('understand'), '意图识别')
   assert.equal(traceNodeLabel('custom_node'), 'custom_node')

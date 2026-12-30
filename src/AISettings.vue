@@ -1,7 +1,7 @@
 <script setup>
 import { computed, nextTick, ref, watch } from 'vue'
 import { onBeforeRouteLeave } from 'vue-router'
-import { submit, can, viewer } from './session.js'
+import { request, submit, can, viewer } from './session.js'
 import { amount, blockers, changes, copy, labels, modeOf, modes } from './aiPolicy.js'
 import { formatDateTime } from './dateTime.js'
 import { intents } from './tracePresentation.js'
@@ -91,11 +91,44 @@ function restore(entry) {
   tab.value = '回复策略'
   emit('notice', '已载入 v' + entry.version + '，确认发布后生效')
 }
+const trialDatasets = ref([]), trialDataset = ref(''), trialMessage = ref('')
+const releaseRoot = () => '/batches/'+props.batchId+'/ai/evaluations'
+const releaseBody = () => ({version:version.value, options:pending.value})
+watch(pending, () => { trialMessage.value = '' })
+function checkText(result) {
+  return [result.decision, result.dataset, ...(result.reasons || []),
+    result.unsupported?.length ? '未覆盖 '+result.unsupported.map(k => labels[k] || k).join('、') : '',
+    result.run_id?.slice(0,8)].filter(Boolean).join(' · ')
+}
+async function trial() {
+  busy.value = true
+  try {
+    if (!trialDataset.value) {
+      const response = await request(releaseRoot()+'/datasets')
+      trialDatasets.value = response.items.filter(d=>d.splits.validation && d.splits.regression)
+      trialDataset.value = trialDatasets.value[0]?.id || ''
+      trialMessage.value = trialDataset.value ? '选择题集后运行草稿验收' : '请先在评测中台载入内置题集'
+      return
+    }
+    const result = await submit(releaseRoot()+'/release/trial', { ...releaseBody(), action_id:crypto.randomUUID(), dataset_id:trialDataset.value })
+    trialMessage.value = 'Mock 验收已启动 · '+result.id.slice(0,8)+' · 不会修改当前配置'
+  } catch (e) { trialMessage.value = e.message }
+  finally { busy.value = false }
+}
+async function checkRelease() {
+  busy.value = true
+  try { trialMessage.value = checkText(await submit(releaseRoot()+'/release/check',releaseBody())) }
+  catch (e) { trialMessage.value = '验收信息不可用 · '+e.message }
+  finally { busy.value = false }
+}
 async function publish() {
   if (busy.value || !dirty.value || stale.value || !(await validate())) return
+  const snapshot = JSON.stringify(releaseBody())
+  await checkRelease()
+  if (snapshot !== JSON.stringify(releaseBody()) || stale.value) return
   const fields = Object.keys(pending.value).map(k => labels[k]).join('、')
   const warning = pending.value.auto_paused ? '暂停会使所有待审核回复草稿失效，当前约 ' + props.config.pending_drafts + ' 条。' : ''
-  if (!window.confirm('将向当前批次发布以下修改：' + fields + '。' + warning + '确认发布？')) return
+  if (!window.confirm('发布前检查 · '+trialMessage.value+'\n此检查仅提供建议，继续将发布配置。\n将向当前批次发布以下修改：' + fields + '。' + warning + '确认发布？')) return
   busy.value = true
   error.value = ''
   try {
@@ -151,6 +184,8 @@ function describe(key, value) {
             <p>模型生成的回复草稿始终需要客服审核。关闭模型生成后按规则处理。</p>
             <label class="ai-switch"><input type="checkbox" v-model="draft.generation_enabled">模型生成回复草稿</label>
             <label class="ai-switch"><input type="checkbox" v-model="draft.understanding_enabled">模型识别客户意图</label>
+            <label class="ai-switch"><input type="checkbox" v-model="draft.planning_enabled">模型规划多步查询</label>
+            <small>库存、订单和规格组合查询可由模型安排顺序与依赖，单独计入模型预算。关闭时按规则安排。多步结果均需人工审核。</small>
             <div class="ai-grid">
               <label>意图最低置信度<input type="number" min="0.8" max="1" step="any" required :disabled="!draft.understanding_enabled" v-model.number="draft.intent_confidence"><small>{{ draft.understanding_enabled ? '0.8–1，低于阈值转审核' : '开启模型意图识别后生效' }}</small></label>
               <label>生成温度<input type="number" min="0" max="2" step="any" required v-model.number="draft.temperature"><small>0–2，越低越稳定</small></label>
@@ -214,6 +249,14 @@ function describe(key, value) {
           <p>重排序仅在混合检索至少召回两个候选片段时执行。规则调试只使用关键词检索。</p>
         </section>
       </fieldset>
+      <div v-if="dirty" class="panel ai-publish" style="position:static">
+        <span>发布前检查 · {{ trialMessage || '使用合成数据检查当前草稿的规则配置' }}</span>
+        <select v-if="trialDatasets.length" v-model="trialDataset" aria-label="草稿验收题集">
+          <option v-for="d in trialDatasets" :key="d.id" :value="d.id">{{ d.name }} · {{ d.digest.slice(0,8) }}</option>
+        </select>
+        <button type="button" class="button button-secondary" :disabled="busy || stale" @click="trial">{{ trialDataset ? '运行 Mock 验收' : '选择验收题集' }}</button>
+        <button type="button" class="button button-secondary" :disabled="busy" @click="checkRelease">查看验收建议</button>
+      </div>
       <div v-if="dirty" class="panel ai-publish">
         <span>未发布 · {{ Object.keys(pending).map(k => labels[k]).join('、') }}</span>
         <button type="button" class="button button-secondary" :disabled="busy" @click="reset">放弃修改</button>
@@ -223,7 +266,10 @@ function describe(key, value) {
       </div>
     </form>
     <AIDebug v-if="tab === '调试'" :options="pending" :version="version" :blocked="!!issues.length || stale" @refresh="emit('refresh')" />
-    <EvaluationReview v-if="tab === '评测'" />
+    <template v-if="tab === '评测'">
+      <RouterLink class="button button-primary" :to="{ name: 'evaluations', query: { policy: 'workspace' } }">进入评测中台 · 使用当前策略</RouterLink>
+      <EvaluationReview />
+    </template>
     <article v-if="tab === '版本记录'" class="panel ai-card">
       <h2>配置版本</h2><p>显示当前配置与历史版本的差异，最多保留 20 个版本。载入后可调试，发布时生成新版本。</p>
       <p v-if="!config.history.length">尚未发布过配置变更。</p>

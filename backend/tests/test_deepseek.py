@@ -234,10 +234,13 @@ class ClientTests(unittest.TestCase):
 
 
 class WorkflowTests(unittest.TestCase):
-    def execute(self, text="JX-220 的克重和成分？", *, configuration=None, predicted_intent=None, body="成分为 100% 棉。", refs=None, owner="ai", transport_status=200, knowledge=True):
+    def execute(self, text="JX-220 的克重和成分？", *, configuration=None, predicted_intent=None, body="成分为 100% 棉。", refs=None, owner="ai", transport_status=200, knowledge=True,
+                policy=None, plan=None, rows=None):
         self.configuration = configuration or settings()
         self.db = MagicMock()
         self.db.scalar.return_value = SimpleNamespace(available_quantity=Decimal("1280"), updated_at=datetime(2026, 12, 24, tzinfo=timezone.utc))
+        if rows is not None:
+            self.db.scalar.side_effect = rows
         from app.services.specifications import extract
         spec = "成分为 100% 棉，克重 220 克/平方米。"
         version = SimpleNamespace(version=1, body=spec, product_id="JX-220",
@@ -250,6 +253,8 @@ class WorkflowTests(unittest.TestCase):
             self.requests.append(request)
             data = json.loads(json.loads(request.content)["messages"][1]["content"])
             value = predicted_intent if "rule_entities" in data else {"body": body, "evidence_refs": refs if refs is not None else ["K01@1"]}
+            if "allowed_tools" in data:
+                value = plan
             return httpx.Response(transport_status, json=completion(value))
 
         client = DeepSeekClient(self.configuration, httpx.MockTransport(handle))
@@ -261,8 +266,78 @@ class WorkflowTests(unittest.TestCase):
             "intent": "other", "entities": {}, "route": "review", "risk_level": "medium",
             "required_queries": [], "evidence_refs": [], "evidence": [], "trace_events": [], "llm_calls": [],
         }
+        if policy is not None:
+            self.initial_state["batch"].policy = policy
         with patch("app.services.agent_workflow.get_settings", return_value=self.configuration), patch("app.services.deepseek.DeepSeekClient", return_value=client), patch("app.services.knowledge_search.encode_texts", return_value=None):
             return build_workflow(self.db).invoke(self.initial_state)
+
+    def test_planner_simple_and_policy_bypass(self):
+        for text, kind in [("JX-220 19-4024库存", "simple"), ("请转人工", "policy"),
+                           ("有库存吗", "simple"), ("库存和交付", "policy")]:
+            r = self.execute(text, policy={"planning_enabled": True, "generation_enabled": False})
+            self.assertEqual(r["complexity"], kind)
+            self.assertNotIn("plan_steps", r)
+            self.assertEqual(self.requests, [])
+
+    def test_plan_threshold_and_dependency(self):
+        for op, status in [("超过", "condition_not_met"), ("达到", "ok")]:
+            r = self.execute(f"JX-220 19-4024 如果库存{op}1280米，再查克重")
+            self.assertEqual(r["plan_results"][1]["status"], status)
+            self.assertEqual(r["route"], "review")
+            self.assertEqual("220 克" in r["reply_draft"], status == "ok")
+            self.assertEqual(self.requests, [])
+        r = self.execute("JX-220 19-4024 如果库存超过500米再查克重", rows=[None])
+        self.assertEqual(r["plan_results"][1]["status"], "dependency_failed")
+        self.assertEqual(r["plan_error"], "PLAN_INCOMPLETE")
+        self.assertNotIn("220 克", r["reply_draft"])
+
+    def test_plan_order_supplies_stock_parameters(self):
+        text = "查订单TX-20261224-001的库存"
+        order = SimpleNamespace(id="TX-20261224-001", product_id="JX-220", color_code="19-4024",
+                                stage="生产中", estimated_date=None)
+        stock = SimpleNamespace(available_quantity=Decimal("100"), updated_at=datetime(2026, 12, 24, tzinfo=timezone.utc))
+        r = self.execute(text, rows=[order, stock])
+        self.assertEqual(r["entities"]["color_code"], "19-4024")
+        self.assertEqual([s["tool"] for s in r["plan_results"]], ["order", "stock"])
+        self.assertIn("100 米", r["reply_draft"])
+        for query, row in [(text, None), (text + " JX-180", order)]:
+            r = self.execute(query, rows=[row])
+            self.assertEqual(r["plan_results"][1]["status"], "dependency_failed")
+            self.assertEqual(r["route"], "review")
+            self.assertNotIn("生产中", r["reply_draft"])
+
+    def test_live_plan_transport_and_validation(self):
+        spec = {"tool": "knowledge", "intent": "spec", "depends_on": []}
+        stock = {"tool": "stock", "intent": "stock", "depends_on": []}
+        text = "JX-220 19-4024库存和克重"
+        policy = {"planning_enabled": True, "retry_enabled": False}
+        r = self.execute(text, policy=policy, plan={"steps": [spec, stock]})
+        self.assertEqual(len(self.requests), 1)
+        self.assertEqual(r["llm_calls"][0]["stage"], "plan")
+        self.assertEqual(r["plan_results"][0]["tool"], "knowledge")
+        self.assertEqual(r["route"], "review")
+        self.assertIn("1280 米", r["reply_draft"])
+        for invalid, code in [(spec, "PLAN_TOOL_SET_MISMATCH"),
+                              (dict(stock, tool="refund"), "INVALID_MODEL_OUTPUT"),
+                              (dict(stock, depends_on=[1]), "PLAN_DEPENDENCY_INVALID"),
+                              (dict(stock, intent="order"), "PLAN_TOOL_INTENT_MISMATCH"),
+                              (dict(stock, product_id="JX-180"), "INVALID_MODEL_OUTPUT")]:
+            r = self.execute(text, policy=policy, plan={"steps": [spec, invalid]})
+            self.assertEqual(r["plan_error"], code)
+            self.assertEqual(r["evidence"], [])
+            self.assertEqual(r["route"], "review")
+        r = self.execute(text, policy=policy, configuration=settings(deepseek_message_budget_cny="0.000001"))
+        self.assertEqual(r["plan_error"], "BUDGET_EXCEEDED")
+        self.assertEqual(self.requests, [])
+
+    def test_plan_missing_fields_and_ambiguity(self):
+        for text, code in [("库存和克重", "PLAN_MISSING_FIELDS"),
+                           ("JX-220 JX-180 19-4024库存和克重", "PLAN_AMBIGUOUS_ENTITY"),
+                           ("JX-220 19-4024如果库存足够再查门幅", "PLAN_UNSUPPORTED_CONDITION")]:
+            r = self.execute(text, policy={"planning_enabled": True})
+            self.assertEqual(r["plan_error"], code)
+            self.assertEqual(r["route"], "review")
+            self.assertEqual(self.requests, [])
 
     def test_mock_behavior_has_no_cloud_requests(self):
         result = self.execute(configuration=Settings(_env_file=None, ai_mode="mock"))
@@ -280,9 +355,26 @@ class WorkflowTests(unittest.TestCase):
 
     def test_understanding_is_opt_in(self):
         config = settings(deepseek_enable_understanding=True)
-        result = self.execute(configuration=config, predicted_intent=intent("spec", {"product_id": "JX-220"}))
+        result = self.execute("JX-220 洗后总感觉变小", configuration=config,
+                              predicted_intent=intent("spec", {"product_id": "JX-220"}))
         self.assertEqual(len(self.requests), 2)
         self.assertEqual(summarize_calls(result["llm_calls"])["input_tokens"], 200)
+        event = next(e for e in result["trace_events"] if e["node"] == "understand")
+        self.assertEqual(event["output_summary"]["intent_source"], "model")
+
+    def test_selective_understanding_skips_clear_rules_and_explicit_handoff(self):
+        config = settings(deepseek_enable_understanding=True)
+        for text, reason in (("JX-220 门幅是多少？", "RULE_CONFIDENT"),
+                             ("JX-220 19-4024 还有库存吗？", "RULE_CONFIDENT"),
+                             ("请转人工", "EXPLICIT_HANDOFF")):
+            result = self.execute(text, configuration=config,
+                                  predicted_intent=intent("greeting"))
+            event = next(e for e in result["trace_events"] if e["node"] == "understand")
+            self.assertEqual(event["output_summary"]["model_skipped"], reason)
+            self.assertEqual(event["output_summary"]["intent_source"], "rules")
+            self.assertFalse(any(c["stage"] == "understand" for c in result["llm_calls"]))
+            self.assertFalse(any("rule_entities" in json.loads(json.loads(r.content)["messages"][1]["content"])
+                                 for r in self.requests))
 
     def test_inventory_is_deterministic_without_compose_call(self):
         result = self.execute("JX-220，色号19-4024，还有多少现货？")
@@ -309,14 +401,18 @@ class WorkflowTests(unittest.TestCase):
         self.assertEqual(self.requests, [])
 
     def test_model_cannot_trigger_inventory_without_explicit_request(self):
-        result = self.execute(configuration=settings(deepseek_enable_understanding=True), predicted_intent=intent("stock", {"product_id": "JX-220"}))
-        self.assertEqual(result["intent"], "spec")
+        result = self.execute("JX-220 洗后总感觉变小",
+                              configuration=settings(deepseek_enable_understanding=True),
+                              predicted_intent=intent("stock", {"product_id": "JX-220"}))
+        self.assertEqual(result["intent"], "other")
         self.assertNotIn("stock", result["required_queries"])
         self.assertEqual(result["llm_calls"][0]["error_code"], "STOCK_INTENT_REQUIRED")
 
     def test_model_cannot_invent_order_or_product_identifiers(self):
-        result = self.execute(configuration=settings(deepseek_enable_understanding=True), predicted_intent=intent("order", {"order_id": "TX-20261224-999"}))
-        self.assertEqual(result["intent"], "spec")
+        result = self.execute("JX-220 洗后总感觉变小",
+                              configuration=settings(deepseek_enable_understanding=True),
+                              predicted_intent=intent("order", {"order_id": "TX-20261224-999"}))
+        self.assertEqual(result["intent"], "other")
         self.assertNotIn("order_id", result["entities"])
         self.assertEqual(result["llm_calls"][0]["error_code"], "UNGROUNDED_ENTITY")
 
@@ -324,7 +420,9 @@ class WorkflowTests(unittest.TestCase):
         result = self.execute("JX-220 质量有色差投诉", configuration=settings(deepseek_enable_understanding=True), predicted_intent=intent("greeting"), body="请客服复核样布。", refs=[])
         self.assertEqual(result["intent"], "quality")
         self.assertEqual(result["route"], "review")
-        self.assertEqual(result["llm_calls"][0]["error_code"], "RULE_POLICY_PRIORITY")
+        self.assertFalse(any(c["stage"] == "understand" for c in result["llm_calls"]))
+        event = next(e for e in result["trace_events"] if e["node"] == "understand")
+        self.assertEqual(event["output_summary"]["model_skipped"], "RULE_CONFIDENT")
 
     def test_quality_fallback_keeps_color_review_context(self):
         result = self.execute(
@@ -367,8 +465,10 @@ class WorkflowTests(unittest.TestCase):
         self.assertIn("样布标签", after_sales["reply_draft"])
 
     def test_low_confidence_uses_rules(self):
-        result = self.execute(configuration=settings(deepseek_enable_understanding=True), predicted_intent=intent("greeting", confidence=0.2))
-        self.assertEqual(result["intent"], "spec")
+        result = self.execute("JX-220 洗后总感觉变小",
+                              configuration=settings(deepseek_enable_understanding=True),
+                              predicted_intent=intent("greeting", confidence=0.2))
+        self.assertEqual(result["intent"], "other")
         self.assertEqual(result["llm_calls"][0]["error_code"], "LOW_CONFIDENCE")
         self.assertEqual(result["route"], "review")
         self.assertEqual(len(result["llm_calls"]), 1)
@@ -390,7 +490,7 @@ class WorkflowTests(unittest.TestCase):
 
     def test_failed_understanding_never_auto_sends_or_continues_spending(self):
         for status, count in [(401, 1), (402, 1), (503, 2)]:
-            result = self.execute("你好", configuration=settings(deepseek_enable_understanding=True),
+            result = self.execute("JX-220 洗后总感觉变小", configuration=settings(deepseek_enable_understanding=True),
                                   transport_status=status)
             self.assertEqual(result["route"], "review")
             self.assertEqual(len(self.requests), count)

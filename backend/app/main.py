@@ -3,6 +3,8 @@ import re
 import time
 import uuid
 from contextlib import asynccontextmanager
+from threading import Event, Thread
+import asyncio
 from typing import Any
 
 from fastapi import Depends, FastAPI, Request
@@ -15,6 +17,9 @@ from app.api.auth import router as auth_router
 from app.api.users import router as user_router
 from app.api.health import router as health_router
 from app.api.evaluations import router as evaluations_router
+from app.api.eval_center import router as center_router
+from app.api.eval_operations import router as operations_router
+from app.services.eval_jobs import wake, worker
 from app.api.agent import router as agent_router
 from app.api.demo import router as demo_router
 from app.api.knowledge_management import jobs_router as knowledge_jobs_router
@@ -38,8 +43,16 @@ REQUEST_ID_PATTERN = re.compile(r"^[A-Za-z0-9_.:-]{1,100}$")
 @asynccontextmanager
 async def lifespan(_: FastAPI):
     logger.info("application started", extra={"mode": settings.ai_mode})
-    yield
-    logger.info("application stopped")
+    stop = Event()
+    thread = Thread(target=worker, args=(stop,), name="eval-worker", daemon=True)
+    thread.start()
+    try:
+        yield
+    finally:
+        stop.set()
+        wake.set()
+        await asyncio.to_thread(thread.join, 5)
+        logger.info("application stopped")
 
 
 app = FastAPI(
@@ -133,6 +146,8 @@ app.include_router(knowledge_management_router, prefix=settings.api_prefix, depe
 app.include_router(knowledge_jobs_router, prefix=settings.api_prefix, dependencies=[Depends(current_actor)])
 app.include_router(knowledge_import_router, prefix=settings.api_prefix, dependencies=[Depends(current_actor)])
 app.include_router(evaluations_router, prefix=settings.api_prefix)
+app.include_router(center_router, prefix=settings.api_prefix)
+app.include_router(operations_router, prefix=settings.api_prefix)
 app.include_router(agent_router, prefix=settings.api_prefix, dependencies=[Depends(current_actor)])
 app.include_router(human_router, prefix=settings.api_prefix, dependencies=[Depends(current_actor)])
 app.include_router(analytics_router, prefix=settings.api_prefix, dependencies=[Depends(current_actor)])

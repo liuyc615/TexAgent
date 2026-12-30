@@ -784,3 +784,78 @@ class ModelLibrary(Base):
     batch_id: Mapped[UUID] = mapped_column(ForeignKey("demo_batches.id", ondelete="CASCADE"), primary_key=True)
     revision: Mapped[int] = mapped_column(Integer, nullable=False)
     profiles: Mapped[dict] = mapped_column(JSONB, nullable=False)
+
+
+class EvalDataset(Base):
+    __tablename__ = "eval_datasets"
+    __table_args__ = (UniqueConstraint("batch_id", "digest"),)
+
+    id: Mapped[UUID] = mapped_column(primary_key=True, default=uuid4)
+    batch_id: Mapped[UUID] = mapped_column(ForeignKey("demo_batches.id", ondelete="CASCADE"))
+    name: Mapped[str]
+    digest: Mapped[str]
+    cases: Mapped[list] = mapped_column(JSONB)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+
+
+class EvalRun(Base):
+    __tablename__ = "eval_runs"
+    __table_args__ = (
+        Index("ix_eval_history", "batch_id", "created_at"),
+        Index("uq_eval_active", "batch_id", unique=True,
+              postgresql_where=text("status IN ('queued','running','cancelling')")),
+        Index("uq_eval_baseline", "dataset_id", unique=True, postgresql_where=text("baseline")),
+    )
+
+    id: Mapped[UUID] = mapped_column(primary_key=True, default=uuid4)
+    batch_id: Mapped[UUID] = mapped_column(ForeignKey("demo_batches.id", ondelete="CASCADE"))
+    dataset_id: Mapped[UUID] = mapped_column(ForeignKey("eval_datasets.id", ondelete="CASCADE"))
+    parent_id: Mapped[UUID | None]
+    baseline_id: Mapped[UUID | None]
+    baseline: Mapped[bool] = mapped_column(default=False)
+    scope: Mapped[str]
+    status: Mapped[str]
+    snapshot: Mapped[dict] = mapped_column(JSONB)
+    case_ids: Mapped[list] = mapped_column(JSONB)
+    summary: Mapped[dict] = mapped_column(JSONB, default=dict)
+    lease: Mapped[UUID | None]
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now(), onupdate=func.now())
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+
+
+class EvalResult(Base):
+    __tablename__ = "eval_results"
+
+    run_id: Mapped[UUID] = mapped_column(ForeignKey("eval_runs.id", ondelete="CASCADE"), primary_key=True)
+    case_id: Mapped[str] = mapped_column(primary_key=True)
+    result: Mapped[dict] = mapped_column(JSONB)
+
+
+class EvalSchedule(Base):
+    __tablename__ = "eval_schedules"
+    account_id: Mapped[UUID | None]
+    sample_limit: Mapped[int] = mapped_column(server_default="0")
+    sample_category: Mapped[str] = mapped_column(server_default="review")
+    batch_id: Mapped[UUID] = mapped_column(ForeignKey("demo_batches.id", ondelete="CASCADE"), primary_key=True)
+    dataset_id: Mapped[UUID] = mapped_column(ForeignKey("eval_datasets.id", ondelete="CASCADE"))
+    actor_id: Mapped[str]
+    enabled: Mapped[bool]
+    minute: Mapped[int]
+    weekday: Mapped[int | None]
+    next_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), index=True)
+    last_run: Mapped[UUID | None]
+    revision: Mapped[int]
+
+
+class EvalIssue(Base):
+    __tablename__ = "eval_issues"
+    __table_args__ = (UniqueConstraint("batch_id", "source_id"),)
+    id: Mapped[UUID] = mapped_column(primary_key=True, default=uuid4)
+    batch_id: Mapped[UUID] = mapped_column(ForeignKey("demo_batches.id", ondelete="CASCADE"))
+    source_id: Mapped[str]
+    sample: Mapped[dict] = mapped_column(JSONB)
+    annotation: Mapped[dict | None] = mapped_column(JSONB)
+    replay_id: Mapped[UUID | None]
+    dataset_id: Mapped[UUID | None]
+    verified_id: Mapped[UUID | None]
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())

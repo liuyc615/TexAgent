@@ -1,4 +1,4 @@
-import demoData from '../设计/样例/demo.json'
+import demoData from '../samples/demo.json'
 
 export const demoApi = {
   getTemplate() {

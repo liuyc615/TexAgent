@@ -4,7 +4,7 @@ import { slaText, serviceTime, sampleRate } from './workbenchPresentation.js'
 import { customerLabel } from './customerLabel.js'
 import { formatTime, formatDate, formatDateTime } from './dateTime.js'
 import { computed, nextTick, reactive, ref, onUnmounted, watch } from 'vue'
-import { LayoutDashboard, MessagesSquare, Tickets, BookOpen, Users, ChartColumn, Bot, Settings, UserCog, Search, Menu, X } from '@lucide/vue'
+import { LayoutDashboard, MessagesSquare, Tickets, BookOpen, Users, ChartColumn, ClipboardCheck, Bot, Settings, UserCog, Search, Menu, X } from '@lucide/vue'
 import { useRoute, useRouter } from 'vue-router'
 import { can, pages, roles, request, setSession, submit, viewer } from './session.js'
 import IssueAnalysis from './IssueAnalysis.vue'
@@ -12,6 +12,7 @@ import ServiceCharts from './ServiceCharts.vue'
 import { orderSuggestion, nextSteps, replyWarnings } from './copilot.js'
 import { queueRows, ticketMatches, states, priorities } from './queue.js'
 import { intents } from './tracePresentation.js'
+import EvalCenter from './EvalCenter.vue'
 import AISettings from './AISettings.vue'
 import UserAdmin from './UserAdmin.vue'
 import KnowledgeTrash from './KnowledgeTrash.vue'
@@ -54,6 +55,7 @@ const navItems = [
   { id: 'overview', label: '运营概览', icon: LayoutDashboard }, { id: 'inbox', label: '智能会话', icon: MessagesSquare },
   { id: 'tickets', label: '工单中心', icon: Tickets }, { id: 'knowledge', label: '知识库', icon: BookOpen },
   { id: 'customers', label: '客户档案', icon: Users }, { id: 'analytics', label: '数据分析', icon: ChartColumn },
+  { id: 'evaluations', label: '评测中台', icon: ClipboardCheck },
   { id: 'ai', label: 'AI 配置', icon: Bot }, { id: 'settings', label: '工作台设置', icon: Settings },
   { id: 'users', label: '用户管理', icon: UserCog },
 ].filter((item) => can(pages[item.id]))
@@ -72,7 +74,7 @@ const customerTabs = ['概览', '会话', '工单', '订单', '标签与跟进']
 const navGroups = [
   ['工作台', ['overview','inbox','tickets']],
   ['业务资料', ['customers','knowledge']],
-  ['分析与配置', ['analytics','ai']],
+  ['分析与配置', ['analytics','evaluations','ai']],
   ['系统管理', ['users','settings']],
 ].map(([label, ids]) => ({ label, items: ids.map(id => navItems.find(item => item.id === id)).filter(Boolean) }))
   .filter(group => group.items.length)
@@ -1436,6 +1438,7 @@ refreshBackendState()
 </div></details></section></div>
           <div class="report-group" v-show="report === '客户分析'">
 <section class="panel module-card"><div class="panel-header"><div><h2>客户服务分析</h2><span class="subtle-text">仅显示当前授权范围内有服务记录的客户。订单数量按米统计，未提供成交金额。</span></div><select v-model="customerAnalyticsTier" aria-label="客户等级筛选" @change="loadCustomerAnalytics"><option value="">全部客户等级</option><option value="key">重点客户</option><option value="standard">标准客户</option><option value="new">新客户</option></select></div><div class="customer-analytics-list"><button v-for="item in customerAnalytics?.items || []" :key="item.customer_id" class="customer-link" @click="openCustomerProfile(item.customer_id)"><span>{{ customerLabel(item.name) }} · {{ item.customer_id }} · {{ tierNames[item.tier] || item.tier }}</span><small>会话 {{ item.conversation_count }} · 工单逾期 {{ item.overdue_ticket_count }} · 满意度 {{ item.satisfaction_average == null ? '—' : `${item.satisfaction_average}/5` }}（{{ item.satisfaction_count }}）· 最近服务 {{ formatDate(item.last_service_at) }}</small></button><p v-if="!customerAnalytics?.items?.length" class="empty-note">当前筛选没有客户服务记录。</p></div></section></div></template>
+        <EvalCenter v-else-if="activeView === 'evaluations'" :key="me.batch_id" @source="openReferencedConversation" />
         <AISettings v-else-if="activeView === 'ai'" :config="backendAIConfig" :batch-id="me.batch_id"
           @refresh="refreshBackendState" @notice="toast" />
         <UserAdmin v-else-if="activeView === 'users' && me.system_access" />
