@@ -5,6 +5,7 @@ from uuid import uuid4
 from fastapi import HTTPException
 from sqlalchemy import select
 
+from app.agent.entities import extract_entities
 from app.services.specifications import supported_claims
 from app.db.models import (
     AiRun, KnowledgeChunk, KnowledgeCitation as Citation, KnowledgeVersion as Version,
@@ -124,11 +125,10 @@ def for_send(db, batch, conversation, body, run=None):
 
 
 def source_entities(db, source):
-    from app.services.agent_workflow import _entities
     entities = db.scalar(select(AiRun.entities).where(
         AiRun.batch_id == source.batch_id, AiRun.message_id == source.id,
     )) or {}
-    return {**_entities(source.content), **entities}
+    return {**extract_entities(source.content), **entities}
 
 
 def link(db, message, citations, actor):

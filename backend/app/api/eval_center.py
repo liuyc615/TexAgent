@@ -26,7 +26,7 @@ class Action(StrictRequest):
 class Dataset(Action):
     name: str = Field(min_length=1, max_length=80, pattern=r"\S")
     jsonl: str | None = Field(default=None, max_length=500000)
-    builtin: Literal["default", "memory"] = "default"
+    builtin: Literal["default", "memory", "quality"] = "default"
 
 
 class Start(Action):
@@ -118,7 +118,7 @@ def dataset(key: UUID, actor=Depends(read), db: Session = Depends(get_db)):
 
 def validated(body):
     try:
-        source = SAMPLE if body.builtin == "default" else SAMPLE.with_name("eval-memory.jsonl")
+        source = SAMPLE if body.builtin == "default" else SAMPLE.with_name(f"eval-{body.builtin}.jsonl")
         return parse_dataset(source.read_text("utf8") if body.jsonl is None else body.jsonl)
     except ValueError as exc:
         reject(str(exc), 422)
@@ -256,11 +256,12 @@ def detail(key: UUID, compare: UUID | None = None, actor=Depends(read), db: Sess
             old = prior.get(r["id"], {})
             r["before"] = old.get("actual")
             r["before_turns"] = old.get("turns", [])
+            r["before_scores"] = old.get("scores", {})
             r["change"] = {(True, False): "退化", (False, True): "修复", (True, True): "持续通过",
                            (False, False): "持续失败"}.get((old.get("passed"), r["passed"]), "不可比")
     differences = []
     if base:
-        for k in ("build", "retrieval", "repeats", "policy", "prompts", "runtime"):
+        for k in ("build", "retrieval", "repeats", "policy", "prompts", "runtime", "judge_runtime"):
             old, new = base.snapshot.get(k), run.snapshot.get(k)
             if old == new:
                 continue
@@ -270,7 +271,7 @@ def detail(key: UUID, compare: UUID | None = None, actor=Depends(read), db: Sess
             else:
                 differences.append(k)
     agreement = [r["judge"][k] == r["reviews"][0]["scores"][k] for r in rows
-                 if r.get("judge") and r["reviews"] for k in ("expression", "completeness")]
+                 if r.get("judge") and not r.get("judge_error") and r["reviews"] and (r["turns"][-1].get("model_draft") or {}).get("accepted", True) for k in ("expression", "completeness")]
     return {**brief(run), "cases": rows, "differences": differences, "decision": decision(run, rows, notes),
             "agreement": {"matched": sum(agreement), "total": len(agreement)}}
 

@@ -845,6 +845,35 @@ class DeepSeekDatabaseTests(unittest.TestCase):
         self.assertIsNone(outbound[0]["trace"])
         self.assertEqual(trace["events"][-2]["output"]["draft_evidence_refs"], result["ai_run"]["evidence_refs"])
 
+    def test_stock_name_confirms_model_and_only_requests_color(self):
+        batch = self.batch()
+        run = self.ingest(batch, "速干网眼布现在有多少米？")["ai_run"]
+        self.assertEqual(run["route"], "clarify")
+        self.assertEqual(run["required_queries"], [])
+        self.assertIn("面料型号是 JX-145", run["reply_draft"])
+        self.assertIn("请补充色号", run["reply_draft"])
+        self.assertNotIn("补充面料型号", run["reply_draft"])
+        self.assertEqual(self.requests, [])
+
+    def test_stock_name_fills_product_after_color(self):
+        batch = self.batch()
+        first = self.ingest(batch, "还有货吗？")
+        path = f"/api/v1/batches/{batch['batch_id']}/conversations/{first['conversation_id']}"
+        second = self.ingest(batch, "19-4024")
+        self.assertIn("色号是 19-4024", second["ai_run"]["reply_draft"])
+        self.assertNotIn("补充色号", second["ai_run"]["reply_draft"])
+        for turn in (first, second):
+            self.assertEqual(turn["ai_run"]["route"], "clarify")
+            self.assertEqual(turn["ai_run"]["required_queries"], [])
+        run = self.ingest(batch, "纯棉精梳汗布")["ai_run"]
+        self.assertEqual(run["entities"], {"product_id": "JX-220", "color_code": "19-4024"})
+        self.assertEqual(run["route"], "auto")
+        self.assertEqual(run["required_queries"], ["stock"])
+        memory = self.client.get(path).json()["memory"]
+        self.assertEqual(memory["source_message_id"], second["message_id"])
+        self.assertEqual(memory["active"]["status"], "completed")
+        self.assertEqual(self.requests, [])
+
     def test_memory_stock_follow_and_clear(self):
         batch = self.batch()
         first = self.ingest(batch, "查 JX-220 库存")

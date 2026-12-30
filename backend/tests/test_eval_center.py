@@ -172,7 +172,8 @@ class CenterTests(unittest.TestCase):
             messages = json.loads(request.content)["messages"]
             requests.append(messages)
             if "eval_judge" in messages[0]["content"] or "仅评价客服" in messages[0]["content"]:
-                result = dict(expression=2, completeness=2, reason="清晰")
+                result = dict(expression=2, completeness=2, relevancy=2, correctness=None,
+                              covered=[0], claims=[dict(text="165 厘米", support={"K01@2": "165 厘米"})], reason="清晰")
             else:
                 result = dict(body="门幅为 165 厘米。", evidence_refs=["K01@2"])
             return httpx.Response(200, json={
@@ -201,6 +202,9 @@ class CenterTests(unittest.TestCase):
         self.assertEqual(len(requests), 4)
         self.assertIn("使用短句", str(requests[0]))
         self.assertEqual(data["summary"]["attempted"], 4)
+        self.assertEqual(data["summary"]["quality"]["metrics"]["faithfulness"]["mean"], 1)
+        self.assertNotIn("correctness", data["summary"]["quality"]["metrics"])
+        self.assertEqual(data["summary"]["quality"]["generated"], 2)
         self.assertEqual(data["summary"]["candidate_hits"], 2)
         self.assertEqual(data["cases"][0]["judge"]["expression"], 2)
         self.assertEqual(len(data["cases"][0]["samples"]), 2)

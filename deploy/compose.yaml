@@ -1,0 +1,124 @@
+name: texagent-stack
+
+x-backend: &backend
+  image: texagent-stack-api:${IMAGE_TAG:-local}
+  pull_policy: never
+  environment:
+    APP_ENV: production
+    DEMO_LOGIN_ENABLED: "false"
+    AI_MODE: mock
+    DATABASE_URL: postgresql+psycopg://agent@db:5432/textile_agent
+    PGPASSWORD: ${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD in deploy/.env}
+    CELERY_BROKER_URL: redis://redis:6379/0
+    CELERY_RESULT_BACKEND: redis://redis:6379/1
+    MODEL_ENCRYPTION_KEY: ${MODEL_ENCRYPTION_KEY:-}
+    KNOWLEDGE_TASK_CONCURRENCY: "2"
+  networks: [data]
+
+x-ready: &ready
+  migrate:
+    condition: service_completed_successfully
+  redis:
+    condition: service_healthy
+
+services:
+  db:
+    image: pgvector/pgvector:pg16
+    restart: unless-stopped
+    networks: [data]
+    environment:
+      POSTGRES_DB: textile_agent
+      POSTGRES_USER: agent
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD in deploy/.env}
+    volumes:
+      - postgres:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD", "pg_isready", "-h", "127.0.0.1", "-U", "agent", "-d", "textile_agent"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+
+  redis:
+    image: redis:7-alpine
+    restart: unless-stopped
+    networks: [data]
+    command: ["redis-server", "--appendonly", "yes"]
+    volumes:
+      - redis:/data
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+
+  migrate:
+    <<: *backend
+    build:
+      context: ..
+      dockerfile: deploy/api.Dockerfile
+    depends_on:
+      db:
+        condition: service_healthy
+    command: ["alembic", "upgrade", "head"]
+
+  api:
+    <<: *backend
+    restart: unless-stopped
+    depends_on: *ready
+    networks:
+      data: {}
+      edge:
+        ipv4_address: ${API_IP:-172.29.231.3}
+    command: ["uvicorn", "app.main:app", "--host", "0.0.0.0", "--port", "8010", "--workers", "1", "--proxy-headers", "--forwarded-allow-ips", "${PROXY_IP:-172.29.231.2}"]
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8010/api/v1/health/ready', timeout=3)"]
+      interval: 10s
+      start_period: 15s
+      timeout: 5s
+      retries: 6
+
+  worker:
+    <<: *backend
+    restart: unless-stopped
+    depends_on: *ready
+    command: ["celery", "-A", "app.celery_app:celery_app", "worker", "--queues", "knowledge", "--pool", "threads", "--loglevel", "INFO"]
+    healthcheck:
+      test: ["CMD-SHELL", "celery -A app.celery_app:celery_app inspect ping -d celery@$$HOSTNAME --timeout=5"]
+      interval: 30s
+      start_period: 15s
+      timeout: 12s
+      retries: 4
+
+  web:
+    image: texagent-stack-web:${IMAGE_TAG:-local}
+    build:
+      context: ..
+      dockerfile: deploy/web.Dockerfile
+    restart: unless-stopped
+    depends_on:
+      api:
+        condition: service_healthy
+    networks:
+      edge:
+        ipv4_address: ${PROXY_IP:-172.29.231.2}
+    ports:
+      - "${BIND_ADDRESS:-127.0.0.1}:${HTTPS_PORT:-8443}:443"
+    volumes:
+      - tls:/etc/texagent/tls
+    healthcheck:
+      test: ["CMD", "wget", "-q", "--no-check-certificate", "-O", "/dev/null", "https://127.0.0.1/api/v1/health/ready"]
+      interval: 10s
+      timeout: 5s
+      retries: 6
+
+networks:
+  data: {}
+  edge:
+    ipam:
+      config:
+        - subnet: ${PROXY_SUBNET:-172.29.231.0/28}
+
+volumes:
+  postgres:
+  redis:
+  tls:

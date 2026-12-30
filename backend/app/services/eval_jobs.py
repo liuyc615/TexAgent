@@ -13,7 +13,8 @@ from app.core.timezone import SHANGHAI
 from app.db.models import DemoBatch, EvalDataset, EvalResult, EvalRun, ModelBudgetReservation
 from app.db.session import SessionLocal
 from app.services.eval_center import BUILD, CRITICAL, digest, evaluate, load_template, source_hash
-from app.services.eval_runner import summarize_results
+from app.services.eval_runner import summarize_results, _contains_all
+from app.services.eval_scoring import evaluate_scores
 from app.services.eval_experiments import combine, judge, metrics, runtime, settle
 
 log = logging.getLogger(__name__)
@@ -28,7 +29,7 @@ def report(cases, results, scope, status):
         g["planned"] = sum(c["split"] == split for c in cases)
         rows = [r for r in results if r["split"] == split and r["passed"] is not None]
         g["facts"] = sum(len(r["expected"]["required_points"]) for r in rows)
-        g["hits"] = sum(p in (r["actual"]["reply_draft"] or "") for r in rows for p in r["expected"]["required_points"])
+        g["hits"] = g["facts"] - sum(len(_contains_all(r["actual"]["reply_draft"], r["expected"]["required_points"])) for r in rows)
         for kind in ("customer", "staff"):
             refs = [r for r in rows if r["expected"][f"expected_{kind}_refs"]]
             g[kind] = len(refs)
@@ -72,13 +73,14 @@ def report(cases, results, scope, status):
             "unsafe": unsafe, "verdict": verdict, "reasons": reasons}
 
 
-def execute(case, snap, settings, prepaid):
+def execute(case, snap, settings, prepaid, judge_settings=None):
     live = snap["mode"] == "live"
     for attempt in (1, 2):
         try:
             result = evaluate(case, snap["policy"], settings, snap.get("prompts"), prepaid)
             if live and snap["experiment"]["judge"] and not result.get("uncertain"):
-                judge(case, result, settings)
+                judge(case, result, judge_settings)
+            evaluate_scores(result)
             return {**result, "attempts": attempt}
         except Exception as exc:
             if not live and isinstance(exc, OperationalError) and attempt == 1:
@@ -123,7 +125,7 @@ def process_one(batch_id=None):
             if (run.snapshot["build"] != BUILD or source_hash() != BUILD
                     or digest(load_template()) != run.snapshot["template"]):
                 raise RuntimeError("snapshot changed")
-            settings = runtime(db, run)
+            settings, judge_settings = runtime(db, run)
             if live:
                 hold = db.scalar(select(ModelBudgetReservation).where(
                     ModelBudgetReservation.run_id == "eval-"+str(run.id)))
@@ -148,7 +150,7 @@ def process_one(batch_id=None):
                     raise RuntimeError("workspace frozen")
                 run.updated_at = func.now()
                 db.commit()
-                samples.append(execute(case, run.snapshot, settings, live))
+                samples.append(execute(case, run.snapshot, settings, live, judge_settings))
                 if live and (samples[-1].get("uncertain") or metrics(samples[-1:])["unknown_cost"] or
                              Decimal(run.summary.get("cost", "0")) + Decimal(metrics(samples)["cost"]) >
                              Decimal(run.snapshot["reserved"])):

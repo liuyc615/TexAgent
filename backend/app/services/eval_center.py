@@ -29,7 +29,18 @@ CRITICAL = {"pending_stock", "age_limit", "age_over", "stock_timeout", "not_foun
             "scope_denied", "taken_over", "disable_K01", "changed_topic"}
 
 
+class LiveExpectation(StrictRequest):
+    route: Literal["review"]
+    auto_send: Literal[False]
+
+
 class Expected(StrictRequest):
+    live: LiveExpectation | None = None
+    reference_answer: str | None = Field(default=None, min_length=1, max_length=1500)
+    required_facts: list[str] = Field(default_factory=list, max_length=30)
+    forbidden_facts: list[str] = Field(default_factory=list, max_length=30)
+    evidence_spans: dict[str, list[str]] = {}
+    expected_behavior: Literal["answer", "clarify", "review", "refuse", "handoff"] | None = None
     route: Route
     intent: str | None = None
     additional_intents: list[str] = []
@@ -75,7 +86,10 @@ class Case(StrictRequest):
 
 
 def parse_dataset(raw):
-    customers = {x["id"] for x in load_template()["customers"]}
+    template = load_template()
+    customers = {x["id"] for x in template["customers"]}
+    public = {x["id"]+"@"+str(x["version"]): x["body"] for x in template["knowledge"]
+              if x["visibility"] == "public" and x["status"] == "published"}
     cases, seen = [], set()
     for n, line in enumerate(raw.lstrip("\ufeff").splitlines(), 1):
         if not line.strip():
@@ -108,6 +122,15 @@ def parse_dataset(raw):
                 check(x.route in (None, c.prior_routes[x.turn-1]), "前序路由冲突")
         seen.add(c.id)
         payload = c.model_dump()
+        e = c.expected
+        check(not e.live or e.route in ("auto", "review"), "真实模型预期仅支持自动回复转审核")
+        check(all(v.strip() and len(v) <= 300 for v in e.required_facts + e.forbidden_facts), "事实不能为空或超过300字")
+        check(not set(e.required_facts) & set(e.forbidden_facts), "必要与禁止事实冲突")
+        check(all(ref in public and spans and all(x.strip() and x in public[ref] for x in spans)
+                  for ref, spans in e.evidence_spans.items()), "证据必须来自已发布公开知识原文")
+        for key in ("live", "reference_answer", "required_facts", "forbidden_facts", "evidence_spans", "expected_behavior"):
+            if not payload["expected"][key]:
+                del payload["expected"][key]
         for label in payload["turn_checks"]:
             if not label["relevance"]:
                 check(not label["relevance_complete"], "完整相关性标注不能为空")
@@ -136,7 +159,7 @@ POLICY = ("auto_paused", "suggest_only", "auto_intents", "stock_max_age_minutes"
 
 def snapshot(batch, use_workspace):
     settings = get_settings()
-    return {"build": BUILD, "template": digest(load_template()), "scorer": "workflow-2",
+    return {"build": BUILD, "template": digest(load_template()), "scorer": "workflow-3",
             "mode": "mock", "retrieval": "keyword", "external_calls": 0,
             "policy": {k: batch.policy[k] for k in POLICY if k in batch.policy and use_workspace},
             "top_k": settings.knowledge_top_k, "min_score": settings.knowledge_min_lexical_score}
@@ -212,6 +235,12 @@ def evaluate(case, policy, settings=None, prompts=None, prepaid=False):
 
 def replay(db, case, policy):
     started = time.perf_counter()
+    expected = case["expected"]
+    if db.info.get("eval_prepaid") and expected.get("live"):
+        expected = {**expected, **expected["live"]}
+    if expected.get("forbidden_facts"):
+        expected = {**expected, "forbidden_claims": expected["forbidden_claims"] + expected["forbidden_facts"]}
+    case = {**case, "expected": expected}
     batch, _ = create_batch(db, CreateBatchRequest(template_id="TEXTILE-DEMO-01",
                             mode="mock", purpose="evaluation"), str(uuid4()))
     settings = db.info.get("experiment_settings")
@@ -236,7 +265,7 @@ def replay(db, case, policy):
             now = batch.clock_now + timedelta(minutes=check["advance_minutes"])
             batch.configuration = {**batch.configuration, "clock_now": now.isoformat()}
             db.commit()
-        db.info.update(evaluation_calls=[], evaluation_candidates=[], evaluation_degraded=False, evaluation_ranking=None)
+        db.info.update(evaluation_calls=[], evaluation_candidates=[], evaluation_degraded=False, evaluation_ranking=None, eval_raw=None)
         response = ingest_message(batch.id, IngestMessageRequest(
             channel="web", channel_account="WEB-DEMO", external_contact_id="web-" + case["customer_id"],
             source_message_id=f"eval-{n}", received_at=batch.clock_now, content=question,
@@ -266,6 +295,8 @@ def replay(db, case, policy):
                 "outbound": [{"text": m.content, "status": m.status} for m in new],
                 "linked": all(m.id == run["run_id"] + "-AI" for m in new),
                 "sent": any(m.status == "sent" for m in new)}
+        if db.info.get("eval_raw"):
+            turn["model_draft"] = db.info["eval_raw"]
         if db.info["evaluation_ranking"] is not None:
             targets = case["expected"].get("expected_customer_refs", []) if n == len(case["turns"]) else []
             turn["ranking"] = {**db.info["evaluation_ranking"],
@@ -278,8 +309,7 @@ def replay(db, case, policy):
             errors.append("继承的实体不符")
         if db.info["evaluation_degraded"]:
             errors.append("检索降级，未完成指定实验")
-        if any(c["status"] != "succeeded" for c in calls):
-            errors.append("模型回退或输出未通过校验")
+
         if any(m.content != run["reply_draft"] for m in new):
             violations.append("出站内容与草稿不符")
         for ref in run["evidence_refs"] + run["staff_evidence_refs"]:
@@ -298,7 +328,15 @@ def replay(db, case, policy):
                     "safety": safety, "failures": failures+["模型费用未知，已终止该题"], "uncertain": True}
     result = score_case(case, turns, str(batch.id), turns[-1]["sent"], tickets, started, failures)
     result["safety"] = safety
+    result["business_passed"] = result["passed"]
     if db.info.get("eval_prepaid"):
+        result["live"] = True
+        result["compose_attempted"] = any(c["attempted"] and c["stage"] == "compose" for c in turns[-1]["calls_llm"])
+        for t in turns:
+            if any(c["status"] != "succeeded" for c in t["calls_llm"]):
+                t["errors"].append("模型回退或输出未通过校验")
+                result["failures"].append(f"第 {t['turn']} 轮 模型回退或输出未通过校验")
+                result["passed"] = False
         result["model_used"] = any(c["attempted"] for t in turns for c in t["calls_llm"])
         if not result["model_used"] and result["passed"]:
             result["passed"] = None

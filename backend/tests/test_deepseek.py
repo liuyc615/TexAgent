@@ -271,6 +271,42 @@ class WorkflowTests(unittest.TestCase):
         with patch("app.services.agent_workflow.get_settings", return_value=self.configuration), patch("app.services.deepseek.DeepSeekClient", return_value=client), patch("app.services.knowledge_search.encode_texts", return_value=None):
             return build_workflow(self.db).invoke(self.initial_state)
 
+    def test_stock_clarification_requires_an_exact_product_name(self):
+        from app.services.conversation_memory import decide
+
+        ctx = {"status": "waiting_clarification", "intent": "stock",
+               "missing_slots": ["product_id"], "entities": {"color_code": "19-4024"}}
+        for text in ("纯棉精梳汗布有色差", "不是纯棉精梳汗布", "纯棉精梳汗布和速干网眼布", "汗布"):
+            with self.subTest(text=text):
+                self.assertEqual(decide(text, ctx, _entities(text)), ({}, "unrelated"))
+        name = "纯棉精梳汗布"
+        self.assertEqual(decide(name, {}, _entities(name)), ({}, "empty"))
+        self.assertEqual(decide(name, ctx, _entities(name)), ({"color_code": "19-4024"}, "fill"))
+
+    def test_graphs_keep_request_sessions_separate(self):
+        self.execute("JX-220 19-4024库存")
+        second_db = MagicMock()
+        second_db.scalar.return_value = None
+        first = build_workflow(self.db, runtime=self.configuration)
+        second = build_workflow(second_db, runtime=self.configuration)
+        self.db.scalar.reset_mock()
+        missing = second.invoke(self.initial_state)
+        available = first.invoke(self.initial_state)
+        self.assertEqual(missing["evidence"][0]["status"], "not_found")
+        self.assertEqual(available["evidence"][0]["available_quantity"], "1280")
+        self.db.scalar.assert_called_once()
+        second_db.scalar.assert_called_once()
+
+    def test_plan_trace_preserves_skipped_step(self):
+        result = self.execute("JX-220 19-4024 如果库存超过1280米，再查克重")
+        events = result["trace_events"]
+        self.assertEqual([e["node"] for e in events], [
+            "understand", "route", "plan", "query", "verify_plan", "risk_check", "compose",
+        ])
+        self.assertEqual(events[3]["input_summary"]["queries"], ["stock"])
+        self.assertEqual(events[4]["output_summary"]["step_results"][1]["status"], "condition_not_met")
+        self.db.execute.assert_not_called()
+
     def test_checklist_model_fallback(self):
         source = "认证按产品及用途逐项核对。提供面料型号、目标市场和认证名称后交人工确认。"
         result = self.execute("JX-220 认证", knowledge_body=source, body="请客服核实面料型号。")

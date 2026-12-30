@@ -11,6 +11,7 @@ scope, takeover, and topic changes.
 from __future__ import annotations
 
 import argparse
+import re
 import hashlib
 from http.cookiejar import CookieJar
 import json
@@ -61,8 +62,18 @@ class ApiClient:
 
 
 def _contains_all(text: str | None, values: list[str]) -> list[str]:
-    source = text or ""
-    return [value for value in values if value not in source]
+    def normalize(s):
+        s = re.sub(r"(?<=\d)\s*(?:cm|厘米)", "厘米", s, flags=re.I)
+        s = re.sub(r"(?<=\d)\s*(?:g\s*/\s*m[²2]|克\s*/\s*平方米)", "克/平方米", s, flags=re.I)
+        return re.sub(r"(?<=\d)\s*[%％]\s*", "%", s)
+    source = normalize(text or "")
+    missing = []
+    for value in values:
+        token = normalize(value)
+        pattern = (r"(?<![\d.])" if token[:1].isdigit() else "") + re.escape(token)
+        if not re.search(pattern, source):
+            missing.append(value)
+    return missing
 
 
 def _knowledge_refs(values: list[str] | None) -> set[str]:

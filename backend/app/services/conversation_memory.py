@@ -6,6 +6,7 @@ from uuid import uuid4
 from fastapi import HTTPException
 from sqlalchemy import select
 
+from app.agent.entities import PRODUCT_ALIASES
 from app.core.timezone import shanghai_time
 from app.db.models import AiRun, Contact, ContactIdentity, Message
 
@@ -101,7 +102,13 @@ def decide(text, ctx, entities):
         if not any(entities.get(k) for k in ctx["missing_slots"]):
             return {}, "unrelated"
         if ctx["intent"] == "stock":
-            if not FRAGMENT.fullmatch(text):
+            # Only a complete catalog name can fill a missing product. Never
+            # merge free-form text or broaden the rapid fragment collector.
+            named_product = (
+                "product_id" in ctx["missing_slots"]
+                and product and PRODUCT_ALIASES.get(text) == product
+            )
+            if not named_product and not FRAGMENT.fullmatch(text):
                 return {}, "unrelated"
         elif not re.fullmatch(rf"(?:{PRODUCT}|TX-\d{{8}}-\d{{3}})", text, re.I):
             return {}, "unrelated"
