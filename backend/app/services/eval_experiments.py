@@ -190,11 +190,13 @@ def judge(case, result, settings):
     if not raw:
         result["judge_skipped"] = "无可评分的末轮模型原稿"
         return
+    data = eval_scoring.judge_input(case, raw)
     call = DeepSeekClient(settings).request_stage(
-        "eval_judge", eval_scoring.PROMPT, eval_scoring.judge_input(case, raw), eval_scoring.Assessment,
+        "eval_judge", eval_scoring.PROMPT, data, eval_scoring.Assessment,
         deadline=perf_counter()+settings.deepseek_timeout_seconds,
         budget_remaining=settings.deepseek_message_budget_cny, retry=False)
-    result["judge"] = call.value.model_dump() if isinstance(call.value, eval_scoring.Assessment) else None
+    result["judge"] = (eval_scoring.restore(result, call.value.model_dump(), data)
+                       if isinstance(call.value, eval_scoring.Assessment) else None)
     result["judge_call"] = call.metadata()
 
 

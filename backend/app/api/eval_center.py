@@ -246,6 +246,7 @@ def detail(key: UUID, compare: UUID | None = None, actor=Depends(read), db: Sess
     base = owned(db, actor, EvalRun, compare) if compare else None
     if base and (base.scope != run.scope or base.id == key or base.dataset_id != run.dataset_id or base.status != "completed"
                  or run.status != "completed" or base.case_ids != run.case_ids
+                 or base.snapshot.get("quality_version") != run.snapshot.get("quality_version")
                  or any(base.snapshot[k] != run.snapshot[k] for k in ("mode", "scorer", "template"))):
         reject("仅可对比相同题集、范围、模板和评分规则的两次完整运行")
     prior = {r["id"]: r for r in results(db, base)} if base else {}

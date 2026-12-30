@@ -173,7 +173,7 @@ class CenterTests(unittest.TestCase):
             requests.append(messages)
             if "eval_judge" in messages[0]["content"] or "仅评价客服" in messages[0]["content"]:
                 result = dict(expression=2, completeness=2, relevancy=2, correctness=None,
-                              covered=[0], claims=[dict(text="165 厘米", support={"K01@2": "165 厘米"})], reason="清晰")
+                              covered=[0], claims=[dict(clause=0, evidence=[0])], reason="清晰")
             else:
                 result = dict(body="门幅为 165 厘米。", evidence_refs=["K01@2"])
             return httpx.Response(200, json={
