@@ -43,6 +43,13 @@ REQUEST_ID_PATTERN = re.compile(r"^[A-Za-z0-9_.:-]{1,100}$")
 @asynccontextmanager
 async def lifespan(_: FastAPI):
     logger.info("application started", extra={"mode": settings.ai_mode})
+    if not settings.eval_embedded:
+        logger.info("using external evaluation worker and scheduler")
+        try:
+            yield
+        finally:
+            logger.info("application stopped")
+        return
     stop = Event()
     thread = Thread(target=worker, args=(stop,), name="eval-worker", daemon=True)
     thread.start()

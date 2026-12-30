@@ -6,8 +6,11 @@ from sqlalchemy.orm import Session, sessionmaker
 from app.core.timezone import TIME_ZONE
 from app.core.config import get_settings
 
+settings = get_settings()
 engine = create_engine(
-    get_settings().database_url,
+    settings.database_url,
+    pool_size=settings.db_pool_size,
+    max_overflow=settings.db_max_overflow,
     connect_args={"options": f"-c timezone={TIME_ZONE}"},
     pool_pre_ping=True,
     pool_recycle=1800,

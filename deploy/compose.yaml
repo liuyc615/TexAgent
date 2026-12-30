@@ -3,8 +3,11 @@ name: texagent-stack
 x-backend: &backend
   image: texagent-stack-api:${IMAGE_TAG:-local}
   pull_policy: never
-  environment:
+  environment: &backend-env
     APP_ENV: production
+    EVAL_EMBEDDED: "false"
+    DB_POOL_SIZE: "3"
+    DB_MAX_OVERFLOW: "2"
     DEMO_LOGIN_ENABLED: "false"
     AI_MODE: mock
     DATABASE_URL: postgresql+psycopg://agent@db:5432/textile_agent
@@ -20,6 +23,20 @@ x-ready: &ready
     condition: service_completed_successfully
   redis:
     condition: service_healthy
+
+x-evaluation: &evaluation
+  <<: *backend
+  restart: unless-stopped
+  depends_on:
+    migrate:
+      condition: service_completed_successfully
+  stop_grace_period: 180s
+  healthcheck:
+    test: ["CMD", "python", "-c", "import os,time; exit(int(time.time()-os.stat('/tmp/texagent-eval-ready').st_mtime > 180))"]
+    interval: 15s
+    start_period: 15s
+    timeout: 5s
+    retries: 3
 
 services:
   db:
@@ -63,12 +80,15 @@ services:
 
   api:
     <<: *backend
+    deploy:
+      replicas: ${API_REPLICAS:-1}
+    environment:
+      <<: *backend-env
+      DB_POOL_SIZE: ${API_DB_POOL_SIZE:-5}
+      DB_MAX_OVERFLOW: ${API_DB_MAX_OVERFLOW:-10}
     restart: unless-stopped
     depends_on: *ready
-    networks:
-      data: {}
-      edge:
-        ipv4_address: ${API_IP:-172.29.231.3}
+    networks: [data, edge]
     command: ["uvicorn", "app.main:app", "--host", "0.0.0.0", "--port", "8010", "--workers", "1", "--proxy-headers", "--forwarded-allow-ips", "${PROXY_IP:-172.29.231.2}"]
     healthcheck:
       test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8010/api/v1/health/ready', timeout=3)"]
@@ -79,6 +99,8 @@ services:
 
   worker:
     <<: *backend
+    deploy:
+      replicas: ${KNOWLEDGE_WORKER_REPLICAS:-1}
     restart: unless-stopped
     depends_on: *ready
     command: ["celery", "-A", "app.celery_app:celery_app", "worker", "--queues", "knowledge", "--pool", "threads", "--loglevel", "INFO"]
@@ -88,6 +110,16 @@ services:
       start_period: 15s
       timeout: 12s
       retries: 4
+
+  eval-worker:
+    <<: *evaluation
+    deploy:
+      replicas: ${EVAL_WORKER_REPLICAS:-1}
+    command: ["python", "-m", "app.eval_service", "worker"]
+
+  eval-scheduler:
+    <<: *evaluation
+    command: ["python", "-m", "app.eval_service", "scheduler"]
 
   web:
     image: texagent-stack-web:${IMAGE_TAG:-local}
@@ -117,6 +149,7 @@ networks:
     ipam:
       config:
         - subnet: ${PROXY_SUBNET:-172.29.231.0/28}
+          ip_range: ${API_IP_RANGE:-172.29.231.8/29}
 
 volumes:
   postgres:

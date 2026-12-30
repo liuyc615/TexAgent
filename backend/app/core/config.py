@@ -10,6 +10,9 @@ class Settings(BaseSettings):
     model_config = SettingsConfigDict(env_file=".env", env_file_encoding="utf-8", extra="ignore")
 
     app_env: str = "development"
+    eval_embedded: bool = True
+    db_pool_size: int = Field(default=5, ge=1)
+    db_max_overflow: int = Field(default=10, ge=0)
     demo_login_enabled: bool = True
     session_hours: int = Field(default=8, ge=1, le=168)
     app_name: str = "TexAgent API"

@@ -29,7 +29,7 @@ TexAgent 帮助客服查库存、跟进订单、核对面料规格和处理质�
 |---|---|---|
 | 在线会话 | FastAPI 同步执行 LangGraph，按轮记录路由、工具结果和引用 | 客服能展开某一轮，定位系统为何追问、跳过查询或建议转人工 |
 | 知识入库 | [索引任务](backend/app/services/knowledge_jobs.py)交给 Redis 和 Celery，向量与业务数据共用 PostgreSQL | 上传文件后可以继续工作，向量检索需等待索引就绪 |
-| 批量评测 | [评测任务](backend/app/services/eval_jobs.py)持久化到 PostgreSQL，由 API 后台线程领取 | 本地跑评测无需另启 Celery Worker，批量任务仍与在线服务共享资源 |
+| 批量评测 | [评测任务](backend/app/services/eval_jobs.py)持久化到 PostgreSQL，Docker 使用[独立执行器和调度器](backend/app/eval_service.py) | [单机多实例](deploy/README.md#单机多实例)可分别扩容 API、知识与评测 Worker，本地开发仍默认使用 API 后台线程 |
 
 ## 任务规划
 
@@ -204,7 +204,7 @@ uv run --locked python -m unittest discover -s tests -p "test_eval_scoring.py" -
 
 ## 快速启动
 
-**仅体验产品**可按[单机 Docker 部署指南](deploy/README.md)启动完整服务。该方案使用独立数据卷，首次需要创建管理员，默认关闭快捷登录。
+**体验完整系统**请按[单机 Docker 部署指南](deploy/README.md)在 `deploy/` 目录生成配置、构建启动并创建管理员。首次安装后访问 [本机工作台](https://127.0.0.1:8443/)。数据保存在独立卷中，日常启动只需在该目录执行 `docker compose up -d --wait`。
 
 **本地开发**需要 Node.js 20+、Python 3.12、uv 和 Docker Compose。以下两个 PowerShell 终端均从仓库根目录开始。
 
