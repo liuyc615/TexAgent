@@ -2,6 +2,7 @@
 import { computed, onMounted, ref } from 'vue'
 import { request, submit } from './session.js'
 import { formatDateTime } from './dateTime.js'
+import { fullSuite } from './evalInsights.js'
 import { intents, routes } from './tracePresentation.js'
 
 const props = defineProps({ page:String, root:String, datasets:Array, datasetId:String, runs:Array })
@@ -12,7 +13,8 @@ const day = ref(-1), enabled = ref(false), category = ref('review'), limit = ref
 const issues = ref([]), selected = ref(''), annotation = ref(''), confirmed = ref(false)
 const notice = ref(''), error = ref(''), busy = ref(false), verification = ref('')
 const issue = computed(() => issues.value.find(i => i.id === selected.value))
-const eligible = computed(() => props.datasets.filter(d => d.splits.validation && d.splits.regression))
+const eligible = computed(() => props.datasets.filter(d => d.splits.validation && d.splits.regression)
+  .sort((a,b)=>Number(fullSuite(b))-Number(fullSuite(a)) || b.total-a.total))
 const completed = computed(() => props.runs.filter(r => r.status==='completed' &&
   r.dataset_id===issue.value?.dataset_id && r.snapshot.mode==='mock'))
 const labels = { review:'人工审核', handoff:'转人工', fallback:'模型回退', failed:'执行失败' }
@@ -26,7 +28,7 @@ async function perform(fn) {
 }
 async function loadSchedule() {
   const s = schedule.value = await request(props.root+'/schedule')
-  selectedDataset.value = s.dataset_id || eligible.value[0]?.id || ''
+  selectedDataset.value = s.dataset_id || eligible.value.find(fullSuite)?.id || ''
   enabled.value = s.enabled
   autoLimit.value = s.sample_limit || 0
   autoCategory.value = s.sample_category || 'review'

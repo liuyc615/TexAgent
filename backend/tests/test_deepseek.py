@@ -46,6 +46,16 @@ def intent(name="spec", entities=None, confidence=0.95):
 
 
 class ClientTests(unittest.TestCase):
+    def test_query_rewrite_switch_controls_only_intent_expansion_terms(self):
+        from app.agent.tools.knowledge import search_query_for_intent
+
+        message = "TX-20261218-028 这单的样布有色差，你们负责吗？"
+        self.assertEqual(search_query_for_intent(message, "quality", False), message)
+        enabled = search_query_for_intent(message, "quality", True)
+        self.assertTrue(enabled.startswith(message + " "))
+        self.assertIn("同一光源", enabled)
+        self.assertIn("TX-20261218-028", enabled)
+
     def make_client(self, payload=None, status=200, configuration=None):
         self.requests = []
 

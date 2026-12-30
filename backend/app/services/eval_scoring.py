@@ -6,6 +6,8 @@ from typing import Literal
 from pydantic import Field
 
 from app.schemas import StrictRequest
+from app.services.eval_agent import METRICS, agent_scores
+from app.services.eval_query_rewrite import TARGETS as REWRITE_TARGETS, VERSION as REWRITE_VERSION, score as query_rewrite_score
 
 VERSION = "quality-2"
 TARGETS = {"faithfulness": .95, "relevancy": .90, "correctness": .90,
@@ -137,7 +139,12 @@ def generation(result):
             if result.get("compose_attempted") else None}
 
 
-EVALUATORS = {"workflow": business, "model": generation, "judge": grade}
+def rewrite(result):
+    return query_rewrite_score(result)
+
+
+EVALUATORS = {"workflow": business, "agent": agent_scores, "rewrite": rewrite,
+              "model": generation, "judge": grade}
 
 
 def evaluate_scores(result):
@@ -146,16 +153,16 @@ def evaluate_scores(result):
         if evaluator == "judge" and not result.get("judge"):
             continue
         for metric, score in fn(result).items():
-            threshold = TARGETS.get(metric, 1)
+            threshold = REWRITE_TARGETS.get(metric, TARGETS.get(metric, 1))
             passed = None if score is None else (score <= threshold if metric == "hallucination" else score >= threshold)
             rows[metric] = dict(score=score, threshold=threshold, passed=passed,
-                                evaluator=evaluator, version=VERSION)
+                                evaluator=evaluator, version=REWRITE_VERSION if evaluator == "rewrite" else VERSION)
     result["scores"] = rows
 
 
 def summarize(samples):
     metrics = {}
-    for name in ("business", "model_acceptance", *TARGETS):
+    for name in ("business", "model_acceptance", *METRICS, *TARGETS):
         values = [r["scores"][name] for r in samples if r.get("scores", {}).get(name, {}).get("score") is not None]
         if values:
             metrics[name] = dict(mean=fmean(v["score"] for v in values), count=len(values),

@@ -10,7 +10,7 @@ def batch_policy(batch):
             "auto_paused": False,
             "suggest_only": False,
             "auto_intents": ["stock", "spec", "greeting", "order"],
-            "receipt_mode": "success",
+            "receipt_mode": "success", "query_rewrite_enabled": True,
         },
     )
 

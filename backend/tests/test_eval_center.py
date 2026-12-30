@@ -17,6 +17,31 @@ from app.services.eval_jobs import process_one
 
 
 class DatasetTests(unittest.TestCase):
+    def test_matrix_labels_and_controls(self):
+        from app.services.eval_matrix import GROUPS, dataset
+        cases, docs = dataset()
+        self.assertEqual(len(set(GROUPS.values())), 6)
+        self.assertEqual(len({c["question"] for c in cases}), 100)
+        self.assertEqual(sum(not c["targets"] for c in cases), 15)
+        self.assertEqual(len(docs), 112)
+        self.assertEqual(set(cases[80]["grades"].values()), {0, 1, 3})
+        self.assertNotIn("K07@3", docs)
+        self.assertNotIn("K19@1", docs)
+        self.assertTrue(all(c["grades"].keys() == docs.keys() for c in cases))
+
+    def test_query_rewrite_switch_requires_boolean_values(self):
+        from pydantic import ValidationError
+
+        from app.schemas import AIOptions
+        from app.services.eval_experiments import Experiment
+
+        self.assertFalse(AIOptions(query_rewrite_enabled=False).query_rewrite_enabled)
+        self.assertTrue(Experiment(query_rewrite_enabled=True).query_rewrite_enabled)
+        with self.assertRaises(ValidationError):
+            AIOptions(query_rewrite_enabled="false")
+        with self.assertRaises(ValidationError):
+            Experiment(query_rewrite_enabled="true")
+
     def test_ranking(self):
         from app.services.eval_ranking import score, summarize
         grades = dict(A=3, B=1, X=0, Y=0, Z=0)
@@ -156,6 +181,69 @@ class CenterTests(unittest.TestCase):
         self.actor.user.role = "agent"
         self.assertEqual(self.client.get(self.url+"/runs").status_code, 403)
 
+    @unittest.skipUnless(os.getenv("RUN_RAG_MATRIX") == "1", "requires local embedding and reranker")
+    def test_matrix(self):
+        key = self.post("/matrix")
+        self.assertEqual(self.fetch("/runs")["items"], [])
+        self.assertEqual(self.fetch("/datasets")["items"], [])
+        self.assertTrue(process_one(self.actor.batch.id))
+        self.post(f"/runs/{key}/cancel")
+        resumed = self.post("/matrix", retry=key)
+        self.assertEqual(self.fetch("/matrix?key="+resumed)["current"]["summary"]["done"], 1)
+        for _ in range(99):
+            self.assertTrue(process_one(self.actor.batch.id))
+        report = self.fetch("/matrix?key="+resumed)
+        self.assertEqual(report["current"]["status"], "completed")
+        summary = report["current"]["summary"]
+        self.assertEqual((summary["queries"], summary["negatives"], summary["errors"]), (85, 15, 0))
+        self.assertGreater(summary["groups"]["E"]["applied"], 0)
+        self.assertEqual(summary["groups"]["C"]["applied"], 0)
+        self.assertEqual(report["cases"][-1]["id"], "RAG100")
+        self.assertGreater(summary["groups"]["D"]["competitive"]["5"], 5)
+        groups = next(row["groups"] for row in report["cases"] if row["id"] == "RAG25")
+        self.assertNotEqual(groups["C"]["query"], groups["D"]["query"])
+        self.assertEqual(groups["D"]["query"], groups["F"]["query"])
+        self.assertEqual(len(report["cases"]), 100)
+
+    def test_agent_plan_suite(self):
+        dataset_id = self.post("/datasets", builtin="agent", name="计划与工具")
+        key = self.post("/runs", dataset_id=dataset_id, scope="all")
+        for _ in range(4):
+            self.assertTrue(process_one(self.actor.batch.id))
+        report = self.fetch("/runs/"+key)
+        self.assertEqual(report["status"], "completed")
+        self.assertEqual(report["summary"]["sample_passed"], 4, report["summary"])
+        metrics = report["summary"]["quality"]["metrics"]
+        self.assertEqual(metrics["plan_execution"]["passed"], 4)
+        self.assertEqual(metrics["tool_order"]["count"], 2)
+        self.assertEqual(metrics["tool_arguments"]["passed"], 4)
+        self.assertEqual(report["cases"][1]["turns"][0]["agent_check"]["required"], ["stock"])
+
+    def test_query_rewrite_suite(self):
+        dataset_id = self.post("/datasets", builtin="rewrite", name="查询改写")
+        preview = self.client.post(self.url+"/runs/preview", json={"action_id":str(uuid4()),
+            "dataset_id":dataset_id, "scope":"rewrite", "experiment":{}}).json()
+        self.assertEqual(len(preview["case_ids"]), 6)
+        self.assertTrue(preview["snapshot"]["policy"]["query_rewrite_enabled"])
+        key = self.post("/runs", dataset_id=dataset_id, scope="rewrite")
+        for _ in range(6):
+            self.assertTrue(process_one(self.actor.batch.id))
+        report = self.fetch("/runs/"+key)
+        self.assertEqual(report["status"], "completed")
+        self.assertEqual(report["summary"]["query_rewrite"]["metrics"]["rewrite_entity_preservation"]["passed"], 3)
+        quality_case = next(row for row in report["cases"] if row["id"] == "Q03")
+        self.assertIn("同一光源", quality_case["turns"][0]["ranking"]["query"])
+        off_preview = self.client.post(self.url+"/runs/preview", json={"action_id":str(uuid4()),
+            "dataset_id":dataset_id, "scope":"rewrite", "experiment":{"query_rewrite_enabled":False}}).json()
+        self.assertFalse(off_preview["snapshot"]["policy"]["query_rewrite_enabled"])
+        off_key = self.post("/runs", dataset_id=dataset_id, scope="rewrite",
+                            experiment={"query_rewrite_enabled":False})
+        for _ in range(6):
+            self.assertTrue(process_one(self.actor.batch.id))
+        off_report = self.fetch("/runs/"+off_key)
+        quality_case = next(row for row in off_report["cases"] if row["id"] == "Q03")
+        self.assertEqual(quality_case["turns"][0]["ranking"]["query"], quality_case["turns"][0]["question"])
+
     def test_experiment_and_judge(self):
         import json
         import httpx
@@ -208,6 +296,24 @@ class CenterTests(unittest.TestCase):
         self.assertEqual(data["summary"]["candidate_hits"], 2)
         self.assertEqual(data["cases"][0]["judge"]["expression"], 2)
         self.assertEqual(len(data["cases"][0]["samples"]), 2)
+        self.assertEqual(data["calibration"]["eligible"], 2)
+        path = f"/runs/{key}/cases/{case['id']}/calibrations"
+        scores = dict(expression=1, completeness=2, relevancy=2, claim_0=0)
+        args = dict(action_id=str(uuid4()), sample=2, scores=scores, note="引文未覆盖")
+        self.post(path, **args)
+        self.post(path, **args)
+        report = self.fetch("/runs/"+key)
+        self.assertEqual(report["calibration"]["disputed"], 1)
+        self.assertEqual(report["calibration"]["dimensions"]["support"]["higher"], 1)
+        self.assertEqual(report["cases"][0]["reviews"], [])
+        self.assertEqual(len(report["cases"][0]["calibrations"][1]["history"]), 1)
+        self.post(path, sample=2, scores={**scores, "claim_0":1, "expression":2}, note="重新核实")
+        stats = self.fetch("/runs/"+key)["calibration"]
+        self.assertEqual((stats["rated"], stats["disputed"]), (1, 0))
+        for invalid in [dict(sample=3), dict(scores={}), dict(scores={**scores, "claim_0":2})]:
+            response = self.client.post(self.url+path, json={**args, "action_id":str(uuid4()), **invalid})
+            self.assertEqual(response.status_code, 422)
+            self.db.rollback()
         self.assertEqual(data["summary"]["input_tokens"], 400)
         hold = self.db.scalar(select(ModelBudgetReservation).where(ModelBudgetReservation.run_id == "eval-"+key))
         self.assertIsNotNone(hold.finalized_at)

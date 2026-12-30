@@ -16,6 +16,25 @@ class KnowledgeResult(NamedTuple):
     spec_check: dict
 
 
+def search_query_for_intent(message: str, intent: str, query_rewrite_enabled: bool = True) -> str:
+    if not query_rewrite_enabled:
+        return message.strip()
+    intent_terms = {
+        "cert": (
+            "检测报告申请 订单 检测项目 核实报告 版本 有效期 可提供范围"
+            if service_guidance.is_report(message)
+            else "认证范围 证书 目标市场 认证名称 型号 人工核对"
+        ),
+        "after_sales": "售后 退换货 赔付 受理 问题描述 照片 样布标签 客服核实",
+        "quality": (
+            "缩水 洗涤条件 测试前后尺寸 留样 复核 标准"
+            if any(term in message for term in ("缩水", "水洗", "洗后", "尺寸"))
+            else "色差 色偏 染色 样卡 留样 同一光源 对比图 复核"
+        ),
+    }
+    return f"{message.strip()} {intent_terms.get(intent, '')}".strip()
+
+
 def query_knowledge(
     ctx: WorkflowRuntime, state: WorkflowState, entities: dict, capture_call: bool
 ) -> KnowledgeResult:
@@ -28,20 +47,10 @@ def query_knowledge(
     references = []
     staff_references = []
     product_id = entities.get("product_id")
-    intent_terms = {
-        "cert": (
-            "检测报告申请 订单 检测项目 核实报告 版本 有效期 可提供范围"
-            if service_guidance.is_report(message.content)
-            else "认证范围 证书 目标市场 认证名称 型号 人工核对"
-        ),
-        "after_sales": "售后 退换货 赔付 受理 问题描述 照片 样布标签 客服核实",
-        "quality": (
-            "缩水 洗涤条件 测试前后尺寸 留样 复核 标准"
-            if any(term in message.content for term in ("缩水", "水洗", "洗后", "尺寸"))
-            else "色差 色偏 染色 样卡 留样 同一光源 对比图 复核"
-        ),
-    }
-    search_query = f"{message.content} {intent_terms.get(state['intent'], '')}".strip()
+    policy = batch_policy(batch)
+    search_query = search_query_for_intent(
+        message.content, state["intent"], policy.get("query_rewrite_enabled", True)
+    )
     search_started = time.perf_counter()
     search_settings = ctx.settings_for(batch.id, batch_policy(batch))
     if ctx.force_mock and not db.info.get("experiment_settings"):

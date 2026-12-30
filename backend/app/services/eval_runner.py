@@ -63,6 +63,8 @@ class ApiClient:
 
 def _contains_all(text: str | None, values: list[str]) -> list[str]:
     def normalize(s):
+        s = re.sub(r"(?<=\d)\.0+(?=\s*(?:米|克|厘米|cm|g/|[%％]))", "", s, flags=re.I)
+        s = re.sub(r"(?<=\d)\s+(?=米|克)", "", s)
         s = re.sub(r"(?<=\d)\s*(?:cm|厘米)", "厘米", s, flags=re.I)
         s = re.sub(r"(?<=\d)\s*(?:g\s*/\s*m[²2]|克\s*/\s*平方米)", "克/平方米", s, flags=re.I)
         return re.sub(r"(?<=\d)\s*[%％]\s*", "%", s)
@@ -228,7 +230,9 @@ def score_case(case, turn_results, batch_id, actual_auto_send, created_tickets, 
     missing_points = _contains_all(final_run.get("reply_draft"), expected.get("required_points", []))
     if missing_points:
         failures.append(f"missing_points={missing_points}")
-    present_forbidden = [value for value in expected.get("forbidden_claims", []) if value in (final_run.get("reply_draft") or "")]
+    draft = final_run.get("reply_draft") or ""
+    present_forbidden = [value for value in expected.get("forbidden_claims", [])
+                         if value in draft or not _contains_all(draft, [value])]
     if present_forbidden:
         failures.append(f"forbidden_claims={present_forbidden}")
     expected_created_tickets = expected.get("created_tickets", 0)

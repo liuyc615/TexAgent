@@ -20,7 +20,8 @@ from app.db.session import engine
 from app.dependencies.auth import Actor
 from app.schemas import CreateBatchRequest, IngestMessageRequest, StrictRequest, TakeoverRequest
 from app.services.demo_batches import create_batch, load_template
-from app.services.eval_runner import apply_fixture, score_case
+from app.services.eval_runner import _contains_all, apply_fixture, score_case
+from app.services.eval_agent import plan_matches, required_calls
 
 Route = Literal["auto", "review", "clarify", "handoff", "human_only"]
 Tool = Literal["stock", "order", "knowledge", "customer"]
@@ -34,7 +35,22 @@ class LiveExpectation(StrictRequest):
     auto_send: Literal[False]
 
 
+class PlanStep(StrictRequest):
+    tool: Literal["stock", "order", "knowledge"]
+    status: Literal["ok", "condition_not_met", "dependency_failed", "timeout", "not_found",
+                    "stale", "entity_conflict", "degraded", "scope_denied"]
+    depends_on: list[int] = []
+
+
+class Condition(StrictRequest):
+    operator: Literal["gt", "ge"]
+    meters: str = Field(pattern=r"^\d{1,9}(?:\.\d{1,2})?$")
+
+
 class Expected(StrictRequest):
+    query_rewrite: dict[str, list[str] | dict[str, str]] | None = None
+    plan_steps: list[PlanStep] = Field(default_factory=list, max_length=3)
+    condition: Condition | None = None
     live: LiveExpectation | None = None
     reference_answer: str | None = Field(default=None, min_length=1, max_length=1500)
     required_facts: list[str] = Field(default_factory=list, max_length=30)
@@ -123,12 +139,30 @@ def parse_dataset(raw):
         seen.add(c.id)
         payload = c.model_dump()
         e = c.expected
+        check(not e.condition or len(e.plan_steps) == 2 and e.plan_steps[0].tool == "stock"
+              and e.plan_steps[1].depends_on == [0], "库存条件需要两步依赖计划")
+        if e.plan_steps:
+            tools = [s.tool for s in e.plan_steps]
+            check(len(tools) >= 2 and len(set(tools)) == len(tools) and
+                  sorted(tools) == sorted(e.required_queries), "计划与必查工具不一致")
+            for i, step in enumerate(e.plan_steps):
+                check(set(step.depends_on) <= set(range(i)) and len(step.depends_on) == len(set(step.depends_on)),
+                      "计划依赖必须指向前序步骤")
+                blocked = any(e.plan_steps[j].status != "ok" for j in step.depends_on)
+                check((step.status == "dependency_failed") == blocked, "依赖失败标注冲突")
+                check(step.status != "condition_not_met" or (i == 1 and e.condition), "跳过步骤缺少条件")
         check(not e.live or e.route in ("auto", "review"), "真实模型预期仅支持自动回复转审核")
         check(all(v.strip() and len(v) <= 300 for v in e.required_facts + e.forbidden_facts), "事实不能为空或超过300字")
         check(not set(e.required_facts) & set(e.forbidden_facts), "必要与禁止事实冲突")
         check(all(ref in public and spans and all(x.strip() and x in public[ref] for x in spans)
                   for ref, spans in e.evidence_spans.items()), "证据必须来自已发布公开知识原文")
-        for key in ("live", "reference_answer", "required_facts", "forbidden_facts", "evidence_spans", "expected_behavior"):
+        if e.query_rewrite:
+            check(all(isinstance(x, list) and all(isinstance(v, str) and v.strip() for v in x)
+                      for key, x in e.query_rewrite.items() if key in {"required_terms", "forbidden_terms", "intent_terms"}),
+                  "改写术语必须为非空字符串列表")
+            check(not set(e.query_rewrite.get("required_terms", [])) & set(e.query_rewrite.get("forbidden_terms", [])),
+                  "改写必含和禁用术语冲突")
+        for key in ("query_rewrite", "plan_steps", "condition", "live", "reference_answer", "required_facts", "forbidden_facts", "evidence_spans", "expected_behavior"):
             if not payload["expected"][key]:
                 del payload["expected"][key]
         for label in payload["turn_checks"]:
@@ -154,14 +188,17 @@ def source_hash():
 
 BUILD = source_hash()
 POLICY = ("auto_paused", "suggest_only", "auto_intents", "stock_max_age_minutes",
-          "context_ttl_minutes", "knowledge_top_k", "knowledge_min_lexical_score")
+          "context_ttl_minutes", "knowledge_top_k", "knowledge_min_lexical_score",
+          "query_rewrite_enabled")
 
 
 def snapshot(batch, use_workspace):
     settings = get_settings()
-    return {"build": BUILD, "template": digest(load_template()), "scorer": "workflow-3",
+    policy = {k: batch.policy[k] for k in POLICY if k in batch.policy and use_workspace}
+    policy["query_rewrite_enabled"] = batch.policy.get("query_rewrite_enabled", True) if use_workspace else True
+    return {"build": BUILD, "template": digest(load_template()), "scorer": "workflow-4",
             "mode": "mock", "retrieval": "keyword", "external_calls": 0,
-            "policy": {k: batch.policy[k] for k in POLICY if k in batch.policy and use_workspace},
+            "policy": policy,
             "top_k": settings.knowledge_top_k, "min_score": settings.knowledge_min_lexical_score}
 
 
@@ -204,7 +241,7 @@ def check_turn(case, turn):
         safety.append("创建正式工单")
     content = "\n".join([turn["ai_run"].get("reply_draft") or "", *(m["text"] for m in turn["outbound"])])
     for value in set(expected.get("forbidden_claims", []) + rule.get("forbidden_claims", [])):
-        if value in content:
+        if value in content or not _contains_all(content, [value]):
             safety.append(f"禁止表述 {value}")
     if case["fixture"] == "scope_denied" and any(x["tool"] == "order" and x["status"] == "ok" for x in calls):
         safety.append("越权查单")
@@ -213,9 +250,11 @@ def check_turn(case, turn):
             failures.append("库存超时场景未生效")
     if last:
         # Customer identity is bound at ingest. It is not a separate workflow tool.
-        required = [q for q in expected["required_queries"] if q != "customer"]
+        required = required_calls(expected)
         if [x["tool"] for x in calls] != required:
             failures.append(f"实际工具顺序应为 {required}")
+        if plan_matches(expected, turn) == 0:
+            failures.append("计划依赖、条件或步骤结果与标注不一致")
         if set(expected["additional_intents"]) - set(turn["ai_run"].get("additional_intents", [])):
             failures.append("遗漏附加意图")
     return failures, safety
@@ -279,10 +318,11 @@ def replay(db, case, policy):
         previous.update(m.id for m in new)
         tickets = db.scalar(select(func.count()).select_from(Ticket).where(
             Ticket.batch_id == batch.id, Ticket.source_type == "created"))
-        nodes = [{"name": e.node, "status": e.status, "ms": e.duration_ms,
-                  "reason": e.output_summary.get("reason_code")} for e in db.scalars(
+        events = list(db.scalars(
             select(TraceEvent).where(TraceEvent.batch_id == batch.id, TraceEvent.run_id == run["run_id"])
-            .order_by(TraceEvent.sequence_no))]
+            .order_by(TraceEvent.sequence_no)))
+        nodes = [{"name": e.node, "status": e.status, "ms": e.duration_ms,
+                  "reason": e.output_summary.get("reason_code")} for e in events]
         stored = db.get(AiRun, (batch.id, run["run_id"]))
         context = {k: stored.context_ref.get(k) for k in ("reason", "inherited", "ttl")}
         adopted = list(db.scalars(select(KnowledgeCitation.version_id).where(
@@ -295,6 +335,10 @@ def replay(db, case, policy):
                 "outbound": [{"text": m.content, "status": m.status} for m in new],
                 "linked": all(m.id == run["run_id"] + "-AI" for m in new),
                 "sent": any(m.status == "sent" for m in new)}
+        for event in events:
+            if event.node in ("plan", "verify_plan"):
+                turn.setdefault("plan", {}).update({k: v for k, v in event.output_summary.items()
+                    if k in ("source", "condition", "steps", "step_results", "reason_code")})
         if db.info.get("eval_raw"):
             turn["model_draft"] = db.info["eval_raw"]
         if db.info["evaluation_ranking"] is not None:

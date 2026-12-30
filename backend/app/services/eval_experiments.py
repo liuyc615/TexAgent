@@ -13,7 +13,7 @@ from app.core.config import get_settings
 from app.core.timezone import SHANGHAI
 from app.db.models import ModelBudgetReservation, ModelLibrary
 from app.schemas import StrictRequest
-from app.services import eval_ranking, eval_scoring, knowledge_reranker, model_budget
+from app.services import eval_query_rewrite, eval_ranking, eval_scoring, knowledge_reranker, model_budget
 from app.services.ai_options import model_settings
 from app.services.deepseek import DeepSeekClient
 from app.services.eval_center import digest, snapshot
@@ -21,6 +21,8 @@ from app.services.model_library import apply_profile, catalog
 
 
 class Experiment(StrictRequest):
+    planning: bool | None = Field(default=None, strict=True)
+    query_rewrite_enabled: bool | None = Field(default=None, strict=True)
     rerank: bool = Field(default=False, strict=True)
     name: str | None = Field(default=None, max_length=80)
     mode: Literal["mock", "live"] = "mock"
@@ -65,7 +67,7 @@ def resolve(db, workspace, exp):
         prices = (s.deepseek_input_cny_per_million, s.deepseek_cached_input_cny_per_million, s.deepseek_output_cny_per_million)
         if any(p is None or p < 0 for p in prices) or (s.chat_provider != "ollama" and (not prices[0] or not prices[2])):
             reject("模型单价不完整，不能启动真实评测")
-    elif exp.judge or exp.reply_prompt or exp.intent_prompt or exp.model_id:
+    elif exp.judge or exp.reply_prompt or exp.intent_prompt or exp.model_id or exp.planning:
         reject("Mock 不执行提示词或模型裁判")
     if exp.retrieval != "keyword":
         saved = next((p for p in (library.profiles.values() if library else [])
@@ -109,6 +111,8 @@ def experiment_snapshot(db, batch, workspace_policy, exp, cases):
                          ("context_ttl_minutes", exp.ttl)):
         if value is not None:
             policy[field] = value
+    if exp.query_rewrite_enabled is not None:
+        policy["query_rewrite_enabled"] = exp.query_rewrite_enabled
     prompts = {}
     turns = sum(len(c["turns"]) for c in cases) * exp.repeats
     if turns > 1200:
@@ -120,6 +124,8 @@ def experiment_snapshot(db, batch, workspace_policy, exp, cases):
                 if key in batch.policy:
                     policy[key] = batch.policy[key]
             prompts = dict(batch.configuration.get("ai_instructions", {}))
+        if exp.planning is not None:
+            policy["planning_enabled"] = exp.planning
         for key, value in (("reply_instructions", exp.reply_prompt), ("intent_instructions", exp.intent_prompt)):
             if value is not None:
                 prompts[key] = value.strip()
@@ -221,7 +227,9 @@ def metrics(rows):
     rag = [s for s in samples if s.get("expected", {}).get("expected_customer_refs") and s["turns"]]
     memory = [s for s in samples if len(s["turns"]) > 1]
     reranked = [t for t in turns if (t.get("ranking") or {}).get("status") == "applied"]
-    return {"quality": eval_scoring.summarize(samples), "ranking": eval_ranking.summarize(rows),
+    return {"quality": eval_scoring.summarize(samples),
+            "query_rewrite": {"version": eval_query_rewrite.VERSION, "metrics": eval_query_rewrite.summarize(rows)},
+            "ranking": eval_ranking.summarize(rows),
             "rerank_before": eval_ranking.summarize(rows, before=True),
             "rerank_after": eval_ranking.summarize([{"id": r["id"], "turns": [
                 t for t in r["turns"] if (t.get("ranking") or {}).get("status") == "applied"

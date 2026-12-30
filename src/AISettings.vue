@@ -226,6 +226,8 @@ function describe(key, value) {
           </div>
           <p>模型切换确认后立即生效。<button type="button" class="text-button" @click="tab='模型配置'">管理模型</button></p>
           <h2>知识召回</h2><p>用于客户问答和人工辅助。未找到充分依据时交由人工审核。</p>
+          <label class="ai-switch"><input type="checkbox" v-model="draft.query_rewrite_enabled">启用知识查询意图扩展词</label>
+          <small>开启时在原问题后追加规则术语，辅助知识召回；关闭时直接使用原问题。型号和色号筛选不受影响，不额外调用模型。</small>
           <div class="ai-grid">
             <label>默认检索模式<select v-model="draft.retrieval_mode">
               <option value="keyword">全文检索</option>

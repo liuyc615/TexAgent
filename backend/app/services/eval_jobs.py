@@ -15,6 +15,7 @@ from app.db.session import SessionLocal
 from app.services.eval_center import BUILD, CRITICAL, digest, evaluate, load_template, source_hash
 from app.services.eval_runner import summarize_results, _contains_all
 from app.services.eval_scoring import evaluate_scores
+from app.services import eval_matrix
 from app.services.eval_experiments import combine, judge, metrics, runtime, settle
 
 log = logging.getLogger(__name__)
@@ -150,12 +151,16 @@ def process_one(batch_id=None):
                     raise RuntimeError("workspace frozen")
                 run.updated_at = func.now()
                 db.commit()
+                if run.scope == eval_matrix.SCOPE:
+                    result = eval_matrix.execute(case, settings)
+                    break
                 samples.append(execute(case, run.snapshot, settings, live, judge_settings))
                 if live and (samples[-1].get("uncertain") or metrics(samples[-1:])["unknown_cost"] or
                              Decimal(run.summary.get("cost", "0")) + Decimal(metrics(samples)["cost"]) >
                              Decimal(run.snapshot["reserved"])):
                     break
-            result = combine(samples)
+            if run.scope != eval_matrix.SCOPE:
+                result = combine(samples)
             results.append(result)
             db.refresh(run, with_for_update=True)
             if run.lease != token:
@@ -166,7 +171,8 @@ def process_one(batch_id=None):
                 run.status = "cancelled"
             elif len(results) == len(cases):
                 run.status = "completed"
-            run.summary = report(cases, results, run.scope, run.status)
+            run.summary = (eval_matrix.summarize(results) if run.scope == eval_matrix.SCOPE
+                           else report(cases, results, run.scope, run.status))
             if live:
                 if run.summary["verdict"] != "阻断":
                     run.summary["verdict"] = "仅诊断" if run.status == "completed" else "证据不足"

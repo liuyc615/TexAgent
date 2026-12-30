@@ -30,6 +30,7 @@ class AIOptions(StrictRequest):
     reranker_top_n: int | None = Field(default=None, ge=10, le=40, strict=True)
     reranker_timeout_ms: int | None = Field(default=None, ge=100, le=30000, strict=True)
     knowledge_top_k: int | None = Field(default=None, ge=1, le=10)
+    query_rewrite_enabled: bool | None = Field(default=None, strict=True)
     understanding_enabled: bool | None = None
     planning_enabled: bool | None = None
     generation_enabled: bool | None = None

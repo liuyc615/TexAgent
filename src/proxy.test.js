@@ -21,7 +21,9 @@ test('Vite preserves the browser Host and Origin for the API same-origin check',
     if (previous === undefined) delete process.env.TEXAGENT_API_TARGET
     else process.env.TEXAGENT_API_TARGET = previous
   })
-  const { default: config } = await import('../vite.config.js')
+  const { default: createConfig } = await import('../vite.config.js')
+  const config = createConfig({ command: 'serve', mode: 'development' })
+  assert.equal(config.server.proxy['/api'].target, upstream)
   const vite = await createViteServer({
     configFile: false,
     server: { ...config.server, middlewareMode: true, hmr: false, watch: null },
