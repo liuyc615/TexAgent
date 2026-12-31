@@ -1,11 +1,13 @@
 import time
 
 from app.agent.policy import batch_policy
+from app.agent.entities import consultation_topic
 from app.agent.runtime import WorkflowRuntime, reserved_by
 from app.agent.state import WorkflowState
 from app.agent.templates import rule_draft
 from app.agent.trace import append_trace
-from app.agent.validation import reply_validation_error
+from app.agent.validation import customer_body, reply_validation_error
+from app.services import service_guidance
 from app.services.deepseek import ReplyPrediction
 from app.services.deepseek import compose as deepseek_compose
 
@@ -50,11 +52,19 @@ def compose(state: WorkflowState, *, ctx: WorkflowRuntime) -> dict:
     reply, route_name, used_refs, reason, guidance = rule_draft(state)
     calls = list(state.get("llm_calls", []))
     llm = None
+    adjustment = None
     policy = batch_policy(state["batch"])
     settings = ctx.settings_for(getattr(state["batch"], "id", None), policy)
     prompts = (getattr(state["batch"], "configuration", None) or {}).get("ai_instructions", {})
     if state.get("complexity") == "complex":
         route_name = "review"
+    elif state["intent"] == "cert" and consultation_topic(state["message"].content) == "environmental_claim":
+        # Advertising claims require verified documentation. Keep the controlled response.
+        if not guidance:
+            reply = "缺少可核验证据，暂不能确认环保声明，请由客服核实相关资料。"
+            used_refs = []
+        route_name = "review"
+        reason = "ENVIRONMENTAL_CLAIM_REVIEW"
     elif calls and calls[-1].get("error_code") == "LOW_CONFIDENCE":
         reason = "LOW_CONFIDENCE"
         if route_name not in {"handoff", "human_only"}:
@@ -63,6 +73,12 @@ def compose(state: WorkflowState, *, ctx: WorkflowRuntime) -> dict:
         reason = "MODEL_FALLBACK"
         if route_name not in {"handoff", "human_only"}:
             route_name = "review"
+    elif (state["intent"] == "spec" and route_name == "review"
+          and state.get("spec_check", {}).get("reason") == "NO_EVIDENCE"
+          and not state["additional_intents"]):
+        product = state["entities"].get("product_id")
+        reply = f"{product} 的{reply}" if product else reply
+        reason = "SPEC_EVIDENCE_MISSING"
     elif (
         not ctx.force_mock
         and settings.ai_mode == "live"
@@ -80,7 +96,8 @@ def compose(state: WorkflowState, *, ctx: WorkflowRuntime) -> dict:
                 else None
             ),
             settings=settings,
-            instructions=prompts.get("reply_instructions", ""),
+            instructions=service_guidance.draft_requirements(state, guidance)
+            + "\n" + (prompts.get("reply_instructions") or ""),
             retry=policy.get("retry_enabled", True) and not any(c["attempt"] > 1 for c in calls),
             text=state["message"].content,
             intent=state["intent"],
@@ -93,8 +110,13 @@ def compose(state: WorkflowState, *, ctx: WorkflowRuntime) -> dict:
             if ctx.db.info.get("eval_prepaid") is True:
                 from app.services.eval_scoring import capture
                 ctx.db.info["eval_raw"] = capture(state, prediction)
-            reason = reply_validation_error(prediction, state, reply)
-            if not reason and state["intent"] in {"cert", "after_sales"}:
+            cleaned = customer_body(prediction, state)
+            revised, adjustment = service_guidance.refine_body(cleaned, state, guidance)
+            if not adjustment and cleaned != prediction.body:
+                adjustment = "citation"
+            prediction = prediction.model_copy(update={"body": revised})
+            reason = reply_validation_error(prediction, state, reply, guidance)
+            if not reason and (guidance or state["intent"] in {"cert", "after_sales"}):
                 knowledge_refs = {
                     item["reference"]
                     for item in state["evidence"]
@@ -102,20 +124,37 @@ def compose(state: WorkflowState, *, ctx: WorkflowRuntime) -> dict:
                     and item.get("reference") in prediction.evidence_refs
                 }
                 if guidance and (
-                    knowledge_refs != {guidance.reference}
+                    guidance.reference not in knowledge_refs
                     or not all(field in prediction.body for field in guidance.fields)
                 ):
                     reason = "CHECKLIST_REFERENCE_MISMATCH"
                 elif not guidance and knowledge_refs:
                     reason = "CHECKLIST_REFERENCE_MISMATCH"
+            if not reason and service_guidance.color_review(state) and (
+                not any(term in prediction.body for term in ("同一光源", "相同光源", "同一光线", "相同光线"))
+                or any(term in prediction.body for term in ("套色", "花距", "整幅定位图"))
+            ):
+                reason = "COLOR_REVIEW_MISMATCH"
+            if not reason and service_guidance.repeated_request(prediction.body, guidance):
+                reason = "KNOWN_FIELD_REQUESTED"
+            if (not reason and state["intent"] == "after_sales"
+                    and service_guidance.asks_for_photos(state["message"].content)
+                    and not service_guidance.photo_details(prediction.body)):
+                reason = "PHOTO_DETAILS_MISSING"
+            if (not reason and state["intent"] == "after_sales" and "工单" in state["message"].content
+                    and "工单草稿" not in prediction.body):
+                reason = "TICKET_DRAFT_NOTICE_REQUIRED"
             if ctx.db.info.get("eval_prepaid") is True:
-                ctx.db.info["eval_raw"]["accepted"] = not reason
+                raw = ctx.db.info["eval_raw"]
+                raw["accepted"] = not reason and not adjustment
+                if adjustment:
+                    raw.update(adjustment=adjustment, adjusted_accepted=not reason)
             if reason:
                 llm.status, llm.error_code = "rejected", reason
             else:
                 reply = prediction.body
                 used_refs = prediction.evidence_refs
-        reason = "MODEL_FALLBACK" if llm.error_code else "MODEL_REVIEW"
+        reason = "MODEL_FALLBACK" if llm.error_code else "MODEL_ADJUSTED" if adjustment else "MODEL_REVIEW"
         calls.extend(llm.attempts())
         # V1 cloud-generated drafts require review. Existing deterministic
         # inventory, greeting and clarification paths keep their routes.
@@ -131,6 +170,7 @@ def compose(state: WorkflowState, *, ctx: WorkflowRuntime) -> dict:
             {"route": state["route"], "evidence_refs": state["evidence_refs"]},
             {
                 "draft_created": True,
+                "adjustment": adjustment,
                 "model_call": llm.metadata() if llm else None,
                 "attempts": [
                     {

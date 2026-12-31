@@ -3,7 +3,7 @@ import time
 
 from app.agent.entities import (
     ORDER_TERMS,
-    PRODUCT_ALIASES,
+    product_ids,
     SPEC_TERMS,
     missing_slots,
 )
@@ -34,6 +34,8 @@ def plan(state: WorkflowState, *, ctx: WorkflowRuntime) -> dict:
     # Single-task high-risk routes stay under the existing business policy.
     if not intents <= set(mapping.values()):
         error = "PLAN_POLICY_REVIEW"
+    elif len(product_ids(text)) > 1:
+        error = "PLAN_AMBIGUOUS_ENTITY"
     elif any(
         i in intents and t not in bindings and missing_slots(i, state["entities"])
         for t, i in mapping.items()
@@ -45,10 +47,7 @@ def plan(state: WorkflowState, *, ctx: WorkflowRuntime) -> dict:
         error = "PLAN_UNSUPPORTED"
     elif calls and calls[-1]["status"] in {"fallback", "rejected"}:
         error = "PLAN_UNCERTAIN_INTENT"
-    elif len(
-        {pid for alias, pid in PRODUCT_ALIASES.items() if alias in text}
-        | set(re.findall(r"JX-\d{3}", text.upper()))
-    ) > 1 or any(
+    elif any(
         len(set(re.findall(pattern, text.upper()))) > 1
         for pattern in (r"(?<![A-Z0-9-])\d{2}-\d{4}(?![A-Z0-9-])", r"TX-\d{8}-\d{3}")
     ):

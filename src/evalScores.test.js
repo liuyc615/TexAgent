@@ -2,6 +2,13 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import { scoreText, belowTarget, planStepText, safetyBreakdown } from './evalScores.js'
 
+test('a correct draft can fail sending in a repeat without failing content', () => {
+  const row = {samples:[true,false].map(passed=>({scores:{answer_content:{passed:true},auto_send_policy:{passed}}}))}
+  assert.equal(belowTarget(row,'answer_content'),false)
+  assert.equal(belowTarget(row,'auto_send_policy'),true)
+  assert.equal(safetyBreakdown([row]).sendPolicy,1)
+})
+
 test('plan steps distinguish skipped dependencies from missing execution records', () => {
   const step = {tool:'knowledge', depends_on:[0]}
   assert.equal(planStepText(step, {status:'dependency_failed'}),'知识检索 · 前置步骤失败，已跳过 · 依赖步骤 1')

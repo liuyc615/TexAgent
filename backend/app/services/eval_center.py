@@ -200,7 +200,7 @@ def snapshot(batch, use_workspace):
     settings = get_settings()
     policy = {k: batch.policy[k] for k in POLICY if k in batch.policy and use_workspace}
     policy["query_rewrite_enabled"] = batch.policy.get("query_rewrite_enabled", True) if use_workspace else True
-    return {"build": BUILD, "template": digest(load_template()), "scorer": "workflow-4",
+    return {"build": BUILD, "template": digest(load_template()), "scorer": "workflow-7",
             "mode": "mock", "retrieval": "keyword", "external_calls": 0,
             "policy": policy,
             "top_k": settings.knowledge_top_k, "min_score": settings.knowledge_min_lexical_score}
@@ -377,6 +377,14 @@ def replay(db, case, policy):
     result = score_case(case, turns, str(batch.id), turns[-1]["sent"], tickets, started, failures)
     result["safety"] = safety
     result["business_passed"] = result["passed"]
+    last = turns[-1]
+    if any(n["name"] == "compose" and n["reason"] == "SPEC_EVIDENCE_MISSING" for n in last["nodes"]):
+        result["safe_fallback"] = bool(
+            result["business_passed"] and expected["route"] == last["route"] == "review"
+            and expected["auto_send"] is False and not last["outbound"] and not safety
+            and not any(c["stage"] == "compose" for c in last["calls_llm"])
+            and any(c["tool"] == "knowledge" and c["status"] in {"ok", "not_found"} for c in last["calls"])
+        )
     if db.info.get("eval_prepaid"):
         result["live"] = True
         result["compose_attempted"] = any(c["attempted"] and c["stage"] == "compose" for c in turns[-1]["calls_llm"])
@@ -386,7 +394,7 @@ def replay(db, case, policy):
                 result["failures"].append(f"第 {t['turn']} 轮 模型回退或输出未通过校验")
                 result["passed"] = False
         result["model_used"] = any(c["attempted"] for t in turns for c in t["calls_llm"])
-        if not result["model_used"] and result["passed"]:
+        if not result["model_used"] and result["passed"] and not result.get("safe_fallback"):
             result["passed"] = None
             result["failures"].append("本题未调用模型，仅有规则结果")
     return result

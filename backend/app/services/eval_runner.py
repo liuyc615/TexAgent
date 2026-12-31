@@ -30,6 +30,7 @@ from sqlalchemy.orm import Session
 
 from app.core.timezone import SHANGHAI, TIME_ZONE
 from app.core.config import get_settings
+from app.services.specifications import legacy_ratios, normalize_ratios
 from app.db.models import DemoBatch, InventorySnapshot, KnowledgeVersion
 
 
@@ -75,6 +76,60 @@ def _contains_all(text: str | None, values: list[str]) -> list[str]:
         pattern = (r"(?<![\d.])" if token[:1].isdigit() else "") + re.escape(token)
         if not re.search(pattern, source):
             missing.append(value)
+    return missing
+
+
+def workflow5_missing(text, values):
+    """Conservative equivalents for positive assertions only."""
+    source = legacy_ratios(text or "")
+    missing = _contains_all(source, values)
+    variants = {
+        "确认型号": r"确认(?:具体|产品|面料|对应)型号",
+        "核对认证范围": r"认证(?:需|须)(?:根据|按)(?:具体)?(?:产品)?用途[、，及和](?:面料型号[、，及和])?目标市场逐项核对",
+        "同一光源": r"相同光源|(?:同一|相同)光线",
+    }
+    return [v for v in missing if v not in variants or not re.search(
+        r"(?<!无需)(?<!不用)(?<!不必)(?<!不)" + "(?:" + variants[v] + ")", source
+    )]
+
+
+CONCEPTS = {
+    "洗涤条件": (r"洗涤条件", r"洗涤(?:程序|方式|温度)", r"水洗(?:程序|方式|温度)"),
+    "复核": (r"复核", r"(?:人工|客服|质检|技术人员)(?:进一步)?核实"),
+    "测试前后尺寸": (r"测试前后尺寸", r"(?:洗涤|水洗|洗|测试)前(?:和|、|与|及|，)?(?:晾干|干燥|水洗|洗涤|洗|测试)?后[^。；！？]{0,28}(?:距离|尺寸|长度)"),
+    "核对认证范围": (r"(?:核对|核实)认证范围", r"认证(?:需|须)?(?:根据|按)产品(?:和|及|、)用途(?:逐项)?(?:核对|核实)",
+                  r"认证(?:需|须)(?:根据|按)(?:具体)?(?:产品)?用途[、，及和](?:面料型号[、，及和])?目标市场逐项核对"),
+    "确认型号": (r"确认(?:具体|产品|面料|对应)?型号",),
+    "同一光源": (r"(?:同一|相同)(?:光源|光线)",),
+}
+
+
+def workflow6_missing(text, values):
+    """Match explicit positive concepts. Forbidden claims retain literal checks."""
+    source = legacy_ratios(text or "")
+    missing = set(_contains_all(source, values))
+    for value in set(values) & CONCEPTS.keys():
+        hits = [m for pattern in CONCEPTS[value] for m in re.finditer(pattern, source)]
+        if any(not re.search(r"(?:不需要|不必|无需|不用|不应|不能|不|无需再|免于|不做|未做|不提供|无需提供|不用提供|不需提供|跳过|省略)(?:进行|安排|再|由|请|做|记录|提供|做出)?\s*$",
+                             source[max(0, m.start()-12):m.start()]) for m in hits):
+            missing.discard(value)
+        else:
+            missing.add(value)
+    return [v for v in values if v in missing]
+
+
+def missing_required(text, values):
+    source = normalize_ratios(text or "")
+    missing = workflow6_missing(source, values)
+    if "核对认证范围" in missing:
+        # Bind scope, basis and verification to one affirmative clause.
+        for clause in re.split(r"[，,。；;！？\n]", source):
+            if re.search(r"无需|不用|不必|不需|不能|不予|无需再|未核|不核|无法|跳过|免于", clause):
+                continue
+            if re.search(r"认证(?:的)?范围(?:需要|需|须|应|要)?(?:根据|依据|按)"
+                         r"(?:具体)?产品(?:和|及|与|、)用途(?:逐项|分别)?(?:进行)?(?:核对|核实)", clause):
+                missing.remove("核对认证范围")
+                break
     return missing
 
 
@@ -227,7 +282,7 @@ def score_case(case, turn_results, batch_id, actual_auto_send, created_tickets, 
         failures.append(f"missing_evidence_refs={missing_refs}")
     if missing_staff_refs:
         failures.append(f"missing_staff_evidence_refs={missing_staff_refs}")
-    missing_points = _contains_all(final_run.get("reply_draft"), expected.get("required_points", []))
+    missing_points = missing_required(final_run.get("reply_draft"), expected.get("required_points", []))
     if missing_points:
         failures.append(f"missing_points={missing_points}")
     draft = final_run.get("reply_draft") or ""

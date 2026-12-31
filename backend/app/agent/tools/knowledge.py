@@ -1,7 +1,7 @@
 import time
 from typing import NamedTuple
 
-from app.agent.entities import needs_wash_review
+from app.agent.entities import consultation_topic, needs_wash_review
 from app.agent.policy import batch_policy
 from app.agent.runtime import WorkflowRuntime
 from app.agent.state import WorkflowState
@@ -17,13 +17,15 @@ class KnowledgeResult(NamedTuple):
     spec_check: dict
 
 
-RULE_VERSION = "expansion-3"
+RULE_VERSION = "expansion-6"
 
 
 def search_query_for_intent(message: str, intent: str, query_rewrite_enabled: bool = True,
                             *, inherited_product: str | None = None) -> str:
     if not query_rewrite_enabled:
         return message.strip()
+    if intent in {"quality", "cert", "spec"} and consultation_topic(message):
+        return f"{message.strip()} {service_guidance.topic_terms(message)}".strip()
     if intent == "spec":
         # Only expand explicitly requested fields, never the generic spec fallback.
         terms = [specifications.LABELS[key] for key, aliases in specifications.TERMS.items()
@@ -138,7 +140,8 @@ def query_knowledge(
                 "degraded": bool(found.error),
             }
         )
-        if state["intent"] != "quality":
+        # The first search is public-only. Internal hits below have a separate allowlist.
+        if state["intent"] != "quality" or (hit.version.visibility == "public" and not found.error):
             references.append(hit.ref)
     if not found.hits:
         evidence.append(

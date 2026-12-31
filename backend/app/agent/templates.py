@@ -1,6 +1,6 @@
 from typing import NamedTuple
 
-from app.agent.entities import needs_wash_review
+from app.agent.entities import consultation_topic, needs_wash_review, product_ids
 from app.agent.state import WorkflowState
 from app.core.timezone import parse_time
 from app.services import service_guidance
@@ -29,12 +29,18 @@ def rule_draft(state: WorkflowState) -> RuleDraft:
         route_name == "review"
         and state.get("complexity") != "complex"
         and not state["additional_intents"]
-        and state["intent"] in {"cert", "after_sales"}
+        and (state["intent"] in {"cert", "after_sales"}
+             or consultation_topic(state["message"].content))
     ):
         guidance = service_guidance.select_guidance(
             state["intent"], state["message"].content, state["evidence"], state["evidence_refs"]
         )
         reason = "PUBLIC_CHECKLIST" if guidance else "CHECKLIST_UNAVAILABLE"
+    if guidance:
+        guidance = service_guidance.tailor_guidance(guidance, state, order_result)
+        return RuleDraft(guidance.text, "review", [guidance.reference], reason, guidance)
+    if route_name == "review" and len(product_ids(state["message"].content)) > 1:
+        return RuleDraft("涉及多个型号，请先确认型号，由客服逐项核实。", "review", [], "MULTIPLE_PRODUCTS", None)
     if state.get("complexity") == "complex":
         reason = state.get("plan_error")
         if reason:
@@ -91,26 +97,22 @@ def rule_draft(state: WorkflowState) -> RuleDraft:
                     "请补充洗涤条件、测试前后尺寸和样布标签，"
                     "技术质检会对照标准复核。复核完成前暂不判断是否超标或原因，之后再向您反馈。"
                 )
-            elif any(
-                term in quality_text
-                for term in ("色差", "色偏", "偏紫", "颜色", "染错", "样卡", "留样")
-            ):
+            elif service_guidance.color_review(state):
                 reply = (
-                    "请提供同一光源下的对比图和样布标签，"
-                    "技术质检会对照确认样与留样核对复核。复核完成前暂不判断原因或责任，之后再向您反馈。"
+                    "不同光源会影响颜色观感。请提供实物与确认样在同一光源下的对比图和样布标签，"
+                    "技术质检会核对确认样与留样。复核完成前暂不判断原因或责任。"
                 )
             else:
                 reply = (
                     "请提供问题描述、样布标签和相关照片，"
                     "技术质检会对照确认样与留样复核，复核完成前暂不判断原因或责任。"
                 )
-        elif guidance:
-            reply = guidance.text
-            used_refs = [guidance.reference]
         elif state["intent"] == "cert":
             reply = "暂时没有可确认的资料，需请客服重新核对认证范围或核实报告后再回复。"
         elif state["intent"] == "after_sales":
             reply = "售后申请需人工核实。您可以先提供问题描述、照片和样布标签，方便客服了解情况。"
+            if "工单" in state["message"].content:
+                reply += "客服核实后可整理工单草稿。"
         if state["intent"] in {"order", "delivery"} and order_result:
             used_refs = [f"order:{order_result['order_id']}"]
             eta = (

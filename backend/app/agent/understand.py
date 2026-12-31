@@ -12,6 +12,7 @@ from app.agent.entities import (
     SPEC_TERMS,
     STOCK_TERMS,
     extract_entities,
+    product_ids,
     find_additional_intents,
 )
 from app.agent.policy import batch_policy
@@ -173,6 +174,8 @@ def understand(state: WorkflowState, *, ctx: WorkflowRuntime) -> dict:
                 intent_source = "model"
         calls.extend(llm.attempts())
     additional_intents = find_additional_intents(text, intent)
+    if len(product_ids(text)) > 1:
+        entities.pop("product_id", None)
     return {
         "intent": intent,
         "additional_intents": additional_intents,

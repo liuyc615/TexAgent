@@ -40,6 +40,11 @@ export function diagnose(row, topK) {
     const turns=s.turns || []
     const last=turns.at(-1)
     const expected=s.expected || row.case?.expected || {}
+    const draft=last?.ai_run?.reply_draft || ''
+    if (/请客户(?:提供|确认|补充|核对)|请补充客户描述的/.test(draft)) reasons.add('疑似内部话术')
+    if (/下一步.{0,20}(?:上述|以上|前述)/.test(draft) ||
+        (draft.match(/人工核实/g) || []).length > 1) reasons.add('疑似重复提示')
+    if (expected.intent==='spec' && /如需.{0,16}请(?:告知|补充|提供)/.test(draft)) reasons.add('规格答复追加追问')
     const failures=s.failures || []
     if (s.passed===false && !turns.length || !last && failures.length) reasons.add('执行异常')
     if (failures.some(f=>f.startsWith('intent ') || f.startsWith('intent='))) reasons.add('意图不符')

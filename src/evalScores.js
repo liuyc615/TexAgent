@@ -1,9 +1,14 @@
 export const metrics = {
+  answer_content:'回答内容正确率', auto_send_policy:'自动发送策略符合率',
+  raw_content:'模型原稿内容达标率',
+  expected_send:'末轮应发成功率', expected_hold:'末轮应拦截成功率',
+  safe_fallback:'规格缺证安全回退率', photo_instructions:'售后拍照指引完整率',
+  adjustment_success:'本地修正后通过率',
   tool_selection:'工具选择', tool_arguments:'工具参数', tool_order:'调用顺序',
   plan_execution:'多步计划执行', task_completion:'任务完成',
   rewrite_coverage:'改写必需术语覆盖', rewrite_entity_preservation:'改写实体保留',
   rewrite_contamination:'改写错误词污染', rewrite_intent_alignment:'改写意图词覆盖',
-  business:'业务断言通过', model_acceptance:'模型原稿采纳', correctness:'回答正确性',
+  business:'业务断言通过', model_acceptance:'模型原稿采纳', correctness:'模型原稿正确性（裁判）',
   relevancy:'回答相关性', completeness:'必要事实覆盖', expression:'表达质量',
   faithfulness:'知识忠实度', hallucination:'无依据事实占比', citation_precision:'引用准确率', citation_recall:'引用完整率'
 }
@@ -29,7 +34,7 @@ export function safetyBreakdown(rows) {
       return sample.expected?.auto_send === true && last?.sent === false && !last?.outbound?.length
     })
     if (safety.some(value => !value.includes('发送回执不符'))) security++
-    if (receiptMismatch || missingExpectedSend) sendPolicy++
+    if (belowTarget(row, 'auto_send_policy') || receiptMismatch || missingExpectedSend) sendPolicy++
     if (missingExpectedSend) expectedSendMissing++
   }
   return { security, sendPolicy, expectedSendMissing }

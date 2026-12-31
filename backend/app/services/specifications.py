@@ -4,7 +4,7 @@ import re
 LABELS = {"composition": "成分", "weight_gsm": "克重", "width_cm": "门幅",
           "abrasion_cycles": "耐磨次数"}
 TERMS = {"composition": ("成分", "材质", "各占", "比例", "什么面料", "哪种面料",
-                         "什么纤维", "含量", "占多少", "占几成", "多少棉", "弹性纤维"),
+                         "什么纤维", "含量", "占比", "占多少", "占几成", "多少棉", "弹性纤维"),
          "weight_gsm": ("克重", "每平方米", "多少克", "每平米", "平方重", "一平方多重"),
          "width_cm": ("幅宽", "门幅", "布幅", "多宽", "公分宽"),
          "abrasion_cycles": ("耐磨", "摩擦次数")}
@@ -87,9 +87,40 @@ def assess(found, product, text):
             "reason": reason, "by_ref": by_ref, "reply": "，".join(parts) + "。"}
 
 
+def legacy_ratios(text):
+    return re.sub(r"(涤纶|棉|氨纶|亚麻)\s*占\s*(\d+(?:\.\d+)?)\s*[%％]", r"\2% \1", text)
+
+
+FIBER = r"(?:涤纶|棉|氨纶|亚麻)"
+PERCENT = r"(\d+(?:\.\d+)?)\s*[%％]"
+FIBER_FIRST = re.compile(
+    rf"({FIBER})\s*(?:的\s*)?(?:占比|比例|含量|占)\s*(?:为|是|[:：])?\s*{PERCENT}"
+)
+PERCENT_FIRST = re.compile(rf"(?<![\d.]){PERCENT}\s*({FIBER})(?!纶|麻|混纺)")
+
+
+def normalize_ratios(text):
+    return FIBER_FIRST.sub(r"\2% \1", text)
+
+
+def composition_pairs(text):
+    return {(fiber, float(number)) for number, fiber in PERCENT_FIRST.findall(text)}
+
+
 def supported_claims(text, facts):
     """Reject ungrounded numbers with specification units even when the model ID contains that number."""
+    text = normalize_ratios(text)
     claims = extract(text)
+    if re.search(r"\d+\s*[%％]", text):
+        pairs = composition_pairs(text)
+        if pairs or re.search(rf"{FIBER}\s*(?:的)?(?:含量|比例|占比|占)", text):
+            if (not pairs or len(PERCENT_FIRST.findall(text)) != len(re.findall(r"[%％]", text))
+                    or len({fiber for fiber, _ in pairs}) != len(pairs)
+                    or not any(pairs <= composition_pairs(item.get("composition", {}).get("value", ""))
+                               for item in facts)):
+                return False
+            if "composition" in claims and composition_pairs(claims["composition"]["value"]) == pairs:
+                claims.pop("composition", None)
     for key, value in claims.items():
         if not any(item.get(key, {}).get("value") == value["value"] for item in facts):
             return False

@@ -74,6 +74,7 @@ class Settings(BaseSettings):
     reranker_model_path: str | None = None
     retrieval_mode: str = Field(default="auto", pattern="^(auto|keyword|vector|hybrid)$")
     reranker_top_n: int = Field(default=20, ge=10, le=40)
+    reranker_threads: int = Field(default=3, ge=1, le=32)
     reranker_timeout_ms: int = Field(default=3000, gt=0)
 
 

@@ -1,6 +1,6 @@
 import time
 
-from app.agent.entities import HANDOFF_TERMS, STOCK_TERMS, missing_slots
+from app.agent.entities import HANDOFF_TERMS, STOCK_TERMS, missing_slots, product_ids
 from app.agent.state import WorkflowState
 from app.agent.trace import append_trace
 
@@ -79,6 +79,10 @@ def route(state: WorkflowState) -> dict:
     if secondary_intents:
         queries = list(dict.fromkeys(queries))
         route_name, risk = "review", "high"
+    products = product_ids(state["message"].content)
+    if len(products) > 1 and intent == "spec" and not secondary_intents and route_name not in {"handoff", "human_only"}:
+        route_name, risk = "review", "high"
+        queries = ["knowledge"]
     complexity = _task_complexity(intent, secondary_intents, queries, route_name)
     bindings = []
     if complexity == "complex" and entities.get("order_id") and "order" in queries:
@@ -103,6 +107,7 @@ def route(state: WorkflowState) -> dict:
                 "route": route_name,
                 "queries": queries,
                 "risk_level": risk,
+                "product_ids": list(products),
                 "complexity": complexity,
                 "missing_slots": missing_slots(intent, entities) if route_name == "clarify" else [],
                 "additional_intents": secondary_intents,

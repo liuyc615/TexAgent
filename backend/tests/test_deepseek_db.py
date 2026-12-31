@@ -415,7 +415,7 @@ class DeepSeekDatabaseTests(unittest.TestCase):
         self.db.commit()
         path = f"/api/v1/batches/{batch['batch_id']}/knowledge/search"
 
-        def score(_path, _text, candidates, _deadline):
+        def score(_path, _text, candidates, _deadline, _threads):
             return Ranking({key: float(i) for i, key in enumerate(candidates)}, "test")
 
         with patch("app.api.demo.get_settings", return_value=self.config), patch(
@@ -1233,6 +1233,11 @@ class DeepSeekDatabaseTests(unittest.TestCase):
             Message.batch_id == batch["batch_id"], Message.direction == "outbound")), 0)
 
     def test_manual_citation_bound_to_inbound_and_auto_citation(self):
+        # This fixture stubs vector encoding. Use the same offline settings for
+        # manual search and the workflow, regardless of the developer's .env.
+        api_settings = patch("app.api.agent.get_settings", return_value=self.config)
+        api_settings.start()
+        self.addCleanup(api_settings.stop)
         batch = self.batch()
         self.config.ai_mode = "mock"
         data = self.ingest(batch)

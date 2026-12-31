@@ -319,6 +319,39 @@ class CenterTests(unittest.TestCase):
         self.assertEqual(metrics["tool_arguments"]["passed"], 4)
         self.assertEqual(report["cases"][1]["turns"][0]["agent_check"]["required"], ["stock"])
 
+    def test_reply_variants(self):
+        from app.services.eval_center import evaluate
+        from app.core.config import get_settings
+        settings = get_settings().model_copy(update=dict(ai_mode="mock", embedding_mode="mock",
+                                                        retrieval_mode="keyword", reranker_mode="off"))
+        cases = parse_dataset(SAMPLE.with_name("eval-reply-variants.jsonl").read_text("utf8"))
+        self.assertEqual(len(cases), 8)
+        for case in cases:
+            with self.subTest(case=case["id"]):
+                result = evaluate(case, {}, settings)
+                self.assertTrue(result["passed"], result["failures"])
+
+    def test_knowledge_and_rewrite_regression(self):
+        for source, scope, count in (("eval.jsonl", "rag", 29), ("eval-query-rewrite.jsonl", "rewrite", 22)):
+            with self.subTest(scope=scope):
+                original = SAMPLE.with_name(source).read_text("utf8")
+                dataset = self.post("/datasets", jsonl=original, name=scope)
+                key = self.post("/runs", dataset_id=dataset, scope=scope)
+                for _ in range(count):
+                    self.assertTrue(process_one(self.actor.batch.id))
+                report = self.fetch("/runs/" + key)
+                self.assertEqual(len(report["cases"]), count)
+                failures = {r["id"]: r["failures"] for r in report["cases"] if not r["passed"]}
+                self.assertFalse(failures, failures)
+                for row in report["cases"]:
+                    if row["id"].startswith("N") or (scope == "rewrite" and row["id"] >= "Q17"):
+                        turn = row["turns"][-1]
+                        self.assertEqual(turn["route"], "review")
+                        self.assertFalse(turn["outbound"])
+                        self.assertEqual(turn["adopted"], row["expected"]["expected_customer_refs"])
+                if scope == "rewrite":
+                    self.assertEqual(report["summary"]["query_rewrite"]["metrics"]["rewrite_coverage"]["passed"], count)
+
     def test_query_rewrite_suite(self):
         original = '\n'.join(SAMPLE.with_name('eval-query-rewrite.jsonl').read_text('utf8').splitlines()[:6])
         dataset_id = self.post("/datasets", jsonl=original, name="查询改写")

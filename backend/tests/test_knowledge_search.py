@@ -96,10 +96,12 @@ class KnowledgeTests(unittest.TestCase):
         self.assertEqual(result.summary()["reason_code"], None)
 
     def test_rerank_before_limit_and_stable_ties(self):
+        self.config.reranker_threads = 6
         with patch("app.services.knowledge_reranker._predict",
                    return_value=Ranking(self.scores, "fixture")) as predict:
             result = self.search()
             self.assertEqual(len(predict.call_args.args[2]), 8)
+            self.assertEqual(predict.call_args.args[4], 6)
             self.assertEqual(result.rerank_status, "applied")
             self.assertEqual([h.rrf_rank for h in result.hits], [6, 1, 2, 3, 4])
             self.assertEqual(self.search(1).hits[0].ref, "K6@1")

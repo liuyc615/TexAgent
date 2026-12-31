@@ -3,6 +3,16 @@ import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import {preferred,diagnose,versionNote,comparable} from './evalInsights.js'
 
+test('style hints inspect the final customer draft and do not change pass status',()=>{
+  const sample = reply_draft => ({passed:true,expected:{intent:'spec'},turns:[{ai_run:{reply_draft}}]})
+  const row = sample('成分为全涤。如需进一步确认，请提供型号。')
+  assert.deepEqual(diagnose(row),['规格答复追加追问'])
+  assert.equal(row.passed,true)
+  assert.deepEqual(diagnose(sample('建议先请客户提供样布。')),['疑似内部话术'])
+  assert.deepEqual(diagnose(sample('下一步请核对上述信息。')),['疑似重复提示'])
+  assert.deepEqual(diagnose(sample('请您提供同一光源下的对比图。')),[])
+})
+
 function countScopes(cases) {
   const count = test => cases.filter(test).length
   return {

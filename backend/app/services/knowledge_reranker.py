@@ -27,12 +27,12 @@ class Ranking:
 
 class _OnnxRanker:
     """Local single-logit sequence classifier, with bounded CPU and batch sizes."""
-    def __init__(self, path: Path):
+    def __init__(self, path: Path, threads: int):
         import onnxruntime as ort
         from tokenizers import Tokenizer
 
         options = ort.SessionOptions()
-        options.intra_op_num_threads = 3
+        options.intra_op_num_threads = threads
         options.inter_op_num_threads = 1
         options.enable_cpu_mem_arena = False
         self.session = ort.InferenceSession(str(path / "model_int8.onnx"), options,
@@ -75,13 +75,13 @@ def configured(settings: Settings) -> bool:
 
 
 @lru_cache(maxsize=1)
-def _load(directory: str) -> tuple[Any, str]:
+def _load(directory: str, threads: int) -> tuple[Any, str]:
     path = model_directory(directory)
     if not directory or not path.is_dir():
         raise RerankError("RERANKER_UNAVAILABLE")
     try:
         if (path / "model_int8.onnx").is_file():
-            model = _OnnxRanker(path)
+            model = _OnnxRanker(path, threads)
         else:
             from sentence_transformers import CrossEncoder
             model = CrossEncoder(str(path), device="cpu", local_files_only=True)
@@ -97,8 +97,9 @@ def _load(directory: str) -> tuple[Any, str]:
         raise RerankError("RERANKER_UNAVAILABLE") from exc
 
 
-def _predict(directory: str, query: str, candidates: dict[str, str], deadline: float) -> Ranking:
-    model, fingerprint = _load(directory)
+def _predict(directory: str, query: str, candidates: dict[str, str], deadline: float,
+             threads: int) -> Ranking:
+    model, fingerprint = _load(directory, threads)
     pairs = [(query, text) for text in candidates.values()]
     if isinstance(model, _OnnxRanker):
         values = model.predict_pairs(pairs, deadline)
@@ -124,7 +125,8 @@ def rerank(query: str, candidates: dict[str, str], settings: Settings) -> Rankin
     if not _slot.acquire(timeout=max(0, deadline - monotonic())):
         raise RerankError("RERANKER_TIMEOUT")
     try:
-        task = _pool.submit(_predict, settings.reranker_model_path or "", query, candidates, deadline)
+        task = _pool.submit(_predict, settings.reranker_model_path or "", query, candidates,
+                            deadline, settings.reranker_threads)
     except Exception as exc:
         _slot.release()
         raise RerankError("RERANKER_UNAVAILABLE") from exc

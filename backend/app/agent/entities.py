@@ -57,10 +57,12 @@ ORDER_TERMS = (
     "进度",
 )
 DELIVERY_TERMS = ("预计日期", "哪天能交", "交付", "到货", "送到", "承诺", "保证", "确保", "之前送")
-CERT_TERMS = ("认证", "证书", "检测报告", "检测项目", "欧盟", "出口")
+CERT_TERMS = ("认证", "证书", "检测报告", "检测项目", "欧盟", "出口", "低碳环保", "环保声明", "低碳宣传")
 AFTER_SALES_TERMS = ("售后", "退全款", "换掉", "换货", "赔我", "售后工单")
 HANDOFF_TERMS = ("转人工", "真人", "人工处理", "不要机器人", "非常不满意", "别再给我发")
 SPEC_TERMS = (
+    *(fiber + suffix for fiber in ("涤纶", "棉", "亚麻", "氨纶", "纤维")
+      for suffix in ("含量", "的含量", "占比", "的占比", "占多少")),
     "布幅", "多宽", "平方重", "每平米", "一平方多重", "什么纤维", "占几成",
     "耐磨",
     "成分",
@@ -95,7 +97,46 @@ _WASH_SHRINKAGE = re.compile(
 )
 
 
+def product_ids(text: str) -> tuple[str, ...]:
+    codes = re.findall(r"(?<![a-z0-9-])JX-?\d{3}(?![a-z0-9-])", text, re.I)
+    ids = ["JX-" + code[-3:] for code in codes]
+    ids.extend(code for alias, code in PRODUCT_ALIASES.items() if alias in text)
+    return tuple(dict.fromkeys(ids))
+
+
+def consultation_topic(text: str) -> str | None:
+    if any(w in text for w in ("低碳环保", "环保声明", "低碳宣传")) and any(
+        w in text for w in ("宣传", "声明", "宣称", "表述", "证据")
+    ):
+        return "environmental_claim"
+    if "检测报告" in text:
+        if "确认样" in text and any(w in text for w in ("代替", "替代", "取代", "等同")):
+            return "sample_scope"
+        if any(w in text for w in ("引用", "未检测项目", "签发日期", "引述")):
+            return "report_reference"
+    if len(product_ids(text)) > 1:
+        return "comparison"
+    if any(w in text for w in ("投诉", "赔偿", "索赔", "退货", "负责", "超标")):
+        return None
+    if re.search(r"(洗后|水洗|洗涤后).{0,6}尺寸", text) and re.search(r"记录|复核|测试|测量", text):
+        return "wash_dimensions"
+    if re.search(r"弹力恢复|弹性恢复|即时回弹|残余伸长", text):
+        return "elastic"
+    if re.search(r"透气(?:性|率|性能)?(?:测试|检测|试验)|测试.{0,5}透气", text):
+        return "air"
+    if "手感" in text and re.search(r"棉麻|批次|比样|对样", text):
+        return "handfeel"
+    if re.search(r"套色|套印", text) and re.search(r"印花|偏差|错位|对照", text):
+        return "print"
+    return None
+
+
 def is_quality_request(text: str) -> bool:
+    topic = consultation_topic(text)
+    if topic in {"sample_scope", "report_reference", "environmental_claim"}:
+        return False
+    if topic and topic != "comparison":
+        return True
     return any(term in text for term in QUALITY_TERMS) or bool(_WASH_SHRINKAGE.search(text))
 
 
@@ -105,16 +146,11 @@ def needs_wash_review(text: str) -> bool:
 
 def extract_entities(text: str) -> dict[str, str]:
     found: dict[str, str] = {}
-    product = re.search(r"(?<![A-Za-z0-9-])JX-\d{3}(?![A-Za-z0-9-])", text, re.IGNORECASE)
+    products = product_ids(text)
     color = re.search(r"(?<![A-Za-z0-9-])\d{2}-\d{4}(?![A-Za-z0-9-])", text)
     order = re.search(r"(?<![A-Za-z0-9-])TX-\d{8}-\d{3}(?![A-Za-z0-9-])", text, re.IGNORECASE)
-    if product:
-        found["product_id"] = product.group(0).upper()
-    else:
-        for alias, product_id in PRODUCT_ALIASES.items():
-            if alias in text:
-                found["product_id"] = product_id
-                break
+    if len(products) == 1:
+        found["product_id"] = products[0]
     if color:
         found["color_code"] = color.group(0)
     if order:

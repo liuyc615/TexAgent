@@ -104,8 +104,11 @@ uv run python -m app.services.knowledge_index --batch-id <批次UUID>
 RERANKER_MODE=local
 RERANKER_MODEL_PATH=backend/models/bge-reranker-base
 RERANKER_TOP_N=20
+RERANKER_THREADS=3
 RERANKER_TIMEOUT_MS=3000
 ```
+
+本地 ONNX 重排由 `RERANKER_THREADS` 控制单次推理使用的 CPU 线程数（1～32，默认 3）。修改后重启执行推理的进程。可在同一批候选上对照 3 和 6 线程，观察 P50、P95 和 Top 5 顺序。多进程部署需为其他服务预留 CPU。
 
 默认 `RERANKER_MODE=off`。重排只在混合召回且至少有两条候选时生效。候选上限至少为 10，最终 Top K 始终在排序后截取。超时、模型不可用或打分异常时恢复 RRF 顺序并交人工审核。3000 毫秒为初始预算，包含首次加载和排队时间，需结合部署机器实测调整。
 

@@ -17,6 +17,7 @@ from app.services.eval_center import BUILD, SAMPLE, digest, parse_dataset, load_
 from app.services.eval_experiments import Experiment, experiment_snapshot, reserve, settle
 from app.services.eval_jobs import ACTIVE, wake
 from app.services import eval_matrix
+from app.services.eval_scoring import report_quality
 
 router = APIRouter(prefix="/batches/{batch_id}/ai/evaluations", tags=["Evaluation center"])
 
@@ -336,6 +337,11 @@ def detail(key: UUID, compare: UUID | None = None, actor=Depends(read), db: Sess
         reject("仅可对比相同题集、范围、模板和评分规则的两次完整运行")
     prior = {r["id"]: r for r in results(db, base)} if base else {}
     questions = {c["id"]: c for c in db.get(EvalDataset, run.dataset_id).cases}
+    scorer = run.snapshot.get("scorer")
+    versions = dict(legacy=scorer not in {"workflow-5", "workflow-6", "workflow-7"},
+                    previous=scorer == "workflow-5", scorer=scorer)
+    summary = {**run.summary, "quality": report_quality(rows, questions, run.summary.get("quality") or {}, **versions)}
+    comparison_quality = report_quality(prior.values(), questions, base.summary.get("quality") or {}, **versions) if base else None
     for r in rows:
         r.update(reviews=notes.get(r["id"], []), case=questions[r["id"]])
         if base:
@@ -364,7 +370,8 @@ def detail(key: UUID, compare: UUID | None = None, actor=Depends(read), db: Sess
             AuditLog.resource_type == "eval_center", AuditLog.resource_id == str(run.id),
             AuditLog.action_type == "eval_calibrate").order_by(AuditLog.created_at.desc(), AuditLog.id.desc()))
         stats = calibration(rows, logs)
-    return {**brief(run), "cases": rows, "calibration": stats, "differences": differences, "decision": decision(run, rows, notes),
+    return {**brief(run), "summary": summary, "comparison_quality": comparison_quality,
+            "cases": rows, "calibration": stats, "differences": differences, "decision": decision(run, rows, notes),
             "agreement": {"matched": sum(agreement), "total": len(agreement)}}
 
 

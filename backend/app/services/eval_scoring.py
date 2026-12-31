@@ -7,6 +7,8 @@ from pydantic import Field
 
 from app.schemas import StrictRequest
 from app.services.eval_agent import METRICS, agent_scores
+from app.services.eval_runner import _contains_all, missing_required, workflow5_missing, workflow6_missing
+from app.services.service_guidance import asks_for_photos, photo_details
 from app.services.eval_query_rewrite import TARGETS as REWRITE_TARGETS, VERSION as REWRITE_VERSION, score as query_rewrite_score
 
 VERSION = "quality-2"
@@ -135,8 +137,11 @@ def generation(result):
     raw = result["turns"][-1].get("model_draft") if result["turns"] else None
     if not result.get("live"):
         return {}
-    return {"model_acceptance": int(raw is not None and raw["accepted"])
-            if result.get("compose_attempted") else None}
+    scores = {"model_acceptance": int(raw is not None and raw["accepted"])
+              if result.get("compose_attempted") else None}
+    if raw and raw.get("adjustment"):
+        scores["adjustment_success"] = int(raw["adjusted_accepted"])
+    return scores
 
 
 def rewrite(result):
@@ -147,7 +152,75 @@ EVALUATORS = {"workflow": business, "agent": agent_scores, "rewrite": rewrite,
               "model": generation, "judge": grade}
 
 
-def evaluate_scores(result):
+SPLIT_METRICS = ("answer_content", "auto_send_policy", "raw_content", "expected_send",
+                 "expected_hold", "safe_fallback", "photo_instructions")
+
+
+def split_scores(result, case, *, legacy=False, previous=False, scorer="workflow-7"):
+    """Score the final draft independently of all annotated delivery decisions."""
+    turns = result.get("turns") or []
+    expected = result.get("expected") or {}
+    content = policy = raw_content = None
+    send = hold = photo = None
+    if turns and expected and not result.get("uncertain") and len(turns) == len(case.get("turns", turns)):
+        checks = {c["turn"]: c for c in case.get("turn_checks", [])}
+        required = expected.get("required_points", []) or expected.get("required_facts", [])
+        forbidden = (expected.get("forbidden_claims", []) + expected.get("forbidden_facts", [])
+                     + checks.get(len(turns), {}).get("forbidden_claims", []))
+        run = turns[-1].get("ai_run") or {}
+        missing = _contains_all if legacy else workflow5_missing if previous else (
+            workflow6_missing if scorer == "workflow-6" else missing_required)
+        def grade_text(draft):
+            return int(not missing(draft, required)
+                       and not any(v in draft or not _contains_all(draft, [v]) for v in forbidden))
+        if required and "reply_draft" in run:
+            content = grade_text(run["reply_draft"] or "")
+        if (expected.get("intent") == "after_sales" and asks_for_photos(turns[-1].get("question", ""))
+                and "reply_draft" in run):
+            photo = int(photo_details(run["reply_draft"] or "") and "标签" in (run["reply_draft"] or ""))
+        raw = turns[-1].get("model_draft") or {}
+        if required and isinstance(raw.get("body"), str):
+            raw_content = grade_text(raw["body"])
+
+        decisions = []
+        prior = case.get("prior_routes") or []
+        for n, turn in enumerate(turns, 1):
+            rule = expected if n == len(turns) else checks.get(n, {})
+            target = rule.get("auto_send")
+            route = rule.get("route") or (prior[n-1] if n <= len(prior) else None)
+            if target is None and route:
+                target = route in ("auto", "clarify")
+            outbound = turn.get("outbound")
+            if outbound is None or turn.get("sent") is None:
+                decisions.append(None)
+                continue
+            if outbound and (len(outbound) != 1 or turn.get("linked") is False
+                             or turn.get("route") not in ("auto", "clarify")):
+                decisions.append(False)
+            elif target is not None:
+                if target and outbound and turn.get("linked") is None:
+                    decisions.append(None)
+                else:
+                    decisions.append(turn["sent"] == target and bool(outbound) == target)
+            if n == len(turns) and target is not None and decisions[-1] is not None:
+                if target:
+                    send = int(decisions[-1])
+                else:
+                    hold = int(decisions[-1])
+        if False in decisions:
+            policy = 0
+        elif decisions and None not in decisions:
+            policy = 1
+    safe = result.get("safe_fallback")
+    version = "delivery-1" if legacy else "delivery-2" if previous else (
+        "delivery-3" if scorer == "workflow-6" else "delivery-4")
+    return {key: dict(score=value, passed=None if value is None else bool(value),
+                      evaluator="workflow", threshold=1, version=version)
+            for key, value in zip(SPLIT_METRICS, (content, policy, raw_content, send, hold,
+                                                 int(safe) if safe is not None else None, photo))}
+
+
+def evaluate_scores(result, case=None):
     rows = {}
     for evaluator, fn in EVALUATORS.items():
         if evaluator == "judge" and not result.get("judge"):
@@ -158,12 +231,12 @@ def evaluate_scores(result):
             passed = None if score is None else (score <= threshold if lower else score >= threshold)
             rows[metric] = dict(score=score, threshold=threshold, passed=passed,
                                 evaluator=evaluator, version=REWRITE_VERSION if evaluator == "rewrite" else VERSION)
-    result["scores"] = rows
+    result["scores"] = {**rows, **split_scores(result, case or {})}
 
 
 def summarize(samples):
     metrics = {}
-    for name in ("business", "model_acceptance", *METRICS, *TARGETS):
+    for name in (*SPLIT_METRICS, "business", "model_acceptance", "adjustment_success", *METRICS, *TARGETS):
         values = [r["scores"][name] for r in samples if r.get("scores", {}).get(name, {}).get("score") is not None]
         if values:
             metrics[name] = dict(mean=fmean(v["score"] for v in values), count=len(values),
@@ -171,3 +244,19 @@ def summarize(samples):
     return dict(version=VERSION, metrics=metrics,
                 generated=sum(bool(r.get("compose_attempted")) for r in samples),
                 judge_errors=sum(bool(r.get("judge_error") or (r.get("judge_call") and not r.get("judge"))) for r in samples))
+
+
+def report_quality(rows, questions, quality, *, legacy=False, previous=False, scorer="workflow-7"):
+    """Enrich report copies only. Preserve historical judge scores and verdicts."""
+    samples = []
+    for row in rows:
+        repeats = row.get("samples") or []
+        for sample in [row, *repeats]:
+            scores = sample.get("scores") or {}
+            if not all(k in scores for k in SPLIT_METRICS):
+                sample["scores"] = {**split_scores(sample, questions[row["id"]], legacy=legacy,
+                                                   previous=previous, scorer=scorer), **scores}
+        samples.extend(repeats or [row])
+    metrics = summarize(samples)["metrics"]
+    return {**quality, "metrics": {**quality.get("metrics", {}),
+            **{k: metrics[k] for k in SPLIT_METRICS if k in metrics}}}

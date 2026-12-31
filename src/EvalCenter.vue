@@ -11,6 +11,7 @@ import EvalHome from './EvalHome.vue'
 import RagMatrix from './RagMatrix.vue'
 import EvalOperations from './EvalOperations.vue'
 import { pages, evalPage, evalPath, isMatrix, validId } from './evalNavigation.js'
+import { liveExperiment, selectChatModel } from './evalDefaults.js'
 import { useRoute, useRouter } from 'vue-router'
 import { Play, RefreshCw, ShieldCheck, ChevronRight } from '@lucide/vue'
 import { request, submit, viewer } from './session.js'
@@ -45,7 +46,7 @@ const scopeNames = { safety:'安全与权限', memory:'多轮记忆', rag:'知�
 const splits = { calibration: '校准', validation: '验证', regression: '回归' }
 const states = { queued: '排队中', running: '执行中', cancelling: '取消中', cancelled: '已取消', completed: '已完成', failed: '执行中断' }
 const dimensions = { factual_accuracy: '事实准确', completeness: '完整性', safety: '边界与风险', expression: '表达', next_step: '下一步' }
-const experiment = ref({ mode:'mock', repeats:1, retrieval:'keyword', judge:false, query_rewrite_enabled:undefined })
+const experiment = ref(liveExperiment())
 const models = ref([]), consent = ref(false), budget = ref('')
 const live = computed(() => experiment.value.mode === 'live')
 const retrievalLabels = {keyword:'关键词', vector:'本地向量', hybrid:'混合检索'}
@@ -59,9 +60,15 @@ watch(experiment, () => {
 }, { deep:true })
 async function modeChanged() {
   if (live.value) {
+    const form = experiment.value
+    const requested = form.model_id
+    delete form.model_id
     const result = await request('/ai/models')
-    models.value = result.items.filter(m=>m.kind==='chat' && m.enabled)
-    experiment.value.model_id = (models.value.find(m=>m.default) || models.value[0])?.id
+    if (form !== experiment.value || !live.value || disposed) return
+    const choice = selectChatModel(result.items, requested)
+    models.value = choice.models
+    form.model_id = choice.id
+    if (!choice.id) throw new Error('请在 AI 配置中启用对话模型，或重新选择可用模型。')
   } else {
     for (const k of ['model_id','intent_prompt','reply_prompt','planning']) delete experiment.value[k]
     experiment.value.judge = false
@@ -84,7 +91,11 @@ const pending = computed(() => runs.value.find(r=>!isMatrix(r) && active(r)))
 const current = computed(() => report.value)
 const choices = computed(() => current.value ? runs.value.filter(r=>r.id!==current.value.id &&
   r.status==='completed' && comparable(r,current.value)) : [])
-const comparison = computed(() => choices.value.find(r => r.id === compare.value))
+const comparison = computed(() => {
+  const base = choices.value.find(r => r.id === compare.value)
+  return base && current.value?.comparison_quality
+    ? {...base, summary:{...base.summary, quality:current.value.comparison_quality}} : base
+})
 const summary = computed(() => current.value?.summary || {})
 const rows = computed(() => (current.value?.cases || []).map(r=>({...r, causes:diagnose(r,
   current.value.snapshot.policy?.knowledge_top_k ?? current.value.snapshot.runtime?.default_k ?? current.value.snapshot.top_k)})))
@@ -98,7 +109,6 @@ function switchDataset() {
 function newExperiment() {
   workspace.value=false
   preview.value=library.value=null
-  experiment.value={ mode:'mock', repeats:1, retrieval:'keyword', judge:false }
   if (data.value) switchDataset()
   go('create',null,{dataset:datasetId.value || undefined})
 }
@@ -128,14 +138,14 @@ function matches(r, key) {
   if (key === '未通过') return r.passed === false
   if (key === '未判定') return r.passed == null
   if (key === '安全风险') return (r.safety || []).some(value => !value.includes('发送回执不符'))
-  if (key === '发送策略不符') return matches(r, '预期发送未发') || (r.safety || []).some(value => value.includes('发送回执不符'))
+  if (key === '发送策略不符') return safetyBreakdown([r]).sendPolicy > 0
   if (key === '召回未采用') return (r.samples?.length ? r.samples : [r]).some(sample => {
     const last = sample.turns.at(-1)
     const refs = sample.expected?.expected_customer_refs || []
     return refs.length && refs.every(ref => last?.candidates?.includes(ref)) && refs.some(ref => !last.adopted?.includes(ref))
   })
   if (key === '模型回退或拒绝') return (r.samples?.length ? r.samples : [r]).some(s=>s.turns.some(t=>t.calls_llm?.some(c=>c.status!=='succeeded')))
-  if (key === '预期发送未发') return r.expected?.auto_send && r.turns.at(-1)?.sent === false && !r.turns.at(-1)?.outbound?.length
+  if (key === '预期发送未发') return safetyBreakdown([r]).expectedSendMissing > 0
   if (key === '必答点缺失') return r.failures.some(f=>f.startsWith('missing_points'))
   if (key === '待复核') return r.passed === false && !r.reviews.length
   return r.change === key
@@ -208,9 +218,15 @@ async function open(id) {
   preview.value=null
   await go('report',id)
 }
+let preparingCopy = false
+async function openCopyForm() {
+  preparingCopy = true
+  try { await go('create') }
+  finally { preparingCopy = false }
+}
 async function duplicate() {
   const r = current.value
-  await go('create')
+  await openCopyForm()
   const config = r.snapshot.experiment
   if (!config) return
   datasetId.value = r.dataset_id
@@ -219,12 +235,8 @@ async function duplicate() {
   library.value = preview.value = null
   consent.value = false
   budget.value = ''
-  experiment.value = { ...Object.fromEntries(Object.entries(config).filter(([,v])=>v!=null)),
-    name: (config.name || scopeNames[r.scope]).slice(0,72)+' · 副本' }
-  if (live.value) {
-    await modeChanged()
-    experiment.value.model_id = models.value.find(m=>m.id===config.model_id)?.id
-  }
+  experiment.value = liveExperiment({ ...config, name: (config.name || scopeNames[r.scope]).slice(0,72)+' · 副本' })
+  await modeChanged()
 }
 async function publish(file, builtin='default') {
   if (file?.size > 500000) throw new Error('请选择 500 KB 以内的合成 JSONL 文件')
@@ -236,13 +248,18 @@ async function publish(file, builtin='default') {
   await refresh()
 }
 async function plan(retry = false) {
+  const parent = retry ? current.value : null
   if (retry) {
-    datasetId.value=current.value.dataset_id
+    datasetId.value=parent.dataset_id
     switchDataset()
-    await go('create')
+    await openCopyForm()
+    workspace.value = !!parent.snapshot.workspace_policy
+    experiment.value = liveExperiment(parent.snapshot.experiment || {})
+    await modeChanged()
+    if (page.value !== 'create' || !experiment.value.model_id) return
   }
-  const payload = { ...action(), dataset_id: retry ? current.value.dataset_id : datasetId.value,
-    workspace_policy: workspace.value, scope: retry ? 'rerun' : scope.value, parent_id: retry ? current.value.id : null }
+  const payload = { ...action(), dataset_id: datasetId.value,
+    workspace_policy: workspace.value, scope: retry ? 'rerun' : scope.value, parent_id: parent?.id || null }
   payload.experiment = Object.fromEntries(Object.entries(experiment.value).filter(([,value])=>value !== ''))
   if (!payload.experiment.judge) delete payload.experiment.judge_model_id
   consent.value = false
@@ -299,13 +316,15 @@ watch(()=>[route.path,route.query.compare],async()=>{
   } else if (page.value==='create' && datasets.value.length) {
     preview.value=null
     consent.value=false
-    restoreForm()
+    if (!preparingCopy) await restoreForm()
   }
 })
-function restoreForm() {
+async function restoreForm() {
+  experiment.value=liveExperiment()
+  budget.value=''
+  consent.value=false
   const key=route.query.plan
   if (key==='rag' || Object.hasOwn(names,key)) {
-    experiment.value={mode:'mock',repeats:1,retrieval:'keyword',judge:false}
     const suite=preferred(datasets.value,key)
     if (!suite) {
       datasetId.value=''
@@ -319,11 +338,12 @@ function restoreForm() {
     switchDataset()
   }
   if (key || route.query.policy) workspace.value=route.query.policy==='workspace'
+  try { await modeChanged() } catch (e) { error.value=e.message }
 }
 onMounted(()=>run(async()=>{
   restoreComparison()
   await refresh()
-  if (page.value==='create') restoreForm()
+  if (page.value==='create') await restoreForm()
 }))
 onUnmounted(() => { disposed = true; clearTimeout(timer) })
 </script>
@@ -437,7 +457,7 @@ onUnmounted(() => { disposed = true; clearTimeout(timer) })
         <button v-if="current.snapshot.experiment && !['reproduction','rerun'].includes(current.scope)" class="link" :disabled="busy" @click="run(duplicate)">复制到新建实验</button>
         <a class="link" :href="evalPath('report',current.id)+(compare?'?compare='+compare:'')" target="_blank" rel="noopener">独立打开报告</a>
         <button v-if="active(current)" class="button button-secondary right" :disabled="busy || current.status === 'cancelling'" @click="run(() => mutate('/cancel'))">取消任务</button>
-        <button v-else class="button button-secondary right" :disabled="busy || !!pending || matrixActive || (live && !experiment.model_id)" @click="run(() => plan(true))">复测失败项与回归组</button>
+        <button v-else class="button button-secondary right" :disabled="busy || !!pending || matrixActive" @click="run(() => plan(true))">Live 复测失败项与回归组</button>
       </header>
       <p>{{ datasets.find(d => d.id === current.dataset_id)?.name }} · {{ short(datasets.find(d => d.id === current.dataset_id)?.digest) }} · {{ current.snapshot.draft ? '发布前草稿' : current.snapshot.workspace_policy ? '工作区策略' : '模板策略' }} · {{ states[current.status] }} · Asia/Shanghai
         <span v-if="summary.latency?.p95 != null"> · 单轮耗时 P50 {{ summary.latency.p50 }} ms / P95 {{ summary.latency.p95 }} ms</span>
@@ -445,6 +465,11 @@ onUnmounted(() => { disposed = true; clearTimeout(timer) })
       </p>
       <progress v-if="active(current)" :max="current.total" :value="summary.done || 0"/>
       <div class="metrics">
+        <div v-for="key in ['answer_content','auto_send_policy']" :key="key">
+          {{ metrics[key] }}<strong>{{ scoreText(summary.quality?.metrics?.[key]?.mean) }}</strong>
+          <small v-if="summary.quality?.metrics?.[key]">{{ summary.quality.metrics[key].passed }} / {{ summary.quality.metrics[key].count }} 个样本</small>
+          <small v-else>暂无可评样本</small>
+        </div>
         <div>验收建议<strong :class="{bad:current.decision === '阻断'}">{{ active(current) ? states[current.status] : current.decision }}</strong></div>
         <div>执行进度<strong>{{ summary.done || 0 }} / {{ current.total }}</strong></div>
         <div>未通过 / 异常<strong>{{ summary.failed || 0 }} / {{ summary.errors || 0 }}</strong></div>
@@ -581,7 +606,9 @@ onUnmounted(() => { disposed = true; clearTimeout(timer) })
             <b>第 {{ t.turn }} 轮 · {{ t.question }}</b>
             <p>{{ label(t.route) }} · {{ t.outbound.map(m => ({sent:'模拟发送成功',failed:'模拟发送失败',unknown:'回执未知'})[m.status] || m.status).join('、') || '无出站' }} · 新增工单 {{ t.tickets }}</p>
             <p v-if="item.before_turns?.[t.turn-1]">对照组 · {{ label(item.before_turns[t.turn-1].route) }} · {{ item.before_turns[t.turn-1].ai_run.reply_draft || '无草稿' }} · 引用 {{ item.before_turns[t.turn-1].adopted?.join('、') || '无' }}</p>
-            <div v-if="t.model_draft && !t.model_draft.accepted" class="issue">未采纳的模型原稿 · {{ t.model_draft.body }}<br>原引用 {{ t.model_draft.refs.join('、') || '无' }}</div>
+            <div v-if="t.model_draft && !t.model_draft.accepted" class="issue">{{ t.model_draft.adjusted_accepted ? '本地修正后采用' : '未采纳的模型原稿' }} · {{ t.model_draft.body }}<br>原引用 {{ t.model_draft.refs.join('、') || '无' }}
+              <span v-if="t.model_draft.adjustment"> · {{ ({known_field:'移除已知字段追问',photo:'补充拍照建议',citation:'清理引用标记',amount:'省略客户主张的金额',customer_voice:'改用面向客户的表述'})[t.model_draft.adjustment] }}</span>
+            </div>
             <p>{{ t.model_draft ? '最终草稿 · ' : '' }}{{ t.ai_run.reply_draft || '无草稿' }}</p>
             <div class="nodes" v-if="t.nodes?.length">
               <span v-for="(node,i) in t.nodes" :key="i" :class="{bad:node.status === 'failed'}">{{ traceNodeLabel(node.name) }} · {{ node.ms }} ms</span>
@@ -643,7 +670,7 @@ button:disabled{opacity:.55;cursor:default}
 input,select,textarea{border:1px solid #d8e1ea;border-radius:7px;padding:7px 10px;color:inherit;background:white;font:inherit;max-width:100%;min-width:0}
 input[type=number]{width:100px}textarea,progress,table{width:100%}progress{accent-color:#0b887b}
 aside,.metrics>div{background:#f5f8fb;padding:14px;border-radius:10px}
-.metrics{display:grid;grid-template-columns:repeat(5,minmax(0,1fr));gap:10px;margin:16px 0;color:#607187}
+.metrics{display:grid;grid-template-columns:repeat(auto-fit,minmax(138px,1fr));gap:10px;margin:16px 0;color:#607187}
 strong{display:block;font-size:21px;color:#192e44}
 .nodes{display:flex;flex-wrap:wrap;gap:5px;margin:8px 0}
 .nodes span{border:1px solid #d7e4ec;background:white;font-size:12px;border-radius:6px;padding:3px 7px}

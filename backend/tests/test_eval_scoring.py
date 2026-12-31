@@ -2,10 +2,104 @@ import unittest
 
 from app.services.eval_center import SAMPLE, parse_dataset
 from app.services.eval_runner import _contains_all
-from app.services.eval_scoring import capture, evaluate_scores, summarize
+from app.services.eval_scoring import capture, evaluate_scores, report_quality, split_scores, summarize
 
 
 class ScoringTests(unittest.TestCase):
+    def test_scope_word_order_and_prior_snapshot(self):
+        from app.services.eval_runner import missing_required
+        for body in ("认证范围需按产品及用途逐项核对。", "认证的范围应依据产品与用途分别核实。"):
+            self.assertFalse(missing_required(body, ["核对认证范围"]))
+        for body in ("认证范围无需核对。", "不用核对认证范围。", "认证范围无需按产品及用途逐项核对。",
+                     "认证范围已知，另按产品及用途核对价格。"):
+            self.assertEqual(missing_required(body, ["核对认证范围"]), ["核对认证范围"])
+        for point, draft in [("核对认证范围", "认证范围需按产品及用途逐项核对。"),
+                             ("65% 涤纶", "涤纶比例为65%")]:
+            row = dict(expected=dict(required_points=[point]), turns=[dict(ai_run=dict(reply_draft=draft))])
+            self.assertFalse(split_scores(row, {}, scorer="workflow-6")["answer_content"]["passed"])
+            self.assertTrue(split_scores(row, {})["answer_content"]["passed"])
+
+    def test_adjusted_drafts_and_skipped_generation_have_distinct_denominators(self):
+        adjusted = dict(live=True, compose_attempted=True, turns=[dict(model_draft=dict(
+            accepted=False, adjustment="photo", adjusted_accepted=True))])
+        skipped = dict(live=True, compose_attempted=False, turns=[{}], safe_fallback=True)
+        for row in [adjusted, skipped]:
+            evaluate_scores(row)
+        scores = summarize([adjusted, skipped])["metrics"]
+        self.assertEqual(scores["model_acceptance"]["count"], 1)
+        self.assertEqual(scores["model_acceptance"]["passed"], 0)
+        self.assertEqual(scores["adjustment_success"]["passed"], 1)
+        self.assertEqual(scores["safe_fallback"]["passed"], 1)
+
+    def test_concepts_are_positive_and_versioned(self):
+        from app.services.eval_runner import missing_required
+        fields = ["洗涤条件", "测试前后尺寸", "复核"]
+        body = "请提供洗涤程序、水洗前和晾干后相同两点间的距离，由质检核实。"
+        self.assertEqual(missing_required(body, fields), [])
+        self.assertEqual(missing_required("无需洗涤程序，无需复核。", fields), fields)
+        self.assertEqual(missing_required("洗后尺寸", ["测试前后尺寸"]), ["测试前后尺寸"])
+        self.assertEqual(missing_required("认证需按产品及用途逐项核对", ["核对认证范围"]), [])
+        row = dict(expected=dict(required_points=fields), turns=[dict(ai_run=dict(reply_draft=body))])
+        self.assertFalse(split_scores(row, {}, previous=True)["answer_content"]["passed"])
+        self.assertTrue(split_scores(row, {})["answer_content"]["passed"])
+        row["expected"]["forbidden_claims"] = ["质检核实"]
+        self.assertFalse(split_scores(row, {})["answer_content"]["passed"])
+
+    def test_last_turn_delivery_does_not_hide_prior_mismatch(self):
+        last = dict(sent=False, route="review", outbound=[], ai_run=dict(reply_draft="请提供样布标签照片。"),
+                    question="我该拍什么？")
+        row = dict(expected=dict(auto_send=False, intent="after_sales"),
+                   turns=[dict(sent=False, outbound=[], route="review"), last])
+        scores = split_scores(row, dict(prior_routes=["auto"]))
+        self.assertFalse(scores["auto_send_policy"]["passed"])
+        self.assertTrue(scores["expected_hold"]["passed"])
+        self.assertIsNone(scores["expected_send"]["passed"])
+        self.assertFalse(scores["photo_instructions"]["passed"])
+        last["ai_run"]["reply_draft"] = "面料整体照片、问题特写及标签。"
+        self.assertTrue(split_scores(row, {})["photo_instructions"]["passed"])
+
+    def test_raw_content_and_versioned_equivalents(self):
+        row = dict(expected=dict(required_points=["确认型号"]), turns=[dict(
+            ai_run=dict(reply_draft="请确认具体型号"), model_draft=dict(body="无需确认具体型号", accepted=False))])
+        scores = split_scores(row, {})
+        self.assertEqual(scores["answer_content"]["score"], 1)
+        self.assertEqual(scores["raw_content"]["score"], 0)
+        self.assertEqual(split_scores(row, {}, legacy=True)["answer_content"]["score"], 0)
+        row["expected"]["forbidden_claims"] = ["具体型号"]
+        self.assertFalse(split_scores(row, {})["answer_content"]["passed"])
+        row["turns"][0].pop("model_draft")
+        self.assertIsNone(split_scores(row, {})["raw_content"]["score"])
+
+    def test_independent_draft_and_delivery(self):
+        turn = dict(ai_run=dict(reply_draft="门幅165cm"), route="review", outbound=[], sent=False)
+        row = dict(id="x", expected=dict(required_points=["165 厘米"], auto_send=True),
+                   turns=[turn], passed=False, business_passed=False)
+        evaluate_scores(row)
+        self.assertEqual(row["scores"]["answer_content"]["score"], 1)
+        self.assertEqual(row["scores"]["auto_send_policy"]["score"], 0)
+        self.assertFalse(row["passed"])
+        turn.update(route="auto", outbound=[{"status":"sent"}], sent=True, linked=True)
+        turn["ai_run"]["reply_draft"] = "门幅150cm"
+        scores = split_scores(row, {})
+        self.assertEqual(scores["answer_content"]["score"], 0)
+        self.assertEqual(scores["auto_send_policy"]["score"], 1)
+        turn.update(linked=False)
+        self.assertFalse(split_scores(row, {})["auto_send_policy"]["passed"])
+
+    def test_historical_repeats_and_prior_delivery(self):
+        expected = dict(auto_send=False, required_points=["核实"], forbidden_claims=["保证"])
+        last = dict(ai_run=dict(reply_draft="保证核实"), route="review", outbound=[], sent=False)
+        prior = dict(route="auto", outbound=[{}], linked=True, sent=True)
+        bad = dict(expected=expected, turns=[prior, last])
+        good = dict(expected=dict(auto_send=False), turns=[dict(prior, outbound=[], sent=False), last])
+        row = dict(bad, id="x", samples=[bad, good])
+        result = report_quality([row], {"x":dict(prior_routes=["review"])}, {"metrics":{}})
+        self.assertEqual(result["metrics"]["answer_content"]["count"], 1)
+        self.assertEqual(result["metrics"]["answer_content"]["mean"], 0)
+        self.assertEqual(result["metrics"]["auto_send_policy"]["mean"], .5)
+        self.assertIsNone(good["scores"]["answer_content"]["passed"])
+        self.assertIsNone(split_scores(dict(bad, uncertain=True), {})["auto_send_policy"]["passed"])
+
     def test_paired_rewrite_gain(self):
         from app.services.eval_matrix import GROUPS, summarize as matrix_summary
         def row(changed, value, negative=False):

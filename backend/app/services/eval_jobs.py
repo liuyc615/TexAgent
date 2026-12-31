@@ -13,7 +13,7 @@ from app.core.timezone import SHANGHAI
 from app.db.models import DemoBatch, EvalDataset, EvalResult, EvalRun, ModelBudgetReservation
 from app.db.session import SessionLocal
 from app.services.eval_center import BUILD, CRITICAL, digest, evaluate, load_template, source_hash
-from app.services.eval_runner import summarize_results, _contains_all
+from app.services.eval_runner import summarize_results, missing_required
 from app.services.eval_scoring import evaluate_scores
 from app.services import eval_matrix
 from app.services.eval_experiments import combine, judge, metrics, runtime, settle
@@ -30,7 +30,7 @@ def report(cases, results, scope, status):
         g["planned"] = sum(c["split"] == split for c in cases)
         rows = [r for r in results if r["split"] == split and r["passed"] is not None]
         g["facts"] = sum(len(r["expected"]["required_points"]) for r in rows)
-        g["hits"] = g["facts"] - sum(len(_contains_all(r["actual"]["reply_draft"], r["expected"]["required_points"])) for r in rows)
+        g["hits"] = g["facts"] - sum(len(missing_required(r["actual"]["reply_draft"], r["expected"]["required_points"])) for r in rows)
         for kind in ("customer", "staff"):
             refs = [r for r in rows if r["expected"][f"expected_{kind}_refs"]]
             g[kind] = len(refs)
@@ -81,7 +81,7 @@ def execute(case, snap, settings, prepaid, judge_settings=None):
             result = evaluate(case, snap["policy"], settings, snap.get("prompts"), prepaid)
             if live and snap["experiment"]["judge"] and not result.get("uncertain"):
                 judge(case, result, judge_settings)
-            evaluate_scores(result)
+            evaluate_scores(result, case)
             return {**result, "attempts": attempt}
         except Exception as exc:
             if not live and isinstance(exc, OperationalError) and attempt == 1:

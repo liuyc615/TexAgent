@@ -92,7 +92,7 @@ def identity(s, exp):
             "default_threshold": s.knowledge_min_lexical_score}
     if exp.rerank:
         info.update(rerank=True, pool=s.reranker_top_n, rerank_timeout=s.reranker_timeout_ms,
-                    ranker=digest(s.reranker_model_path))
+                    reranker_threads=s.reranker_threads, ranker=digest(s.reranker_model_path))
     if exp.mode == "live":
         info.update(provider=s.chat_provider, model=s.deepseek_model,
                     endpoint_digest=digest(s.deepseek_base_url), unit=str(s.deepseek_message_budget_cny),

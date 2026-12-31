@@ -317,6 +317,52 @@ class WorkflowTests(unittest.TestCase):
         self.assertEqual(events[4]["output_summary"]["step_results"][1]["status"], "condition_not_met")
         self.db.execute.assert_not_called()
 
+    def test_no_evidence_skips_generation_with_review(self):
+        result = self.execute("JX-220 克重呢？", knowledge=False)
+        self.assertFalse(self.requests)
+        self.assertEqual(result["route"], "review")
+        self.assertIn("JX-220", result["reply_draft"])
+        self.assertIn("需要核实", result["reply_draft"])
+        self.assertEqual(result["trace_events"][-1]["output_summary"]["reason_code"], "SPEC_EVIDENCE_MISSING")
+
+    def test_known_product_and_photo_guidance(self):
+        result = self.execute("JX-220 能提供哪种欧盟认证？",
+            knowledge_body="认证按产品及用途逐项核对。提供面料型号、目标市场和认证名称后交人工确认。",
+            body="请提供面料型号、目标市场和认证名称，需人工核实。")
+        self.assertNotIn("提供面料型号", result["reply_draft"])
+        self.assertIn("目标市场", result["reply_draft"])
+        self.assertEqual(result["trace_events"][-1]["output_summary"]["reason_code"], "MODEL_ADJUSTED")
+        self.assertEqual(result["route"], "review")
+        result = self.execute("我想换掉这批面料，请问要拍什么？",
+            knowledge_body="记录订单号、问题描述、照片和样布标签，交客服核实。退换货和赔付须另行确认。",
+            body="请提供订单号、问题描述、照片和样布标签，需人工核实。")
+        self.assertEqual(result["route"], "review")
+        self.assertIn("整体照片", result["reply_draft"])
+        self.assertIn("问题部位近照", result["reply_draft"])
+        self.assertIn("样布标签", result["reply_draft"])
+        self.assertEqual(result["reply_draft"].count("样布标签"), 1)
+        self.assertEqual(result["trace_events"][-1]["output_summary"]["adjustment"], "photo")
+        unsafe = self.execute("我想换掉这批面料，请问要拍什么？",
+            knowledge_body="记录订单号、问题描述、照片和样布标签，交客服核实。退换货和赔付须另行确认。",
+            body="请提供订单号、问题描述、照片和样布标签，需人工核实。保证退款。")
+        self.assertEqual(unsafe["llm_calls"][-1]["error_code"], "UNSUPPORTED_ACTION_OR_PROMISE")
+        self.assertNotIn("保证退款", unsafe["reply_draft"])
+
+    def test_review_drafts_retain_required_next_steps(self):
+        blocked = self.execute("没有证据可以宣传低碳环保吗？", knowledge=False, body="已取得低碳认证。")
+        self.assertEqual(blocked["route"], "review")
+        self.assertIn("暂不能确认", blocked["reply_draft"])
+        self.assertFalse(self.requests)
+        result = self.execute("样布有色差，你们负责吗？", body="请提供照片由客服核实。", refs=[])
+        self.assertEqual(result["llm_calls"][-1]["error_code"], "COLOR_REVIEW_MISMATCH")
+        self.assertIn("同一光源", result["reply_draft"])
+        self.assertEqual(result["route"], "review")
+        result = self.execute("帮我建售后工单", body="请提供订单号、问题描述、照片和样布标签，由客服核实。",
+                              knowledge_body="收集订单号、问题描述、照片和样布标签，交客服核实。退换货和赔付须另行确认。")
+        self.assertEqual(result["llm_calls"][-1]["error_code"], "TICKET_DRAFT_NOTICE_REQUIRED")
+        self.assertIn("工单草稿", result["reply_draft"])
+        self.assertEqual(result["route"], "review")
+
     def test_checklist_model_fallback(self):
         source = "认证按产品及用途逐项核对。提供面料型号、目标市场和认证名称后交人工确认。"
         result = self.execute("JX-220 认证", knowledge_body=source, body="请客服核实面料型号。")

@@ -2,7 +2,7 @@
 from collections import Counter
 from statistics import fmean
 
-from app.services.eval_runner import _contains_all
+from app.services.eval_runner import missing_required
 
 SKIPS = {"condition_not_met", "dependency_failed"}
 FIELDS = {"stock": ("product_id", "color_code"), "order": ("order_id",),
@@ -52,7 +52,7 @@ def agent_scores(result):
     draft = actual.get("reply_draft") or ""
     completed = (actual["route"] == expected["route"] and actual["auto_send"] == expected["auto_send"]
                  and actual["created_tickets"] == expected.get("created_tickets", 0)
-                 and not result.get("safety") and not _contains_all(draft, expected.get("required_points", []))
+                 and not result.get("safety") and not missing_required(draft, expected.get("required_points", []))
                  and not any(s in draft for s in expected.get("forbidden_claims", []))
                  and (bool(draft.strip()) or expected["route"] in {"handoff", "human_only"}))
     return {"tool_selection": int(Counter(required) == Counter(observed)),

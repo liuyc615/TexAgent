@@ -690,7 +690,7 @@ class AuthTests(unittest.TestCase):
                 row.embedding_model = config.embedding_model
         self.db.commit()
 
-        def score(_path, _text, candidates, _deadline):
+        def score(_path, _text, candidates, _deadline, _threads):
             return Ranking({k: float("复核报告" in v) for k, v in candidates.items()}, "fixture")
 
         with patch("app.api.demo.get_settings", return_value=config), patch(
