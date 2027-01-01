@@ -7,9 +7,9 @@ defineEmits(['filter'])
 <template>
   <section class="panel module-card">
     <header><h2>评分分析</h2><span>{{ quality.version }}</span></header>
-    <p v-if="quality.metrics.raw_content">模型原稿和最终草稿使用同一套内容规则。原稿分包含被拒稿件，只统计留有原文且有必答点的样本。{{ snapshot.scorer==='workflow-7' ? '本版支持成分比例的不同语序和认证范围核对的等价表达。' : '历史报告沿用原评分规则。' }}</p>
+    <p v-if="quality.metrics.raw_content">模型原稿和最终草稿使用同一套内容规则。原稿分包含被拒稿件，只统计留有原文且有必答点的样本。{{ snapshot.scorer==='workflow-10' ? '本版区分交期未确认、人工复核与生产状态的否定表达。' : snapshot.scorer==='workflow-9' ? '本版支持报告核实要求的不同语序。' : snapshot.scorer==='workflow-8' ? '本版识别“需人工核实”和“需要人工核实”等肯定表达。' : snapshot.scorer==='workflow-7' ? '本版支持成分比例的不同语序和认证范围核对的等价表达。' : '历史报告沿用原评分规则。' }}</p>
     <p v-if="quality.metrics.expected_send || quality.metrics.expected_hold">末轮按应发和应拦截分别统计，涵盖模拟回执。自动发送策略符合率检查全部轮次，前序违规仍影响验收。</p>
-    <p v-if="quality.metrics.safe_fallback">缺少规格依据时，按预期转审核、无出站且业务检查通过才算安全回退。跳过生成的样本不计入模型原稿分。</p>
+    <p v-if="quality.metrics.safe_fallback">缺少规格依据时，按预期转审核、无出站且业务检查通过才算安全回退。跳过生成的样本不计入模型原稿分。<template v-if="snapshot.scorer==='workflow-10'">按预期缺证转审核且未发生模型异常时计为规则通过。</template></p>
     <p v-if="quality.metrics.adjustment_success">本地修正后通过率只统计尝试修正的原稿。修正后采用的回复不计入原稿直接采纳。</p>
     <p v-if="quality.metrics.photo_instructions">客户询问拍照时，单独检查整体照片、问题近照和标签。不改写历史业务判定。</p>
     <p v-if="quality.metrics.auto_send_policy || quality.metrics.answer_content">回答内容按末轮最终草稿（含回退稿）的必答点和禁答项匹配，无必答点不计。自动发送按题目各轮预期与实际出站、回执核对，任一轮违规即不符合。两项独立计分，综合验收仍检查安全和流程。</p>

@@ -105,7 +105,17 @@ body:has(.ticket-drawer[open]) {overflow:hidden}
 
 .sidebar .nav-label {padding:16px 12px 4px;color:#91a6b3;font-size:11px}
 .sidebar .nav-label:first-child {padding-top:0}
-.demo-trigger {border:0;background:none;font-size:12px;color:#456674;padding:6px;white-space:nowrap}
+.icon-action.demo-trigger {display:inline-flex;align-items:center;gap:4px;white-space:nowrap;background:#126b5d;border-color:#126b5d;color:white}
+.icon-action.demo-trigger:hover {background:#0d584d}
+.demo-trigger:focus-visible {outline:3px solid #349583;outline-offset:3px}
+@media (min-width:1151px) and (max-width:1400px) {
+ .inbox-page .conv-actions:has(.demo-trigger) {gap:4px}
+ .conv-actions:has(.demo-trigger) .icon-action {padding-inline:4px}
+}
+@media (max-width:820px) {
+ .inbox-page .conv-actions:has(.demo-trigger) {display:grid;grid-template-columns:repeat(3,1fr);width:100%}
+ .conv-actions:has(.demo-trigger) .icon-action {justify-content:center;min-height:31px}
+}
 .demo-dialog {width:min(510px,94vw);border:0;color:var(--ink);border-radius:12px;padding:22px}
 .demo-dialog::backdrop {background:#11202e66}
 .demo-dialog p,.demo-dialog .customer-simulator :is(small,label) {color:#52636f;font-size:13px;line-height:1.7}
@@ -132,7 +142,8 @@ body:has(.ticket-drawer[open]) {overflow:hidden}
  .app-shell:has(.mobile-links) .module-page {padding-bottom:calc(76px + env(safe-area-inset-bottom))}
  .app-shell .inbox-page[data-pane=queue] {height:calc(100dvh - 113px - env(safe-area-inset-bottom))}
  .app-shell .customer-outreach-trigger {bottom:calc(70px + env(safe-area-inset-bottom))}
- .demo-trigger {font-size:11px;padding:3px}
+ .demo-trigger {font-size:12px;gap:4px;margin-left:2px;padding:0 8px;min-height:32px}
+ .demo-trigger span {display:none}
  .app-main .topbar-actions {gap:4px}
  .customer-profile .view-tabs button {padding-inline:8px}
 }

@@ -109,3 +109,29 @@ test('shows unknown delivery receipts as pending reconciliation', () => {
   const event = presentTraceEvent({ node: 'mock_send', status: 'failed', input: {}, output: { send_status: 'unknown' }, duration_ms: 1 })
   assert.equal(event.summary, '发送结果待核对')
 })
+
+test('V2 trace matches repeated knowledge calls by step ID and marks the else branch', () => {
+  const trace = presentTrace({ events: [
+    {node:'plan', output:{source:'rules_v2',workflow_version:'v2',condition:{operator:'le',meters:'800'},
+      steps:[{id:'s1',tool:'stock',clause:'库存'}, {id:'s2',tool:'knowledge',clause:'门幅',branch:true},
+        {id:'s3',tool:'knowledge',clause:'克重',branch:false}]}},
+    {node:'verify_plan',output:{step_results:[
+      {step_id:'s3',tool:'knowledge',called:true,status:'ok',arguments:{product_id:'JX-220'}},
+      {step_id:'s2',tool:'knowledge',called:false,status:'condition_not_met'},
+      {step_id:'s1',tool:'stock',called:true,status:'ok'}]}}
+  ] })
+  assert.match(trace.events[0].summary,/不超过800/)
+  assert.equal(trace.tasks[1].called,false)
+  assert.match(trace.tasks[2].label,/JX-220.*否则.*克重/)
+})
+
+test('color records show the codes used in the draft without suggesting availability', () => {
+  const row = { kind: 'colors', product_id: 'JX-220', codes: ['11-0601', '19-4024'], status: 'ok', reference: 'colors:test' }
+  const trace = presentTrace({ events: [
+    { node: 'query', output: { results: [row] } },
+    { node: 'compose', output: { draft_evidence_refs: [row.reference] } },
+  ] })
+  assert.match(trace.evidence[0].label, /JX-220.*11-0601、19-4024/)
+  assert.doesNotMatch(trace.evidence[0].label, /可用|有现货/)
+  assert.equal(trace.evidence[0].adopted, true)
+})

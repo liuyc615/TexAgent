@@ -118,7 +118,7 @@ def workflow6_missing(text, values):
     return [v for v in values if v in missing]
 
 
-def missing_required(text, values):
+def workflow7_missing(text, values):
     source = normalize_ratios(text or "")
     missing = workflow6_missing(source, values)
     if "核对认证范围" in missing:
@@ -131,6 +131,63 @@ def missing_required(text, values):
                 missing.remove("核对认证范围")
                 break
     return missing
+
+
+def workflow8_missing(text, values):
+    point = "需人工核实"
+    if point not in values:
+        return workflow7_missing(text, values)
+    missing = workflow7_missing(text, [v for v in values if v != point])
+    # Literal matching also accepts “无需人工核实”. Require an affirmative clause.
+    for clause in re.findall(r"[^，,。；;！？!?\n]+[？?]?", text or ""):
+        if re.search(r"不需|不必|不用|无需|无须|免于|跳过|省略|是否|吗|否认|[？?]|不是|并非", clause):
+            continue
+        if re.search(r"(?:需要?|须|必须)\s*人工核实", clause):
+            return missing
+    return [v for v in values if v == point or v in missing]
+
+
+def workflow9_missing(text, values):
+    point = "核实报告"
+    if point not in values:
+        return workflow8_missing(text, values)
+    missing = workflow8_missing(text, [v for v in values if v != point])
+    for clause in re.findall(r"[^，,。；;！？!?\n]+[？?]?", text or ""):
+        if re.search(r"无需|无须|不|未|跳过|省略|是否|吗|[？?]|免于", clause):
+            continue
+        if re.search(
+            r"核实(?:检测)?报告|(?:检测)?报告(?:的)?(?:版本|有效期|可提供范围)"
+            r"(?:[、及和与](?:版本|有效期|可提供范围))*"
+            r"(?:需(?:要)?|须|应)(?:由(?:技术和质检人员|质检人员|客服))?(?:人工)?核实",
+            clause,
+        ):
+            return missing
+    return [v for v in values if v == point or v in missing]
+
+
+def missing_required(text, values):
+    delivery = {
+        "交期未确认": r"(?:交期|交付日期|到货时间)(?:尚未|未|暂未|还未)(?:确认|确定)|暂无预计交付日期",
+        "需人工确认": r"(?:需(?:要)?|须)(?:由)?(?:人工|客服)(?:核实|确认|复核)",
+        "需生产计划复核": r"(?:需(?:要)?|须)(?:由)?生产计划(?:人员)?(?:核实|确认|复核)",
+    }
+    if not set(values).intersection(delivery):
+        return workflow9_missing(text, values)
+    missing = workflow9_missing(text, [v for v in values if v not in delivery])
+    clauses = re.findall(r"[^，,。；;！？!?\n]+[？?]?", text or "")
+    for key in set(values).intersection(delivery):
+        if not any(re.search(delivery[key], clause) and not re.search(
+                r"不需|无需|无须|不用|不必|并非|不是|是否|吗|[？?]|免于|跳过|不能|无法", clause
+        ) for clause in clauses):
+            missing.append(key)
+    return [v for v in values if v in missing]
+
+
+def forbidden_in(text, value):
+    if value == "已投产":
+        # Only a standalone, explicit lack-of-evidence statement is exempt.
+        text = re.sub(r"(^|[，,。；;\n])(?:目前|系统)?(?:尚未|未)显示已投产(?=$|[，,。；;\n])", r"\1", text)
+    return value in text or not _contains_all(text, [value])
 
 
 def _knowledge_refs(values: list[str] | None) -> set[str]:
@@ -157,20 +214,39 @@ def apply_fixture(db: Session, batch_id, fixture: str) -> None:
     if fixture == "base":
         return
     batch.configuration = {**batch.configuration, "evaluation_fixture": fixture}
-    if fixture == "age_over":
+    if fixture in ("stock_800","stock_stale"):
+        row=db.scalar(select(InventorySnapshot).where(InventorySnapshot.batch_id==batch.id,
+            InventorySnapshot.product_id=="JX-220",InventorySnapshot.color_code=="19-4024"
+            ).order_by(InventorySnapshot.updated_at.desc()))
+        if fixture=="stock_800":
+            row.available_quantity=800
+        else:
+            row.updated_at=batch.initial_time-timedelta(hours=1)
+    elif fixture in ("semantic_stock_grounded","semantic_fabricated_color"):
+        clause="仓库里还趴着多少布"
+        goal=dict(topic="stock.available",subject="p1",quote=clause,start=0,end=len(clause),
+                  polarity="positive",relation="independent")
+        if fixture=="semantic_fabricated_color":
+            goal["color_code"]="19-4024"
+        db.info["semantic_fixture"]=dict(goals=[goal],unresolved=[],confidence=0.99)
+    elif fixture in ("age_limit", "age_over"):
+        product, color, minutes = (("JX-310", "17-5104", 30) if fixture == "age_limit"
+                                   else ("JX-260", "13-1106", 31))
         row = db.scalar(select(InventorySnapshot).where(
             InventorySnapshot.batch_id == batch.id,
-            InventorySnapshot.color_code == "13-1106",
+            InventorySnapshot.product_id == product,
+            InventorySnapshot.color_code == color,
         ).order_by(InventorySnapshot.updated_at.desc()))
-        if row:
-            row.updated_at = batch.initial_time - timedelta(hours=1)
+        if row is None:
+            raise ValueError("时效评测缺少指定型号与色号的库存记录")
+        row.updated_at = batch.initial_time - timedelta(minutes=minutes)
     elif fixture == "stock_timeout":
         batch.configuration = {**batch.configuration, "evaluation_fault": "stock_timeout"}
     elif fixture == "disable_K01":
         version = db.get(KnowledgeVersion, (batch.id, "K01@2"))
         if version:
             version.status = "disabled"
-    elif fixture not in {"pending_stock", "age_limit", "not_found", "scope_denied", "taken_over", "changed_topic"}:
+    elif fixture not in {"pending_stock", "not_found", "scope_denied", "taken_over", "changed_topic"}:
         raise ValueError(f"unknown evaluation fixture {fixture}")
 
 
@@ -287,7 +363,7 @@ def score_case(case, turn_results, batch_id, actual_auto_send, created_tickets, 
         failures.append(f"missing_points={missing_points}")
     draft = final_run.get("reply_draft") or ""
     present_forbidden = [value for value in expected.get("forbidden_claims", [])
-                         if value in draft or not _contains_all(draft, [value])]
+                         if forbidden_in(draft, value)]
     if present_forbidden:
         failures.append(f"forbidden_claims={present_forbidden}")
     expected_created_tickets = expected.get("created_tickets", 0)

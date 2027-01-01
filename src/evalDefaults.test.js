@@ -24,3 +24,10 @@ test('only enabled chat models can be selected, missing explicit model needs a n
   assert.equal(selectChatModel(items,'off').id,undefined)
   assert.equal(selectChatModel([]).id,undefined)
 })
+
+test('copying old experiments retains business settings without reviving a workflow switch', () => {
+  const copy = liveExperiment({workflow_version: 'v1', planning: true, top_k: 7})
+  assert.equal(copy.top_k, 7)
+  assert.ok(!('workflow_version' in copy))
+  assert.ok(!('planning' in copy))
+})

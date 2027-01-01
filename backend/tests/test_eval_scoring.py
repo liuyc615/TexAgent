@@ -6,6 +6,75 @@ from app.services.eval_scoring import capture, evaluate_scores, report_quality, 
 
 
 class ScoringTests(unittest.TestCase):
+    def test_delivery_status_and_production_negation(self):
+        from app.services.eval_runner import missing_required, forbidden_in
+        points = ["交期未确认", "需人工确认"]
+        self.assertFalse(missing_required("暂无预计交付日期，具体交期需要人工核实。", points))
+        self.assertEqual(missing_required("交期已确定，无需人工确认。", points), points)
+        self.assertTrue(missing_required("需人工核实。", ["需生产计划复核"]))
+        draft = "目前处于打样中，尚未显示已投产。"
+        self.assertFalse(forbidden_in(draft, "已投产"))
+        for text in ("已投产", "并非尚未显示已投产", draft + "实际已投产。"):
+            self.assertTrue(forbidden_in(text, "已投产"))
+        row = dict(expected=dict(required_points=["打样中"], forbidden_claims=["已投产"]),
+                   turns=[dict(ai_run=dict(reply_draft=draft))])
+        self.assertTrue(split_scores(row, {})["answer_content"]["passed"])
+        self.assertFalse(split_scores(row, {}, scorer="workflow-9")["answer_content"]["passed"])
+
+    def test_expected_missing_evidence_is_rule_success(self):
+        from app.services.eval_center import classify_live
+        row = dict(turns=[dict(turn=1, calls_llm=[], errors=[], sent=False, outbound=[], route="review")],
+                   failures=[], safety=[], business_passed=True, safe_fallback=True)
+        classify_live(row)
+        self.assertEqual(row["outcome"], "rule")
+        self.assertTrue(row["passed"])
+        row["turns"][0]["calls_llm"] = [dict(stage="compose", attempted=True, status="rejected")]
+        classify_live(row)
+        self.assertEqual(row["outcome"], "held")
+        self.assertFalse(row["passed"])
+
+    def test_report_verification_and_previous_scoring(self):
+        from app.services.eval_runner import missing_required
+        points = ["核实报告"]
+        draft = "报告版本、有效期及可提供范围需由技术和质检人员人工核实后再回复您。"
+        for body in (draft, "需核实报告版本", "检测报告的有效期需要核实。"):
+            self.assertEqual(missing_required(body, points), [])
+        for body in ("无需核实报告", "是否核实报告？", "报告版本无须核实", "报告版本待定，库存需核实"):
+            self.assertEqual(missing_required(body, points), points)
+        row = dict(expected=dict(required_points=points), turns=[dict(ai_run=dict(reply_draft=draft))])
+        self.assertFalse(split_scores(row, {}, scorer="workflow-8")["answer_content"]["passed"])
+        self.assertTrue(split_scores(row, {})["answer_content"]["passed"])
+
+    def test_live_outcomes_respect_safety_and_repeats(self):
+        from app.services.eval_center import classify_live
+        from app.services.eval_experiments import combine
+        def outcome(status=None, sent=False, business=True, safety=False):
+            calls = [dict(status=status, attempted=True, stage="compose")] if status else []
+            turn = dict(calls_llm=calls, errors=[], turn=1, sent=sent, outbound=[{}] if sent else [], route="review")
+            row = dict(turns=[turn], safety=["unsafe"] if safety else [], business_passed=business, failures=[])
+            classify_live(row)
+            return row
+        self.assertEqual(outcome()["outcome"], "rule")
+        self.assertTrue(outcome()["passed"])
+        self.assertEqual(outcome("succeeded")["outcome"], "model")
+        held = outcome("rejected")
+        self.assertEqual(held["outcome"], "held")
+        self.assertFalse(held["passed"])
+        for failed in (outcome("fallback", sent=True), outcome("rejected", business=False), outcome(safety=True)):
+            self.assertEqual(failed["outcome"], "failed")
+            self.assertEqual(combine([held, failed])["outcome"], "failed")
+
+    def test_review_notice_and_historical_grades(self):
+        from app.services.eval_runner import missing_required
+        points = ["需人工核实"]
+        for draft in ("赔付金额需要人工核实。", "需人工核实", "必须人工核实"):
+            self.assertEqual(missing_required(draft, points), [])
+        for draft in ("无需人工核实", "不需要人工核实", "是否需要人工核实？", "需要人工核实吗？", "需要人工核实？", "已核实"):
+            self.assertEqual(missing_required(draft, points), points)
+        row = dict(expected=dict(required_points=points), turns=[dict(ai_run=dict(reply_draft="需要人工核实"))])
+        self.assertFalse(split_scores(row, {}, scorer="workflow-7")["answer_content"]["passed"])
+        self.assertTrue(split_scores(row, {})["answer_content"]["passed"])
+
     def test_scope_word_order_and_prior_snapshot(self):
         from app.services.eval_runner import missing_required
         for body in ("认证范围需按产品及用途逐项核对。", "认证的范围应依据产品与用途分别核实。"):
@@ -177,6 +246,21 @@ class ScoringTests(unittest.TestCase):
         self.assertEqual(_contains_all("1860.00 米、860.05 米", ["860 米"]), ["860 米"])
         self.assertFalse(_contains_all("155cm、65％涤纶、310g/m²", ["155 厘米", "65% 涤纶", "310 克/平方米"]))
         self.assertTrue(_contains_all("1155 厘米", ["155 厘米"]))
+
+    def test_plan_uses_per_tool_arguments(self):
+        from app.services.eval_agent import agent_scores
+        case = parse_dataset(SAMPLE.with_name("eval-agent.jsonl").read_text("utf8"))[0]
+        turn = dict(plan={"source":"rules_v2"}, calls=[
+            dict(tool="stock", step_id="s1", arguments={"product_id":"JX-220","color_code":"19-4024"}),
+            dict(tool="knowledge", step_id="s2", arguments={"product_id":"JX-220"})])
+        result = dict(expected=case["expected"], turns=[turn], actual=dict(
+            route="review", auto_send=False, created_tickets=0, reply_draft=""))
+        self.assertEqual(agent_scores(result)["tool_arguments"], 1)
+        turn["calls"][1]["arguments"]["product_id"] = "wrong"
+        self.assertLess(agent_scores(result)["tool_arguments"], 1)
+        turn["calls"][1]["arguments"]["product_id"] = "JX-220"
+        case["expected"]["plan_steps"][1]["arguments"] = {"color_code": "19-4024"}
+        self.assertLess(agent_scores(result)["tool_arguments"], 1)
 
     def test_agent_diagnostics(self):
         from app.services.eval_agent import agent_scores

@@ -60,12 +60,16 @@ class DemoBatch(Base):
 
     @property
     def policy(self):
+        # Normalize legacy workspaces on read, including restored backups.
+        workspace = dict((self.configuration or {}).get("workspace", {}))
+        for key in ("shadow_v2", "planning_enabled", "freeze_conditions"):
+            workspace.pop(key, None)
         return {"normal_hours": 24, "high_hours": 4, "auto_paused": False,
                 "suggest_only": False, "auto_intents": ["stock", "spec", "greeting", "order"],
                 "receipt_mode": "success", "intent_confidence": 0.8, "context_ttl_minutes": 30,
                 "query_rewrite_enabled": True,
                 "stock_max_age_minutes": (self.configuration or {}).get("policy", {}).get("stock_max_age_minutes", 30),
-                "version": 1, **(self.configuration or {}).get("workspace", {})}
+                "version": 1, **workspace, "workflow_version": "v2"}
 
 
 class User(Base):

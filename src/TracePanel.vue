@@ -5,6 +5,8 @@ import { formatDuration, sourceLocation, traceNodeLabel, traceOutcome, traceStat
 defineProps({ trace: { type: Object, required: true }, question: String })
 defineEmits(['reload'])
 
+const stepLabels = { ok:'已核实', timeout:'超时', stale:'已过期', no_evidence:'缺少依据', unavailable:'无法核实',
+  dependency_failed:'前置失败，未查', condition_not_met:'条件不符，未查', not_found:'未找到' }
 function shareText(share) {
   return share > 0 && share < 0.1 ? '<0.1%' : Number(share.toFixed(1)) + '%'
 }
@@ -27,6 +29,12 @@ function shareText(share) {
         <span v-if="trace.model_call_count != null">模型调用 <b>{{ trace.model_call_count }} 次</b></span>
         <span v-if="trace.stock">可用库存 <b>{{ trace.stock.available_quantity }} 米</b></span>
       </div>
+      <section v-if="trace.tasks?.length" class="task-summary" aria-label="任务结果">
+        <div v-for="result in trace.tasks" :key="result.step_id">
+          <strong>{{ result.step_id }} · {{ result.label }}</strong>
+          <span>{{ stepLabels[result.status] || result.status }} {{ result.called ? '· '+formatDuration(result.ms) : '· 未调用' }}</span>
+        </div>
+      </section>
       <details v-for="step in trace.events" :key="step.sequence" class="step" :class="traceStatus(step.status).tone">
         <summary>
           <span class="mark" :aria-label="traceStatus(step.status).label">{{ step.status === 'succeeded' ? '✓' : step.status === 'failed' ? '×' : '·' }}</span>
@@ -83,6 +91,8 @@ function shareText(share) {
 </template>
 
 <style scoped>
+.task-summary div {display:flex;flex-wrap:wrap;gap:4px 12px;justify-content:space-between;border-bottom:1px solid #e4e9ef;padding:8px 0;font-size:13px}
+.task-summary span {color:#375766}
 .trace-panel {container-type:inline-size; min-width:0; padding:15px 17px 10px; background:white; border:1px solid #dce7e4; border-radius:10px; color:#263c39; font-size:12px; line-height:1.55; overflow-wrap:anywhere; font-variant-numeric:tabular-nums}
 header, footer, .metrics {display:flex; align-items:center; justify-content:space-between; flex-wrap:wrap; gap:6px 15px}
 h3 {font-size:15px; margin:0}

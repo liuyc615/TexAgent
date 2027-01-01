@@ -441,6 +441,16 @@ def check_pending(db, conversation, content):
 
 
 def check_inventory(db, batch_id, batch, run):
+    if run and (run.model_metadata or {}).get("color_mode") and run.evidence_refs:
+        from app.agent.tools.stock import query_colors
+
+        current = query_colors(db, batch, run.entities["product_id"], run.model_metadata["color_mode"])
+        if current.get("reference") not in run.evidence_refs:
+            raise HTTPException(409, {"code": "STOCK_STALE", "message": "色号或库存已变化，请重新核实"})
+        return
+    if run and (run.model_metadata or {}).get("v2"):
+        from app.agent.recheck_v2 import verify_dependencies
+        return verify_dependencies(db,batch,run)
     if run and run.intent == "stock" and any(r.startswith("inventory:") for r in run.evidence_refs):
         from app.db.models import InventorySnapshot
         snapshot = db.scalar(select(InventorySnapshot).where(
@@ -481,7 +491,8 @@ def send_reply(batch_id: UUID, run_id: str, body: ActionConfirmRequest, actor: A
         raise HTTPException(409, {"code": "DELIVERY_EXISTS", "message": "已提交发送，请在原消息核对回执"})
     if run.route in {"auto", "clarify"} or run.state != "waiting_review" or not run.reply_draft:
         raise HTTPException(409, detail={"code": "DRAFT_INVALIDATED", "message": "当前回复草稿已失效，请基于最新消息重新处理"})
-    if run.context_ref and run.context_ref.get("intent"):
+    if ((run.model_metadata or {}).get("v2") or (run.model_metadata or {}).get("color_mode")
+            or (run.context_ref and run.context_ref.get("intent"))):
         check_inventory(db, batch_id, batch, run)
     content = body.body or run.reply_draft
     if not content:
@@ -1088,7 +1099,8 @@ def retry_delivery(batch_id: UUID, message_id: str, body: RetryDeliveryRequest,
         Message.direction == "inbound", (Message.ingested_at.is_(None) | Message.inbound_seq.is_not(None)),
     ).order_by(Message.inbound_seq.desc().nullslast(), Message.created_at.desc(), Message.id.desc()).limit(1))
     entities = citations.source_entities(db, source) if source else {}
-    if (not citations.eligible(db, actor.batch, refs, entities)
+    subjects=(run.model_metadata or {}).get("v2",{}).get("subjects") if run else None
+    if (not citations.eligible(db, actor.batch, refs, entities,subjects)
             or (automatic and run.intent == "spec" and run.route == "auto" and not refs)):
         raise HTTPException(409, {"code": "EVIDENCE_STALE", "message": "知识依据已失效，请重新核实"})
     check_inventory(db, batch_id, actor.batch, run)

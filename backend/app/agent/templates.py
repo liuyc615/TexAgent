@@ -25,6 +25,15 @@ def rule_draft(state: WorkflowState) -> RuleDraft:
         None,
     )
     guidance = None
+    if (route_name == "review" and state["intent"] in {"order", "delivery"}
+            and any(e.get("kind") == "order" and e.get("status") == "unavailable"
+                    for e in state["evidence"])):
+        return RuleDraft("暂时无法核对该订单，请联系负责您的业务员或客服核实身份和订单编号。",
+                         "review", [], "ORDER_VERIFICATION_REQUIRED", None)
+    if state.get("color_mode"):
+        from app.agent.tools.stock import color_reply
+
+        return RuleDraft(color_reply(state["evidence"][0]), "review", state["evidence_refs"], None, None)
     if (
         route_name == "review"
         and state.get("complexity") != "complex"
@@ -41,35 +50,19 @@ def rule_draft(state: WorkflowState) -> RuleDraft:
         return RuleDraft(guidance.text, "review", [guidance.reference], reason, guidance)
     if route_name == "review" and len(product_ids(state["message"].content)) > 1:
         return RuleDraft("涉及多个型号，请先确认型号，由客服逐项核实。", "review", [], "MULTIPLE_PRODUCTS", None)
-    if state.get("complexity") == "complex":
-        reason = state.get("plan_error")
-        if reason:
-            reply = (
-                "请补充相关的型号、色号或订单号，方便客服逐项核实。"
-                if reason == "PLAN_MISSING_FIELDS"
-                else "本次查询未能完整核实，需客服逐项确认后再回复。"
-            )
-        else:
-            parts = []
-            for item in state["evidence"]:
-                if item["kind"] == "stock":
-                    parts.append(f"当前可用库存为 {item['available_quantity']} 米。")
-                elif item["kind"] == "order":
-                    parts.append(f"订单当前进度为“{item['stage']}”。")
-            if state.get("spec_check"):
-                parts.append(state["spec_check"]["reply"])
-            if any(r["status"] == "condition_not_met" for r in state["plan_results"]):
-                parts.append("未满足库存条件，未继续后续查询。")
-            reply = "".join(parts) + "以上信息需客服复核。"
-            used_refs = [
-                ref
-                for ref in state["evidence_refs"]
-                if ref.startswith(("inventory:", "order:"))
-                or ref in state.get("spec_check", {}).get("by_ref", {})
-            ]
-    elif state["additional_intents"] and route_name == "review" and state["intent"] != "quality":
-        if state["intent"] == "delivery" and "stock" in state["additional_intents"]:
-            reply = "库存结果需客服核对，交期承诺需人工确认，暂时无法保证明早到货。"
+    if state["additional_intents"] and route_name == "review" and state["intent"] != "quality":
+        if state["intent"] == "delivery" and set(state["additional_intents"]) == {"stock"}:
+            stock = next((e for e in state["evidence"] if e.get("kind") == "stock"
+                          and e.get("status") == "ok"), None)
+            refs = [ref for ref in state["evidence_refs"] if ref.startswith("inventory:")]
+            inventory = "库存待核实。"
+            if stock and refs:
+                quantity = str(stock["available_quantity"])
+                if "." in quantity:
+                    quantity = quantity.rstrip("0").rstrip(".")
+                inventory = f"当前可用库存为 {quantity} 米。"
+            return RuleDraft(inventory + "交期未确认，到货时间需人工确认，暂时无法保证按时送达。",
+                             "review", refs if stock else [], "DELIVERY_STOCK_REVIEW", None)
         else:
             reply = "您同时提出了多个问题，我已整理相关信息，客服会逐项核对后统一回复。"
     elif state["intent"] == "spec" and state.get("spec_check") and route_name in {"auto", "review"}:
@@ -77,10 +70,6 @@ def rule_draft(state: WorkflowState) -> RuleDraft:
         used_refs = list(state["spec_check"]["by_ref"])
     elif route_name in {"review", "handoff", "human_only"}:
         stock_result = next((item for item in state["evidence"] if item["kind"] == "stock"), None)
-        order_unavailable = any(
-            item.get("kind") == "order" and item.get("status") == "unavailable"
-            for item in state["evidence"]
-        )
         if state["intent"] == "stock" and stock_result:
             if stock_result.get("status") == "stale":
                 reply = "这条库存数据更新时间较早，库存待核实，我先请客服同事核实最新情况。"
@@ -88,8 +77,6 @@ def rule_draft(state: WorkflowState) -> RuleDraft:
                 reply = "库存查询失败，暂时无法确认可用数量，请客服核实后再回复。"
             elif stock_result.get("status") == "not_found":
                 reply = "未查到记录：该型号和色号当前没有可用库存信息，我先请客服核实后再回复。"
-        elif state["intent"] == "order" and order_unavailable:
-            reply = "暂时无法核对该订单，请先核实身份和订单编号，再由客服确认。"
         elif state["intent"] == "quality":
             quality_text = state["message"].content
             if needs_wash_review(quality_text):
@@ -121,6 +108,9 @@ def rule_draft(state: WorkflowState) -> RuleDraft:
                 else ""
             )
             if state["intent"] == "delivery":
+                if (route_name == "review" and order_result.get("estimated_date")
+                        and any(term in state["message"].content for term in ("保证", "确保", "承诺"))):
+                    reason = "DELIVERY_COMMITMENT_REVIEW"
                 reply = (
                     f"交期未确认，系统记录的预计日期为 "
                     f"{order_result['estimated_date'] or '待确认'}，需生产计划复核后再确认。"
@@ -134,10 +124,7 @@ def rule_draft(state: WorkflowState) -> RuleDraft:
             reply = "交期未确认，交期和到货承诺需要客服及生产计划复核，需人工确认后再回复。"
         elif state["intent"] == "spec":
             reply = "需要核实该规格资料后再回复。"
-        elif (
-            state["intent"] not in {"quality", "cert", "after_sales", "stock"}
-            and not order_unavailable
-        ):
+        elif state["intent"] not in {"quality", "cert", "after_sales", "stock"}:
             reply = "我先为您转交客服同事核实，确认后再回复您。"
     elif route_name == "clarify":
         if state["intent"] == "stock":

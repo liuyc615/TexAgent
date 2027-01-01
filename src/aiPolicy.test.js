@@ -30,3 +30,8 @@ test('modes reflect server precedence for legacy policies', () => {
   assert.equal(modeOf({suggest_only: true}), 'suggest')
   assert.equal(modeOf({suggest_only: true, auto_paused: true}), 'paused')
 })
+
+test('retired workflow controls cannot be restored from history', () => {
+  assert.deepEqual(changes({workflow_version:'v1'}, {workflow_version:'v2',shadow_v2:true}),
+    {})
+})

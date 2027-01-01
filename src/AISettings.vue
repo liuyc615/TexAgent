@@ -180,11 +180,10 @@ function describe(key, value) {
         <section v-show="tab === '回复策略'" class="ai-columns">
           <article class="panel ai-card">
             <h2>模型运行参数</h2>
+            <small>多任务由后端按依赖执行。模型仅复核受支持的口语请求，涉及条件、纠正或多型号时交客服审核。</small>
             <p>模型生成的回复草稿始终需要客服审核。关闭模型生成后按规则处理。</p>
             <label class="ai-switch"><input type="checkbox" v-model="draft.generation_enabled">模型生成回复草稿</label>
             <label class="ai-switch"><input type="checkbox" v-model="draft.understanding_enabled">模型识别客户意图</label>
-            <label class="ai-switch"><input type="checkbox" v-model="draft.planning_enabled">模型规划多步查询</label>
-            <small>库存、订单和规格组合查询可由模型安排顺序与依赖，单独计入模型预算。关闭时按规则安排。多步结果均需人工审核。</small>
             <div class="ai-grid">
               <label>意图最低置信度<input type="number" min="0.8" max="1" step="any" required :disabled="!draft.understanding_enabled" v-model.number="draft.intent_confidence"><small>{{ draft.understanding_enabled ? '0.8–1，低于阈值转审核' : '开启模型意图识别后生效' }}</small></label>
               <label>生成温度<input type="number" min="0" max="2" step="any" required v-model.number="draft.temperature"><small>0–2，越低越稳定</small></label>

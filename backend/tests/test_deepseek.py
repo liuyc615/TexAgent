@@ -244,10 +244,12 @@ class ClientTests(unittest.TestCase):
 
 
 class WorkflowTests(unittest.TestCase):
-    def execute(self, text="JX-220 的克重和成分？", *, configuration=None, predicted_intent=None, body="成分为 100% 棉。", refs=None, owner="ai", transport_status=200, knowledge=True,
+    def execute(self, text="JX-220 的成分？", *, configuration=None, predicted_intent=None, body="成分为 100% 棉。", refs=None, owner="ai", transport_status=200, knowledge=True,
                 policy=None, plan=None, rows=None, knowledge_body=None):
         self.configuration = configuration or settings()
         self.db = MagicMock()
+        self.db.info = {}
+        self.db.execute.return_value.one.return_value = ("0", 0)
         self.db.scalar.return_value = SimpleNamespace(available_quantity=Decimal("1280"), updated_at=datetime(2026, 12, 24, tzinfo=timezone.utc))
         if rows is not None:
             self.db.scalar.side_effect = rows
@@ -310,12 +312,10 @@ class WorkflowTests(unittest.TestCase):
     def test_plan_trace_preserves_skipped_step(self):
         result = self.execute("JX-220 19-4024 如果库存超过1280米，再查克重")
         events = result["trace_events"]
-        self.assertEqual([e["node"] for e in events], [
-            "understand", "route", "plan", "query", "verify_plan", "risk_check", "compose",
-        ])
-        self.assertEqual(events[3]["input_summary"]["queries"], ["stock"])
-        self.assertEqual(events[4]["output_summary"]["step_results"][1]["status"], "condition_not_met")
-        self.db.execute.assert_not_called()
+        self.assertEqual([e["node"] for e in events], ["plan", "verify_plan", "compose"])
+        results = events[1]["output_summary"]["step_results"]
+        self.assertEqual([s["tool"] for s in results if s["called"]], ["stock"])
+        self.assertEqual(results[1]["status"], "condition_not_met")
 
     def test_no_evidence_skips_generation_with_review(self):
         result = self.execute("JX-220 克重呢？", knowledge=False)
@@ -375,20 +375,24 @@ class WorkflowTests(unittest.TestCase):
         for text, kind in [("JX-220 19-4024库存", "simple"), ("请转人工", "policy"),
                            ("有库存吗", "simple"), ("库存和交付", "policy")]:
             r = self.execute(text, policy={"planning_enabled": True, "generation_enabled": False})
-            self.assertEqual(r["complexity"], kind)
+            if text == "请转人工":
+                self.assertEqual(r["route"], "handoff")
+                self.assertFalse(r["required_queries"])
+            else:
+                self.assertEqual(r["complexity"], kind)
             self.assertNotIn("plan_steps", r)
             self.assertEqual(self.requests, [])
 
     def test_plan_threshold_and_dependency(self):
         for op, status in [("超过", "condition_not_met"), ("达到", "ok")]:
             r = self.execute(f"JX-220 19-4024 如果库存{op}1280米，再查克重")
-            self.assertEqual(r["plan_results"][1]["status"], status)
+            self.assertEqual(r["results_v2"][1].status, status)
             self.assertEqual(r["route"], "review")
             self.assertEqual("220 克" in r["reply_draft"], status == "ok")
             self.assertEqual(self.requests, [])
         r = self.execute("JX-220 19-4024 如果库存超过500米再查克重", rows=[None])
-        self.assertEqual(r["plan_results"][1]["status"], "dependency_failed")
-        self.assertEqual(r["plan_error"], "PLAN_INCOMPLETE")
+        self.assertEqual(r["results_v2"][1].status, "dependency_failed")
+        self.assertFalse(r["results_v2"][1].called)
         self.assertNotIn("220 克", r["reply_draft"])
 
     def test_plan_order_supplies_stock_parameters(self):
@@ -398,44 +402,30 @@ class WorkflowTests(unittest.TestCase):
         stock = SimpleNamespace(available_quantity=Decimal("100"), updated_at=datetime(2026, 12, 24, tzinfo=timezone.utc))
         r = self.execute(text, rows=[order, stock])
         self.assertEqual(r["entities"]["color_code"], "19-4024")
-        self.assertEqual([s["tool"] for s in r["plan_results"]], ["order", "stock"])
+        self.assertEqual([s.tool for s in r["results_v2"]], ["order", "stock"])
         self.assertIn("100 米", r["reply_draft"])
         for query, row in [(text, None), (text + " JX-180", order)]:
             r = self.execute(query, rows=[row])
-            self.assertEqual(r["plan_results"][1]["status"], "dependency_failed")
+            if row is None:
+                self.assertEqual(r["results_v2"][1].status, "dependency_failed")
+            else:
+                self.assertFalse(r["required_queries"])
             self.assertEqual(r["route"], "review")
             self.assertNotIn("生产中", r["reply_draft"])
 
-    def test_live_plan_transport_and_validation(self):
-        spec = {"tool": "knowledge", "intent": "spec", "depends_on": []}
-        stock = {"tool": "stock", "intent": "stock", "depends_on": []}
-        text = "JX-220 19-4024库存和克重"
-        policy = {"planning_enabled": True, "retry_enabled": False}
-        r = self.execute(text, policy=policy, plan={"steps": [spec, stock]})
-        self.assertEqual(len(self.requests), 1)
-        self.assertEqual(r["llm_calls"][0]["stage"], "plan")
-        self.assertEqual(r["plan_results"][0]["tool"], "knowledge")
-        self.assertEqual(r["route"], "review")
-        self.assertIn("1280 米", r["reply_draft"])
-        for invalid, code in [(spec, "PLAN_TOOL_SET_MISMATCH"),
-                              (dict(stock, tool="refund"), "INVALID_MODEL_OUTPUT"),
-                              (dict(stock, depends_on=[1]), "PLAN_DEPENDENCY_INVALID"),
-                              (dict(stock, intent="order"), "PLAN_TOOL_INTENT_MISMATCH"),
-                              (dict(stock, product_id="JX-180"), "INVALID_MODEL_OUTPUT")]:
-            r = self.execute(text, policy=policy, plan={"steps": [spec, invalid]})
-            self.assertEqual(r["plan_error"], code)
-            self.assertEqual(r["evidence"], [])
-            self.assertEqual(r["route"], "review")
-        r = self.execute(text, policy=policy, configuration=settings(deepseek_message_budget_cny="0.000001"))
-        self.assertEqual(r["plan_error"], "BUDGET_EXCEEDED")
+    def test_retired_model_planning_cannot_be_reactivated(self):
+        result = self.execute("JX-220 19-4024库存和克重",
+                              policy={"planning_enabled": True, "generation_enabled": False})
+        self.assertEqual(result["route"], "review")
         self.assertEqual(self.requests, [])
+        self.assertEqual([s.tool for s in result["execution_plan"].steps], ["stock", "knowledge"])
 
     def test_plan_missing_fields_and_ambiguity(self):
-        for text, code in [("库存和克重", "PLAN_MISSING_FIELDS"),
-                           ("JX-220 JX-180 19-4024库存和克重", "PLAN_AMBIGUOUS_ENTITY"),
-                           ("JX-220 19-4024如果库存足够再查门幅", "PLAN_UNSUPPORTED_CONDITION")]:
-            r = self.execute(text, policy={"planning_enabled": True})
-            self.assertEqual(r["plan_error"], code)
+        for text in ("库存和克重", "JX-220 JX-180 19-4024库存和克重",
+                     "JX-220 19-4024如果库存足够再查门幅"):
+            r = self.execute(text)
+            self.assertFalse(r["required_queries"])
+            self.assertTrue(r["execution_plan"].reason)
             self.assertEqual(r["route"], "review")
             self.assertEqual(self.requests, [])
 
@@ -469,6 +459,10 @@ class WorkflowTests(unittest.TestCase):
                              ("请转人工", "EXPLICIT_HANDOFF")):
             result = self.execute(text, configuration=config,
                                   predicted_intent=intent("greeting"))
+            if reason == "EXPLICIT_HANDOFF":
+                self.assertEqual(result["route"], "handoff")
+                self.assertFalse(self.requests)
+                continue
             event = next(e for e in result["trace_events"] if e["node"] == "understand")
             self.assertEqual(event["output_summary"]["model_skipped"], reason)
             self.assertEqual(event["output_summary"]["intent_source"], "rules")

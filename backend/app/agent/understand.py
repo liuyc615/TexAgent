@@ -1,7 +1,5 @@
 import time
 
-from sqlalchemy import select
-
 from app.agent.entities import (
     AFTER_SALES_TERMS,
     CERT_TERMS,
@@ -11,6 +9,7 @@ from app.agent.entities import (
     is_quality_request,
     SPEC_TERMS,
     STOCK_TERMS,
+    color_list_mode,
     extract_entities,
     product_ids,
     find_additional_intents,
@@ -19,7 +18,6 @@ from app.agent.policy import batch_policy
 from app.agent.runtime import WorkflowRuntime
 from app.agent.state import WorkflowState
 from app.agent.trace import append_trace
-from app.db.models import InventorySnapshot
 from app.services.deepseek import IntentPrediction
 from app.services.deepseek import understand as deepseek_understand
 
@@ -29,24 +27,6 @@ def understand(state: WorkflowState, *, ctx: WorkflowRuntime) -> dict:
     text = state["message"].content
     lowered = text.casefold()
     current_entities = extract_entities(text)
-    if (
-        getattr(state["batch"], "configuration", {}).get("evaluation_fixture")
-        in {"age_limit", "age_over"}
-        and not current_entities.get("product_id")
-        and current_entities.get("color_code")
-    ):
-        matches = list(
-            ctx.db.scalars(
-                select(InventorySnapshot.product_id)
-                .where(
-                    InventorySnapshot.batch_id == state["batch"].id,
-                    InventorySnapshot.color_code == current_entities["color_code"],
-                )
-                .distinct()
-            )
-        )
-        if len(matches) == 1:
-            current_entities["product_id"] = matches[0]
     ref = state.get("memory_ref", {})
     pending = (
         {
@@ -93,7 +73,11 @@ def understand(state: WorkflowState, *, ctx: WorkflowRuntime) -> dict:
                 {"model_skipped": "human_owned", "owner_mode": state["conversation"].owner_mode},
             ),
         }
-    if ref.get("reason") in {"ambiguous", "bare_color"} and not detected_topics - {"stock"}:
+    color_mode = color_list_mode(text)
+    if color_mode:
+        entities = current_entities
+        intent = "stock"
+    elif ref.get("reason") in {"ambiguous", "bare_color"} and not detected_topics - {"stock"}:
         entities = {}
         intent = "stock"
     elif ref.get("reason") == "chat":
@@ -173,12 +157,13 @@ def understand(state: WorkflowState, *, ctx: WorkflowRuntime) -> dict:
                 intent = candidate.intent
                 intent_source = "model"
         calls.extend(llm.attempts())
-    additional_intents = find_additional_intents(text, intent)
+    additional_intents = [] if color_mode else find_additional_intents(text, intent)
     if len(product_ids(text)) > 1:
         entities.pop("product_id", None)
     return {
         "intent": intent,
         "additional_intents": additional_intents,
+        "color_mode": color_mode,
         "entities": entities,
         "deadline": deadline,
         "llm_calls": calls,
@@ -191,6 +176,7 @@ def understand(state: WorkflowState, *, ctx: WorkflowRuntime) -> dict:
                 "intent": intent,
                 "entities": entities,
                 "intent_source": intent_source,
+                "color_mode": color_mode,
                 "model_skipped": model_skipped,
                 "model_call": llm.metadata() if llm else None,
                 "attempts": [

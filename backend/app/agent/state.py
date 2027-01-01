@@ -13,6 +13,7 @@ class WorkflowState(TypedDict):
     batch: DemoBatch
     message: Message
     conversation: Conversation
+    color_mode: NotRequired[str | None]
     intent: str
     additional_intents: list[str]
     entities: dict[str, str]
@@ -20,10 +21,6 @@ class WorkflowState(TypedDict):
     risk_level: str
     required_queries: list[str]
     complexity: NotRequired[str]
-    plan_steps: NotRequired[list[dict[str, object]]]
-    plan_error: NotRequired[str | None]
-    plan_results: NotRequired[list[dict]]
-    stock_gate: NotRequired[dict | None]
     order_bindings: NotRequired[list[str]]
     evidence_refs: list[str]
     staff_evidence_refs: list[str]

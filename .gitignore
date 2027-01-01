@@ -22,3 +22,4 @@ backend/models/
 面试资料/
 
 .acceptance/
+.texagent-dev-*/

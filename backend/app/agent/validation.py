@@ -2,28 +2,7 @@ import re
 
 from app.agent.state import WorkflowState
 from app.services import service_guidance, specifications
-from app.services.deepseek import (
-    AgentPlan,
-    ReplyPrediction,
-)
-
-
-def validate_plan(
-    value: AgentPlan, allowed_tools: list[str]
-) -> tuple[list[dict[str, object]] | None, str | None]:
-    steps = value.steps
-    tools = [step.tool for step in steps]
-    if len(tools) != len(set(tools)) or set(tools) != set(allowed_tools):
-        return None, "PLAN_TOOL_SET_MISMATCH"
-    expected_intent = {"stock": "stock", "order": "order", "knowledge": "spec"}
-    for index, step in enumerate(steps):
-        if step.intent != expected_intent[step.tool]:
-            return None, "PLAN_TOOL_INTENT_MISMATCH"
-        if any(dep < 0 or dep >= index for dep in step.depends_on):
-            return None, "PLAN_DEPENDENCY_INVALID"
-        if len(step.depends_on) != len(set(step.depends_on)):
-            return None, "PLAN_DEPENDENCY_DUPLICATE"
-    return [step.model_dump() for step in steps], None
+from app.services.deepseek import ReplyPrediction
 
 
 def customer_body(prediction, state):
@@ -65,10 +44,19 @@ def reply_validation_error(
             return "UNSUPPORTED_ACTION_OR_PROMISE"
         if re.search(r"[￥¥]\s*\d|[\d零一二两三四五六七八九十百千万亿]\s*(?:元|块钱|人民币)", body):
             return "UNSUPPORTED_NUMERIC_CLAIM"
+    # Strip only the matched disclaimer. A later affirmative claim must still fail.
     promise_text = re.sub(
-        r"(^|[，。；、：！\s]|我们|目前|暂时|也)(?:无法|不能|不予|不作|暂不|不)(?:保证|承诺|确保)",
-        r"\1", body,
+        r"(?:^|[，,。；;、：！\s])(?:我们|我方|我)?(?:目前|暂时|也)?"
+        r"(?:无法|不能|不予|不作|暂不|不)(?:在此)?(?:作出|做出|给出)?"
+        r"(?:送达|到货|交期|交付)?(?:保证|承诺|确保)",
+        "", body,
     )
+    if state["intent"] == "delivery":
+        promise_text = re.sub(
+            r"关于能否(?:确保|保证)(?=在?\s*(?:今天|明天|明早|后天|\d{1,2}\s*[日号])"
+            r"(?:之前|前)?(?:送达|到货|送到)[，,](?:还)?需(?:要)?人工核实)",
+            "", promise_text,
+        )
     if any(
         term in promise_text
         for term in (
@@ -97,7 +85,7 @@ def reply_validation_error(
                         ("核实", "复核", "人工确认", "人工处理", "客服确认", "人工核对"))):
         return "HUMAN_REVIEW_NOTICE_REQUIRED"
     # Numeric checks reduce accidental hallucination, they are not a proof of
-    # factual correctness. Cloud drafts still require human confirmation in V1.
+    # factual correctness. Cloud drafts still require human confirmation.
     source = fallback + " " + " ".join(
         str(item.get("body", "") if item.get("kind") == "knowledge" else item)
         for item in state["evidence"]

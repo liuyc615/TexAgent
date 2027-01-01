@@ -54,12 +54,12 @@ def search_query_for_intent(message: str, intent: str, query_rewrite_enabled: bo
 
 
 def query_knowledge(
-    ctx: WorkflowRuntime, state: WorkflowState, entities: dict, capture_call: bool
+    ctx: WorkflowRuntime, state: WorkflowState, entities: dict, capture_call: bool,
+    *, public_only: bool = False,
 ) -> KnowledgeResult:
     db = ctx.db
     batch = state["batch"]
     message = state["message"]
-    steps = state.get("plan_steps")
     spec_check = {}
     evidence = []
     references = []
@@ -116,7 +116,7 @@ def query_knowledge(
         }
     knowledge_trace["search_ms"] = round((time.perf_counter() - search_started) * 1000, 2)
     knowledge_trace["vector_requested"] = search_settings.embedding_mode == "local"
-    if (steps or state["intent"] == "spec") and product_id:
+    if state["intent"] == "spec" and product_id:
         spec_check = specifications.assess(found, product_id, message.content)
         knowledge_trace.update(
             {k: spec_check[k] for k in ("requested_fields", "missing_fields", "conflict_fields")}
@@ -152,7 +152,7 @@ def query_knowledge(
                 "degraded": bool(found.error),
             }
         )
-    if state["intent"] == "quality":
+    if state["intent"] == "quality" and not public_only:
         staff_found = search(
             db,
             batch,

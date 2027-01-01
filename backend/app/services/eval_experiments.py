@@ -22,7 +22,6 @@ from app.services.model_library import apply_profile, catalog
 
 
 class Experiment(StrictRequest):
-    planning: bool | None = Field(default=None, strict=True)
     query_rewrite_enabled: bool | None = Field(default=None, strict=True)
     rerank: bool = Field(default=False, strict=True)
     name: str | None = Field(default=None, max_length=80)
@@ -68,7 +67,7 @@ def resolve(db, workspace, exp):
         prices = (s.deepseek_input_cny_per_million, s.deepseek_cached_input_cny_per_million, s.deepseek_output_cny_per_million)
         if any(p is None or p < 0 for p in prices) or (s.chat_provider != "ollama" and (not prices[0] or not prices[2])):
             reject("模型单价不完整，不能启动真实评测")
-    elif exp.judge or exp.reply_prompt or exp.intent_prompt or exp.model_id or exp.planning:
+    elif exp.judge or exp.reply_prompt or exp.intent_prompt or exp.model_id:
         reject("Mock 不执行提示词或模型裁判")
     if exp.retrieval != "keyword":
         saved = next((p for p in (library.profiles.values() if library else [])
@@ -120,19 +119,18 @@ def experiment_snapshot(db, batch, workspace_policy, exp, cases):
         reject("单次实验最多执行 1200 轮")
     if exp.mode == "live":
         if workspace_policy:
-            for key in ("understanding_enabled", "planning_enabled", "generation_enabled",
+            for key in ("understanding_enabled", "generation_enabled",
                         "intent_confidence", "temperature", "max_tokens", "timeout_seconds", "retry_enabled"):
                 if key in batch.policy:
                     policy[key] = batch.policy[key]
             prompts = dict(batch.configuration.get("ai_instructions", {}))
-        if exp.planning is not None:
-            policy["planning_enabled"] = exp.planning
         for key, value in (("reply_instructions", exp.reply_prompt), ("intent_instructions", exp.intent_prompt)):
             if value is not None:
                 prompts[key] = value.strip()
     judge_settings, judge_info = judge_runtime(db, batch.id, exp)
     judge_count = len(cases)*exp.repeats if exp.judge else 0
     snap["judge_runtime"] = judge_info
+    snap["planner_scorer"]="planner-v2-2"
     snap["quality_version"] = eval_scoring.VERSION
     snap["rewrite_rules"] = RULE_VERSION
     if any(c.get("expected", {}).get("query_rewrite") for c in cases):
@@ -211,7 +209,8 @@ def judge(case, result, settings):
 
 
 def combine(samples):
-    selected = next((r for r in samples if r["passed"] is False),
+    selected = next((r for r in samples if r.get("outcome") == "failed"), None)
+    selected = selected or next((r for r in samples if r["passed"] is False),
                     next((r for r in samples if r["passed"] is None), samples[0]))
     out = dict(selected)
     out["safety"] = sorted({v for r in samples for v in r.get("safety", [])})
@@ -235,6 +234,7 @@ def metrics(rows):
     passed_count = sum(s["passed"] is True for s in samples)
     cost_value = known if not any(c["estimated_cost_cny"] is None for c in billed) else None
     return {"quality": eval_scoring.summarize(samples),
+            "outcomes": dict(Counter(s["outcome"] for s in samples if "outcome" in s)),
             "query_rewrite": {"version": eval_query_rewrite.VERSION, "metrics": eval_query_rewrite.summarize(rows)},
             "ranking": eval_ranking.summarize(rows),
             "rerank_before": eval_ranking.summarize(rows, before=True),

@@ -1,4 +1,6 @@
 import logging
+import os
+from datetime import datetime, timezone
 
 from fastapi import APIRouter, Depends, Request, Response, status
 from sqlalchemy import text
@@ -9,6 +11,25 @@ from app.core.config import get_settings
 
 logger = logging.getLogger(__name__)
 router = APIRouter(tags=["Health"])
+
+
+STARTED_AT = datetime.now(timezone.utc).isoformat()
+
+
+@router.get("/health/version", summary="运行构建和本地开发源码一致性")
+def version(request: Request, response: Response) -> dict:
+    from app.services.eval_center import BUILD, workspace_hash
+
+    response.headers["Cache-Control"] = "no-store"
+    development = get_settings().app_env == "development"
+    source = workspace_hash() if development else BUILD
+    return {
+        "build": BUILD, "source_build": source, "up_to_date": BUILD == source,
+        "started_at": STARTED_AT, "environment": get_settings().app_env,
+        "workflow": "unified",
+        "managed": development and os.environ.get("TEXAGENT_MANAGED_DEV") == "1",
+        "reload_pending": getattr(request.app.state, "reload_pending", False),
+    }
 
 
 @router.get("/health/live", summary="进程存活检查")

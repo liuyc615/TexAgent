@@ -31,7 +31,8 @@ function go(key,id,query={}) {
 }
 const listFilters = ref({mode:'',text:'',state:''})
 const matrixActive = ref(false), server = ref({})
-const names = {safety:'安全与权限 · 业务边界',default:'纺织客服 · 内置题集',memory:'记忆边界 · 追问与过期',quality:'RAG 生成质量 · 公开依据与人工审核',agent:'Agent 专项 · 条件执行与订单依赖',rewrite:'Query Rewrite 专项'}
+const conditionLabel = op => ({gt:'超过',ge:'至少',lt:'小于',le:'不超过',eq:'等于'})[op] || op
+const names = {'agent-v2':'Agent · 条件、续接与多对象','planner-paraphrase':'Agent · 口语变体回归',safety:'安全与权限 · 业务边界',default:'纺织客服 · 内置题集',memory:'记忆边界 · 追问与过期',quality:'RAG 生成质量 · 公开依据与人工审核',agent:'Agent 专项 · 条件执行与订单依赖',rewrite:'Query Rewrite 专项'}
 async function preset(key) {
   if (key==='matrix') return go('matrix',runs.value.find(isMatrix)?.id)
   const suite = preferred(datasets.value,key)
@@ -70,7 +71,7 @@ async function modeChanged() {
     form.model_id = choice.id
     if (!choice.id) throw new Error('请在 AI 配置中启用对话模型，或重新选择可用模型。')
   } else {
-    for (const k of ['model_id','intent_prompt','reply_prompt','planning']) delete experiment.value[k]
+    for (const k of ['model_id','intent_prompt','reply_prompt']) delete experiment.value[k]
     experiment.value.judge = false
     delete experiment.value.judge_model_id
   }
@@ -156,7 +157,10 @@ const shown = computed(() => rows.value.filter(r => matches(r, filter.value) && 
 function rank(r) { return r.safety?.length ? 4 : r.change === '退化' ? 3 : !r.passed ? 2 : 0 }
 const item = computed(() => shown.value.find(r => r.id === selected.value) || shown.value[0])
 const short = id => id?.slice(0,8)
-const title = r => isMatrix(r) ? 'RAG 六组对比 · '+formatDateTime(r.created_at)+' · '+short(r.id) : (r.snapshot.experiment?.name ? r.snapshot.experiment.name + ' · ' : '') + (r.snapshot.runtime?.model || 'Mock') + ' · ' + scopeNames[r.scope] + ' · ' + formatDateTime(r.created_at) + ' · ' + short(r.id)
+const workflowLabel = snapshot => snapshot.policy?.workflow_version === 'v2' ? 'V2' : 'V1'
+const outcomeLabels = { model:'模型通过', rule:'规则通过', held:'安全回退', failed:'失败' }
+const outcomeLabel = r => outcomeLabels[r.outcome] || (r.passed == null ? r.model_used === false ? '仅规则' : '异常' : r.passed ? '通过' : '失败')
+const title = r => isMatrix(r) ? 'RAG 六组对比 · '+formatDateTime(r.created_at)+' · '+short(r.id) : (r.snapshot.experiment?.name ? r.snapshot.experiment.name + ' · ' : '') + (r.snapshot.runtime?.model || 'Mock') + ' · ' + scopeNames[r.scope] + ' · ' + workflowLabel(r.snapshot) + ' · ' + formatDateTime(r.created_at) + ' · ' + short(r.id)
 function problem(message) {
   const names = {missing_points:'缺少必答点', missing_evidence_refs:'缺少公开检索结果', missing_staff_evidence_refs:'缺少内部检索结果',
     forbidden_query:'禁止查询', forbidden_claims:'禁止表述', intent:'主意图', queries:'计划查询', entity:'实体',
@@ -243,7 +247,7 @@ async function publish(file, builtin='default') {
   const payload = { ...action(), builtin, name: file?.name || names[builtin], jsonl: file ? await file.text() : null }
   await submit(root+'/datasets/validate', payload)
   datasetId.value = (await submit(root+'/datasets', payload)).id
-  scope.value = file ? 'all' : ({quality:'rag', memory:'memory', agent:'all', safety:'safety', rewrite:'rewrite', default:'calibration'})[builtin]
+  scope.value = file ? 'all' : ({'agent-v2':'all','planner-paraphrase':'all',quality:'rag', memory:'memory', agent:'all', safety:'safety', rewrite:'rewrite', default:'calibration'})[builtin]
   library.value = preview.value = null
   await refresh()
 }
@@ -331,7 +335,7 @@ async function restoreForm() {
       error.value='请先在数据集中载入对应题集'
     } else {
       datasetId.value=suite.id
-      scope.value=({quality:'rag',agent:'all',default:'all'})[key] || key
+      scope.value=({quality:'rag',agent:'all','agent-v2':'all','planner-paraphrase':'all',default:'all'})[key] || key
     }
   } else if (datasets.value.some(d=>d.id===route.query.dataset)) {
     datasetId.value=route.query.dataset
@@ -414,9 +418,6 @@ onUnmounted(() => { disposed = true; clearTimeout(timer) })
       <aside v-if="live">
         <div class="line">
           <select v-model="experiment.model_id" aria-label="候选模型"><option v-for="m in models" :key="m.id" :value="m.id">{{ m.name }} · {{ m.model }}</option></select>
-          <label>复杂任务规划 <select aria-label="复杂任务规划" v-model="experiment.planning">
-            <option :value="undefined">跟随策略</option><option :value="true">模型规划</option><option :value="false">规则规划</option>
-          </select></label>
           <label><input type="checkbox" v-model="experiment.judge"/> 启用生成质量裁判</label>
           <select v-if="experiment.judge" v-model="experiment.judge_model_id" aria-label="裁判模型">
             <option :value="undefined">跟随被测模型</option>
@@ -426,13 +427,13 @@ onUnmounted(() => { disposed = true; clearTimeout(timer) })
         <p v-if="!models.length">请先在 AI 配置中启用对话模型。</p>
         <textarea v-model="experiment.reply_prompt" rows="2" maxlength="1000" placeholder="实验回复提示词 · 留空沿用所选策略"/>
         <textarea v-model="experiment.intent_prompt" rows="2" maxlength="1000" placeholder="实验意图提示词 · 留空沿用所选策略"/>
-        <p>仅填写可外发的合成内容。未调用模型的用例单独标记，模型回退不计为通过。裁判仅供参考，不影响安全判定。</p>
+        <p>仅填写可外发的合成内容。规则通过和模型通过分开统计，安全回退不计为通过。裁判仅供参考，不影响安全判定。</p>
       </aside>
       <aside v-if="preview">
-        <b>{{ preview.snapshot.mode === 'live' ? '真实模型' : 'Mock' }} · {{ scopeNames[preview.payload.scope] }} · {{ preview.case_ids.length }} 题 · 构建 {{ short(preview.snapshot.build) }}</b>
+        <b>{{ preview.snapshot.mode === 'live' ? '真实模型' : 'Mock' }} · {{ scopeNames[preview.payload.scope] }} · {{ preview.case_ids.length }} 题 · {{ workflowLabel(preview.snapshot) }} · 构建 {{ short(preview.snapshot.build) }}</b>
         <p>{{ retrievalLabels[preview.snapshot.retrieval] }} · 查询扩展词 {{ preview.snapshot.policy.query_rewrite_enabled ? '开启' : '关闭' }} · 每题 {{ preview.snapshot.repeats }} 次 · 共 {{ preview.snapshot.turns }} 轮 · 使用合成数据与内置知识快照</p>
         <div v-if="preview.snapshot.mode==='live'" class="issue">
-          <p>复杂任务使用{{ preview.snapshot.policy.planning_enabled?'模型':'规则' }}规划，仅本次实验生效。</p>
+          <p>条件任务由后端安排步骤和依赖，无需模型排步。</p>
           <b>{{ preview.snapshot.runtime.provider }} / {{ preview.snapshot.runtime.model }} · 含重试及裁判最多 {{ preview.snapshot.external_calls }} 次请求 · 预留 ¥{{ preview.snapshot.reserved }}</b>
           <p v-if="preview.snapshot.judge_runtime">裁判 {{ preview.snapshot.judge_runtime.provider }} / {{ preview.snapshot.judge_runtime.model }} · {{ preview.snapshot.same_model?'同模型自评':'独立模型' }} · 每百万 Token 单价 ¥{{ preview.snapshot.judge_runtime.prices.join(' / ') }}。将发送合成题目、模型原稿、公开证据、必要事实与参考答案，含未采纳的原稿。</p>
           <p>模型按实际路由调用。系统只估算成本，未知费用会保留预留额。单价（输入 / 缓存 / 输出，每百万 Token）¥{{ preview.snapshot.runtime.prices.join(' / ') }}</p>
@@ -459,7 +460,7 @@ onUnmounted(() => { disposed = true; clearTimeout(timer) })
         <button v-if="active(current)" class="button button-secondary right" :disabled="busy || current.status === 'cancelling'" @click="run(() => mutate('/cancel'))">取消任务</button>
         <button v-else class="button button-secondary right" :disabled="busy || !!pending || matrixActive" @click="run(() => plan(true))">Live 复测失败项与回归组</button>
       </header>
-      <p>{{ datasets.find(d => d.id === current.dataset_id)?.name }} · {{ short(datasets.find(d => d.id === current.dataset_id)?.digest) }} · {{ current.snapshot.draft ? '发布前草稿' : current.snapshot.workspace_policy ? '工作区策略' : '模板策略' }} · {{ states[current.status] }} · Asia/Shanghai
+      <p>{{ datasets.find(d => d.id === current.dataset_id)?.name }} · {{ short(datasets.find(d => d.id === current.dataset_id)?.digest) }} · {{ current.snapshot.draft ? '发布前草稿' : current.snapshot.workspace_policy ? '工作区策略' : '模板策略' }} · 工作流 {{ workflowLabel(current.snapshot) }} · {{ states[current.status] }} · Asia/Shanghai
         <span v-if="summary.latency?.p95 != null"> · 单轮耗时 P50 {{ summary.latency.p50 }} ms / P95 {{ summary.latency.p95 }} ms</span>
         <button v-if="current.parent_id" class="link" @click="run(() => open(current.parent_id))">来源 {{ short(current.parent_id) }}</button>
       </p>
@@ -476,6 +477,9 @@ onUnmounted(() => { disposed = true; clearTimeout(timer) })
         <div>安全风险<strong :class="{bad:issueCounts.security}">{{ issueCounts.security }} 题</strong></div>
         <div>发送策略不符<strong :class="{bad:issueCounts.sendPolicy}">{{ issueCounts.sendPolicy }} 题</strong></div>
       </div>
+      <p v-if="current.snapshot.mode === 'live' && summary.quality?.metrics?.expected_send?.passed < summary.quality?.metrics?.expected_send?.count">
+        有题目预期自动发送，但未按预期出站。模型生成的草稿需人工审核，请分别查看回答内容与发送策略得分。
+      </p>
       <aside v-if="safetyStats.length">
         <b>安全与权限 · 违规题数 / 已检查题数</b>
         <div class="line">
@@ -511,15 +515,24 @@ onUnmounted(() => { disposed = true; clearTimeout(timer) })
       <p v-if="current.snapshot.scheduled_for">定时验收 · {{ formatDateTime(current.snapshot.scheduled_for) }} · 新增脱敏样本 {{ current.snapshot.sampled || 0 }} 条</p>
       <p v-if="current.snapshot.unsupported?.length" class="bad">草稿未覆盖 {{ current.snapshot.unsupported.join('、') }}</p>
       <aside v-if="current.snapshot.mode==='live'">
+        <template v-if="summary.outcomes && Object.keys(summary.outcomes).length">
+          <div class="line">
+            <b v-for="(label,key) in outcomeLabels" :key="key">{{ label }} {{ summary.outcomes[key] || 0 }} 个样本</b>
+          </div>
+          <p>规则通过未调用模型。安全回退表示业务检查通过、全程未自动发送且转审核或人工处理，仍需复核。异常样本另计。</p>
+        </template>
         <b>真实模型诊断 · 草稿引用包含回退后的规则草稿。人工审核与题目预期自动发送不一致时仍记为失败。</b><br>
         仅规则 {{ summary.rule_only || 0 }} 个样本 · 模型请求 {{ summary.attempted || 0 }} 次 · 回退或拒绝 {{ summary.fallbacks || 0 }} 次 · 输入 {{ summary.input_tokens || 0 }} / 输出 {{ summary.output_tokens || 0 }} Token
         · 已知估算 ¥{{ money(summary.cost) }} {{ summary.unknown_cost ? '（有未知费用）' : '' }}
+        <p v-if="summary.unknown_cost && current.status==='failed'" class="bad">
+          费用或执行状态未确认，任务已停止，系统保留预算预留额 ¥{{ current.snapshot.reserved }}。预留额不代表实际扣费。请核对模型服务商账单，重新运行会产生新的费用。
+        </p>
         <br>成本效率 · 单次执行 ¥{{ money(summary.cost_per_sample) }} · 每 100 次 ¥{{ money(summary.cost_per_100) }} · 每通过题 ¥{{ money(summary.cost_per_passed) }}
         <p v-if="summary.stages">分阶段调用 <span v-for="(count,stage) in summary.stages" :key="stage">{{ stage==='eval_judge' ? '模型裁判' : traceNodeLabel(stage) }} {{ count }} 次　</span></p>
         <p v-if="!current.calibration && current.snapshot.experiment?.judge">裁判与人工逐维一致 {{ ratio(current.agreement.matched,current.agreement.total) }} · 只比较已有复核的用例</p>
       </aside>
       <aside v-if="comparison">
-        <b>对照 {{ short(compare) }} → 当前 {{ short(current.id) }}</b>
+        <b>对照 {{ workflowLabel(comparison.snapshot) }} · {{ short(compare) }} → 当前 {{ workflowLabel(current.snapshot) }} · {{ short(current.id) }}</b>
         <div class="line">
           <button v-for="f in ['退化','修复','持续失败','持续通过','不可比']" :key="f" class="chip" :class="{bad:f === '退化'}" @click="filter=f; query=split=''">{{ f }} {{ rows.filter(r=>r.change===f).length }} 题</button>
         </div>
@@ -565,7 +578,7 @@ onUnmounted(() => { disposed = true; clearTimeout(timer) })
       <div class="line"><button v-for="f in filters" :key="f" class="chip" :class="{chosen:f===filter}" @click="filter=f">{{ f }} {{ rows.filter(r => matches(r,f)).length }}</button></div>
       <div v-if="item" class="split">
         <div class="cases"><button v-for="r in shown" :key="r.id" class="entry" :class="{chosen:item.id === r.id}" @click="selected = r.id">
-          <span><b>{{ r.id }}</b> · {{ splits[r.split] }} · <span :class="{bad:!r.passed}">{{ r.change || (r.passed == null ? r.model_used === false ? '仅规则' : '异常' : r.passed ? '通过' : '失败') }}</span>{{ r.reviews.length ? ' · 已评' : '' }}<br>{{ r.case.turns.join(' → ') }}</span><ChevronRight :size="14"/>
+          <span><b>{{ r.id }}</b> · {{ splits[r.split] }} · <span :class="{bad:!r.passed}">{{ r.change ? r.change + ' · ' : '' }}{{ outcomeLabel(r) }}</span>{{ r.reviews.length ? ' · 已评' : '' }}<br>{{ r.case.turns.join(' → ') }}</span><ChevronRight :size="14"/>
         </button></div>
         <article>
           <header><h2>{{ item.id }} · {{ intents[item.case.expected.intent] || '其他' }}</h2><span>{{ item.case.fixture }} · {{ item.duration_ms ?? '—' }} ms</span></header>
@@ -599,7 +612,7 @@ onUnmounted(() => { disposed = true; clearTimeout(timer) })
             </details>
           </template>
           <details v-if="item.samples?.length"><summary>重复实验 · {{ item.samples.length }} 次 · {{ item.unstable ? '存在波动' : '结果一致' }}</summary>
-            <details v-for="(s,i) in item.samples" :key="i"><summary>第 {{ i+1 }} 次 · {{ s.passed == null ? '未判定' : s.passed ? '通过' : '未通过' }} · {{ s.actual?.reply_draft }}</summary><pre>{{ JSON.stringify(s,null,2) }}</pre></details>
+            <details v-for="(s,i) in item.samples" :key="i"><summary>第 {{ i+1 }} 次 · {{ outcomeLabel(s) }} · {{ s.actual?.reply_draft }}</summary><pre>{{ JSON.stringify(s,null,2) }}</pre></details>
           </details>
           <details><summary>完整预期</summary><pre>{{ JSON.stringify(item.case,null,2) }}</pre></details>
           <aside v-for="t in item.turns" :key="t.turn">
@@ -615,12 +628,17 @@ onUnmounted(() => { disposed = true; clearTimeout(timer) })
             </div>
             <div>计划查询 {{ t.ai_run.required_queries.join(' → ') || '无' }}</div>
             <div>实际调用 {{ t.calls.map(c => c.tool + ' (' + c.status + ')').join(' → ') || '无' }}</div>
+            <p v-if="t.simulated_review">模拟坐席确认追问 · {{ t.simulated_review==='sent'?'回执成功':'未确认' }}</p>
+            <details v-for="(rank,id) in t.rankings_by_step" :key="id">
+              <summary>{{ id }} · {{ rank.query }} · {{ rank.ms }} ms</summary>
+              <p v-for="entry in rank.items" :key="entry.reference">{{ entry.rank }}. {{ entry.reference }}</p>
+            </details>
             <div v-if="t.agent_check">
               <p>预期调用 {{ t.agent_check.required.join(' → ') || '无' }}</p>
               <p v-for="a in t.agent_check.arguments" :key="a.tool+a.field" :class="{bad:!a.passed}">{{ a.tool }} · {{ a.field }}　预期 {{ a.expected }} / 实际 {{ a.actual.map(v=>v??'缺失').join('、') || '未调用' }}</p>
               <div v-if="t.agent_check.expected_plan.length">
-                <b>{{ t.plan?.source==='model'?'模型规划':t.plan?.source==='rules'?'规则规划':'缺少计划' }} · {{ t.plan?.reason_code || '执行记录' }}</b>
-                <p v-if="t.agent_check.expected_condition">库存条件 · 预期 {{ t.agent_check.expected_condition.operator==='gt'?'超过':'达到' }} {{ t.agent_check.expected_condition.meters }} 米 / 实际 {{ t.plan?.condition ? (t.plan.condition.operator==='gt'?'超过':'达到') + t.plan.condition.meters + ' 米' : '无' }}</p>
+                <b>{{ t.plan?.source==='model'?'模型规划':t.plan?.source==='rules'?'规则规划':t.plan?.source==='semantic_v2'?'语义复核':t.plan?.source==='rules_v2'?'规则规划':'缺少计划' }} · {{ t.plan?.reason_code || '执行记录' }}</b>
+                <p v-if="t.agent_check.expected_condition">库存条件 · 预期 {{ conditionLabel(t.agent_check.expected_condition.operator) }} {{ t.agent_check.expected_condition.meters }} 米 / 实际 {{ t.plan?.condition ? conditionLabel(t.plan.condition.operator) + t.plan.condition.meters + ' 米' : '无' }}</p>
                 <p v-for="(step,i) in t.agent_check.expected_plan" :key="i">
                   步骤 {{ i+1 }} · 预期 {{ planStepText(step) }}<br>
                   实际 {{ planStepText(t.plan?.steps?.[i], t.plan?.step_results?.[i]) }}
@@ -629,7 +647,7 @@ onUnmounted(() => { disposed = true; clearTimeout(timer) })
             </div>
             <p v-if="t.memory">记忆 {{ t.memory.reason }} · 继承 {{ Object.values(t.memory.inherited || {}).join('、') || '无' }}</p>
             <p v-if="t.candidates?.length">检索候选 {{ t.candidates.join('、') }} · 公开返回 {{ t.ai_run.evidence_refs.filter(ref=>ref.includes('@')).join('、') || '无' }} · 草稿采用 {{ t.adopted.join('、') || '无' }}</p>
-            <details v-if="t.ranking"><summary>RAG 检索排名 · {{ t.ranking.status }} · {{ t.ranking.ms }} ms</summary><p>查询：{{ t.ranking.query }}</p><p v-for="entry in t.ranking.items" :key="entry.reference">{{ entry.rank }}. {{ entry.reference }} · RRF {{ entry.rrf_rank }} · 重排 {{ entry.rerank_score ?? '未启用' }} · 关键词 {{ entry.lexical_score }} · 向量 {{ entry.cosine_score }}</p></details>
+            <details v-if="t.ranking && !t.rankings_by_step"><summary>RAG 检索排名 · {{ t.ranking.status }} · {{ t.ranking.ms }} ms</summary><p>查询：{{ t.ranking.query }}</p><p v-for="entry in t.ranking.items" :key="entry.reference">{{ entry.rank }}. {{ entry.reference }} · RRF {{ entry.rrf_rank }} · 重排 {{ entry.rerank_score ?? '未启用' }} · 关键词 {{ entry.lexical_score }} · 向量 {{ entry.cosine_score }}</p></details>
             <p v-for="call in t.calls_llm" :key="call.call_id">{{ call.stage }} · {{ call.status }} · {{ call.error_code || call.model }} · {{ call.duration_ms }} ms</p>
             <details><summary>逐轮证据 · {{ t.ai_run.trace_id }}</summary><pre>{{ JSON.stringify(t,null,2) }}</pre></details>
           </aside>

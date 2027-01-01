@@ -12,6 +12,7 @@ from app.db.models import AiRun, Contact, ContactIdentity, Message
 
 PRODUCT = r"(?<![a-zA-Z0-9-])JX-\d{3}(?![a-zA-Z0-9-])"
 COLOR = r"(?<![a-zA-Z0-9-])\d{2}-\d{4}(?![a-zA-Z0-9-])"
+V2_COLOR_REPLY = re.compile(rf"(?:色号(?:是|为)?|我问的是)?\s*({COLOR})(?:这个色)?[。.!！]?")
 FRAGMENT = re.compile(rf"(?:{PRODUCT}|{COLOR}|[请帮我查一下库存还有货吗的色号型是为呢那，。？?、\s])+", re.I)
 CHAT = re.compile(r"(?:你好|您好|谢谢|好的|知道了|收到|嗯)[！!。~ ]*")
 
@@ -108,7 +109,9 @@ def decide(text, ctx, entities):
                 "product_id" in ctx["missing_slots"]
                 and product and PRODUCT_ALIASES.get(text) == product
             )
-            if not named_product and not FRAGMENT.fullmatch(text):
+            color_reply = (ctx.get("workflow_version") == "v2" and "color_code" in ctx["missing_slots"]
+                           and V2_COLOR_REPLY.fullmatch(text))
+            if not named_product and not color_reply and not FRAGMENT.fullmatch(text):
                 return {}, "unrelated"
         elif not re.fullmatch(rf"(?:{PRODUCT}|TX-\d{{8}}-\d{{3}})", text, re.I):
             return {}, "unrelated"
@@ -155,6 +158,14 @@ def claim(db, batch, conv, msg, existing, extract):
            "identity": str(conv.contact_identity_id), "owner": conv.owner_mode, "input_ids": ids,
            "reason": reason, "inherited": inherited, "ttl": batch.policy.get("context_ttl_minutes", 30),
            "intent": ctx.get("intent") if reason in {"fill", "follow"} else None}
+    ref["v2_epoch"]=batch.policy.get("v2_epoch",0)
+    ref["workflow_version"]="v2"
+    if ctx.get("workflow_version")=="v2" and reason=="fill":
+        if (ctx.get("v2_epoch")==ref["v2_epoch"] and not batch.policy.get("auto_paused")
+            and V2_COLOR_REPLY.fullmatch(text.strip())):
+            ref["resume_v2"]=ctx["task_id"]
+        else:
+            ref["frozen_v2"]=True
     if ref["intent"]:
         origins = ctx.get("origins", {})
         ref.update(source_message_id=next((origins[k] for k in inherited if k in origins), ctx["source_message_id"]),
@@ -164,7 +175,7 @@ def claim(db, batch, conv, msg, existing, extract):
                           for key in extract(db.get(Message, (conv.batch_id, mid)).content)}
     if existing:
         ref = existing.context_ref
-    elif reason != "chat" and conv.conversation_context:
+    elif (reason != "chat" or ctx.get("workflow_version")=="v2") and conv.conversation_context:
         conv.conversation_context = {}
         conv.context_version += 1
         ref["version"] = conv.context_version
@@ -187,7 +198,7 @@ def current(conv, ref, now):
 
 
 def check(db, batch, conv, run):
-    if run and run.context_ref and run.context_ref.get("intent") and (not current(conv, run.context_ref, batch.clock_now)
+    if run and run.context_ref and (run.context_ref.get("intent") or (run.model_metadata or {}).get("v2")) and (not current(conv, run.context_ref, batch.clock_now)
             or (conv.contact_identity_id and not valid_identity(db, conv))):
         stale()
 
@@ -199,6 +210,15 @@ def bind(outbound, run, inbound, conv):
     data = {"protocol": 1, "run_id": run.id, "draft_version": run.reply_draft_version,
             "inbound_id": inbound.id, **ref, "next": {}}
     outbound.delivery_context = data
+    meta=(run.model_metadata or {}).get("v2")
+    if meta:
+        if (meta.get("missing_color") and ref["version"]==conv.context_version and conv.contact_identity_id
+                and ref["owner"]=="ai" and outbound.content==run.original_reply_draft and run.reply_draft_version==1):
+            data["next"]={"status":"waiting_clarification","workflow_version":"v2","task_id":run.id,"v2_epoch":ref.get("v2_epoch",0),
+                "intent":"stock","entities":{"product_id":run.entities["product_id"]},"missing_slots":["color_code"],
+                "source_message_id":inbound.id,"outbound_message_id":outbound.id,
+                "expires_at":shanghai_time(inbound.created_at+timedelta(minutes=ref["ttl"])).isoformat()}
+        return
     if (ref["version"] != conv.context_version or not conv.contact_identity_id or ref["owner"] != "ai" or run.additional_intents
             or outbound.content != run.original_reply_draft or ref["reason"] in {"chat", "ambiguous", "bare_color"}):
         return
@@ -228,3 +248,30 @@ def delivered(conv, msg, now):
     conv.conversation_context = ctx if ctx and now < datetime.fromisoformat(ctx["expires_at"]) else {}
     conv.pending_context = {}
     conv.context_version += 1
+
+def resume_frame(db, state):
+    from dataclasses import replace
+
+    from app.agent.planner_v2 import RequestFrame, compile_plan, parse_request
+
+    ref = state["memory_ref"]
+    conv = state["conversation"]
+    task = db.get(AiRun, (conv.batch_id, ref["resume_v2"]))
+    if (not task or task.conversation_id != conv.id or task.state != "succeeded"
+            or task.message_id != ref["source_message_id"]
+            or not (task.model_metadata or {}).get("v2", {}).get("missing_color")
+            or not current(conv, ref, state["batch"].clock_now) or not valid_identity(db, conv)):
+        return RequestFrame(reason="frozen")
+    original = db.get(Message, (conv.batch_id, task.message_id))
+    frame = parse_request(original.content)
+    if not frame.goals and task.model_metadata["v2"].get("semantic_goals"):
+        from app.agent.semantic_v2 import grounded,Proposal
+        candidate=Proposal.model_validate(task.model_metadata["v2"]["semantic_goals"])
+        frame=grounded(original.content,candidate,state["batch"].policy.get("intent_confidence",0.8))
+        if not frame:
+            return RequestFrame(reason="frozen")
+    if (compile_plan(frame).reason != "missing_color"
+            or frame.product != ref.get("inherited", {}).get("product_id")):
+        return RequestFrame(reason="frozen")
+    reply = V2_COLOR_REPLY.fullmatch(state["message"].content.strip())
+    return replace(frame, color=reply[1]) if reply else RequestFrame(reason="frozen")

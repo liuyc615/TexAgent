@@ -56,7 +56,10 @@ def compose(state: WorkflowState, *, ctx: WorkflowRuntime) -> dict:
     policy = batch_policy(state["batch"])
     settings = ctx.settings_for(getattr(state["batch"], "id", None), policy)
     prompts = (getattr(state["batch"], "configuration", None) or {}).get("ai_instructions", {})
-    if state.get("complexity") == "complex":
+    if reason in {"ORDER_VERIFICATION_REQUIRED", "DELIVERY_STOCK_REVIEW", "DELIVERY_COMMITMENT_REVIEW"}:
+        # Keep the scoped, deterministic reply and its evidence through review.
+        route_name = "review"
+    elif state.get("complexity") == "complex":
         route_name = "review"
     elif state["intent"] == "cert" and consultation_topic(state["message"].content) == "environmental_claim":
         # Advertising claims require verified documentation. Keep the controlled response.
@@ -156,7 +159,7 @@ def compose(state: WorkflowState, *, ctx: WorkflowRuntime) -> dict:
                 used_refs = prediction.evidence_refs
         reason = "MODEL_FALLBACK" if llm.error_code else "MODEL_ADJUSTED" if adjustment else "MODEL_REVIEW"
         calls.extend(llm.attempts())
-        # V1 cloud-generated drafts require review. Existing deterministic
+        # Cloud-generated drafts require review. Existing deterministic
         # inventory, greeting and clarification paths keep their routes.
         route_name = "review"
     return {

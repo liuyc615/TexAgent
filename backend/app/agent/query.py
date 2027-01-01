@@ -1,27 +1,11 @@
 import time
-from decimal import Decimal
 
 from app.agent.runtime import WorkflowRuntime
 from app.agent.state import WorkflowState
 from app.agent.tools.knowledge import query_knowledge
 from app.agent.tools.order import query_order
-from app.agent.tools.stock import query_stock
+from app.agent.tools.stock import query_colors, query_stock
 from app.agent.trace import append_trace
-
-
-def skip_reason(
-    state: WorkflowState, index: int, results: list[dict], evidence: list[dict]
-) -> str | None:
-    step = state["plan_steps"][index]
-    if any(results[dep]["status"] != "ok" for dep in step["depends_on"]):
-        return "dependency_failed"
-    if index and state.get("stock_gate"):
-        gate = state["stock_gate"]
-        amount = Decimal(evidence[0]["available_quantity"])
-        limit = Decimal(gate["meters"])
-        if amount < limit or (gate["operator"] == "gt" and amount == limit):
-            return "condition_not_met"
-    return None
 
 
 def query_business_data(state: WorkflowState, *, ctx: WorkflowRuntime) -> dict:
@@ -34,15 +18,8 @@ def query_business_data(state: WorkflowState, *, ctx: WorkflowRuntime) -> dict:
     staff_references: list[str] = []
     knowledge_trace = None
     spec_check = {}
-    results = []
-    steps = state.get("plan_steps")
-    queries = [s["tool"] for s in steps] if steps else state["required_queries"]
-    for index, query_name in enumerate(queries):
-        if steps:
-            reason = skip_reason(state, index, results, evidence)
-            if reason:
-                results.append({"tool": query_name, "status": reason})
-                continue
+    queries = state["required_queries"]
+    for query_name in queries:
         offset = len(evidence)
         capture_call = (
             query_name in {"stock", "knowledge", "order"} and "evaluation_calls" in db.info
@@ -55,7 +32,15 @@ def query_business_data(state: WorkflowState, *, ctx: WorkflowRuntime) -> dict:
                     "status": "started",
                 }
             )
-        if query_name == "stock":
+        if query_name == "stock" and state.get("color_mode"):
+            mode = state["color_mode"]
+            if capture_call:
+                db.info["evaluation_calls"][-1]["arguments"]["color_mode"] = mode
+            result = query_colors(db, batch, entities["product_id"], mode)
+            evidence.append(result)
+            if result.get("reference"):
+                references.append(result["reference"])
+        elif query_name == "stock":
             result, reference = query_stock(db, batch, entities)
             evidence.append(result)
             if reference:
@@ -71,11 +56,6 @@ def query_business_data(state: WorkflowState, *, ctx: WorkflowRuntime) -> dict:
         elif query_name == "order":
             order, bindings = query_order(db, state, entities)
             evidence.append(order)
-            if order["status"] == "entity_conflict":
-                if capture_call:
-                    db.info["evaluation_calls"][-1]["status"] = "entity_conflict"
-                results.append({"tool": "order", "status": "entity_conflict"})
-                continue
             if order["status"] == "ok":
                 entities.update(bindings)
                 references.append(f"order:{order['order_id']}")
@@ -83,17 +63,7 @@ def query_business_data(state: WorkflowState, *, ctx: WorkflowRuntime) -> dict:
             db.info["evaluation_calls"][-1]["status"] = (
                 evidence[offset]["status"] if len(evidence) > offset else "no_result"
             )
-        if steps:
-            status = evidence[offset]["status"]
-            if query_name == "knowledge":
-                status = (
-                    "degraded"
-                    if knowledge_trace["degraded"]
-                    else spec_check.get("reason") or status
-                )
-            results.append({"tool": query_name, "status": status})
     return {
-        "plan_results": results,
         "entities": entities,
         "evidence": evidence,
         "spec_check": spec_check,
@@ -103,15 +73,7 @@ def query_business_data(state: WorkflowState, *, ctx: WorkflowRuntime) -> dict:
             state,
             "query",
             started,
-            {
-                "queries": [
-                    r["tool"]
-                    for r in results
-                    if r["status"] not in {"dependency_failed", "condition_not_met"}
-                ]
-                if steps
-                else queries
-            },
+            {"queries": queries},
             {
                 "results": [
                     {k: v for k, v in item.items() if k not in {"body", "approved"}}

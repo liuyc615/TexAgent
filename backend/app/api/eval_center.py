@@ -13,7 +13,7 @@ from app.db.models import AuditLog, EvalDataset, EvalResult, EvalRun, Idempotenc
 from app.db.session import get_db
 from app.dependencies.auth import Actor, require
 from app.schemas import EvaluationCaseReviewRequest, StrictRequest
-from app.services.eval_center import BUILD, SAMPLE, digest, parse_dataset, load_template
+from app.services.eval_center import BUILD, SAMPLE, digest, parse_dataset, load_template, workspace_hash as source_hash
 from app.services.eval_experiments import Experiment, experiment_snapshot, reserve, settle
 from app.services.eval_jobs import ACTIVE, wake
 from app.services import eval_matrix
@@ -29,7 +29,7 @@ class Action(StrictRequest):
 class Dataset(Action):
     name: str = Field(min_length=1, max_length=80, pattern=r"\S")
     jsonl: str | None = Field(default=None, max_length=500000)
-    builtin: Literal["default", "memory", "quality", "agent", "rewrite", "safety"] = "default"
+    builtin: Literal["default", "memory", "quality", "agent", "agent-v2", "planner-paraphrase", "rewrite", "safety"] = "default"
 
 
 class Start(Action):
@@ -97,6 +97,7 @@ def save(db, actor, op, body, key, **details):
 def describe(dataset):
     cases = dataset.cases
     return {"id": dataset.id, "name": dataset.name, "digest": dataset.digest,
+            "planner_v2": bool(cases) and all(c.get("schema_version") == 3 for c in cases),
             "counts": {"safety": sum("safety" in c.get("tags", []) for c in cases),
                        "memory": sum(len(c["turns"]) > 1 for c in cases),
                        "rag": sum("knowledge" in c["expected"]["required_queries"] for c in cases),
@@ -176,7 +177,13 @@ def history(actor=Depends(read), db: Session = Depends(get_db)):
             "policy_version": actor.batch.policy["version"], "items": items}
 
 
+def check_current_build():
+    if source_hash() != BUILD:
+        reject("后端代码已更新，请等待服务加载最新构建后再运行。未创建任务或预留预算。")
+
+
 def plan(db, actor, body):
+    check_current_build()
     d = owned(db, actor, EvalDataset, body.dataset_id)
     baseline = db.scalar(select(EvalRun).where(EvalRun.dataset_id == d.id, EvalRun.baseline))
     if body.scope == "rerun":
@@ -255,6 +262,7 @@ def start_matrix(body: MatrixStart, actor=Depends(write), db: Session = Depends(
     old = action(db, actor, op, body)
     if old:
         return {"id": old}
+    check_current_build()
     batch = actor.batch
     if db.scalar(select(EvalRun.id).where(EvalRun.batch_id == batch.id, EvalRun.status.in_(ACTIVE))):
         reject("已有评测正在执行，请等待完成")
@@ -338,7 +346,7 @@ def detail(key: UUID, compare: UUID | None = None, actor=Depends(read), db: Sess
     prior = {r["id"]: r for r in results(db, base)} if base else {}
     questions = {c["id"]: c for c in db.get(EvalDataset, run.dataset_id).cases}
     scorer = run.snapshot.get("scorer")
-    versions = dict(legacy=scorer not in {"workflow-5", "workflow-6", "workflow-7"},
+    versions = dict(legacy=scorer not in {"workflow-5", "workflow-6", "workflow-7", "workflow-8", "workflow-9", "workflow-10"},
                     previous=scorer == "workflow-5", scorer=scorer)
     summary = {**run.summary, "quality": report_quality(rows, questions, run.summary.get("quality") or {}, **versions)}
     comparison_quality = report_quality(prior.values(), questions, base.summary.get("quality") or {}, **versions) if base else None

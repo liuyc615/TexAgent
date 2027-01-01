@@ -217,7 +217,7 @@ class DeepSeekDatabaseTests(unittest.TestCase):
         save = f"/api/v1/batches/{batch['batch_id']}/workspace"
         original = self.manager.get(path).json()
         self.assertEqual(self.client.get(path).status_code, 403)
-        options = {"auto_intents": [], "knowledge_top_k": 2, "temperature": 0.35, "planning_enabled": True,
+        options = {"auto_intents": [], "knowledge_top_k": 2, "temperature": 0.35,
                    "reply_instructions": "仅用于此次发布", "auto_paused": False, "suggest_only": False,
                    "query_rewrite_enabled": False}
         draft = self.manager.post("/api/v1/ai/preview", json={"message": "你好", "options": options})
@@ -233,7 +233,7 @@ class DeepSeekDatabaseTests(unittest.TestCase):
         current = self.manager.get(path).json()
         self.assertEqual(current["options"]["reply_instructions"], options["reply_instructions"])
         self.assertFalse(current["options"]["query_rewrite_enabled"])
-        self.assertTrue(current["options"]["planning_enabled"])
+        self.assertNotIn("planning_enabled", current["options"])
         self.assertEqual(current["history"][0]["options"], current["options"])
         self.assertEqual(current["history"][1]["options"], original["options"])
         old = self.manager.post("/api/v1/ai/preview", json={"message": "你好", "expected_version": original["policy_version"]})

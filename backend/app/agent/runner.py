@@ -136,7 +136,6 @@ def run_message(
         and settings.ai_mode == "live"
         and (
             initial_policy.get("generation_enabled", True)
-            or initial_policy.get("planning_enabled", False)
             or initial_policy.get("understanding_enabled", settings.deepseek_enable_understanding)
         )
     ):
@@ -213,6 +212,9 @@ def run_message(
         ),
         model_metadata={
             **usage_summary["metadata"],
+            **({"color_mode": result["color_mode"]} if result.get("color_mode") else {}),
+            "workflow_version": "v2",
+            **({"v2":result["v2_meta"]} if result.get("v2_meta") else {}),
             "policy_version": policy.get("version"),
             "generation_policy_version": initial_policy.get("version"),
             "copilot_mode": conversation.owner_mode == "human_copilot",

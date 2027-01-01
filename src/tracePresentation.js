@@ -11,7 +11,7 @@ export function sourceLocation({ locator: loc }) {
 const nodeLabels = {
   ingest: '接收消息', understand: '意图识别', route: '查询路由', query: '业务查询',
   risk_check: '风险检查', compose: '生成回复', mock_send: '渠道发送',
-  plan: '任务规划', verify_plan: '多步结果校验',
+  shadow_v2: 'V2 影子规划', plan: '任务规划', verify_plan: '多步结果校验',
   policy_check: '自动回复策略检查',
   stock_query: '可用库存查询', knowledge_search: '知识检索', order_query: '订单查询',
   order_scope_check: '订单归属校验', owner_check: '人工接管检查',
@@ -39,9 +39,12 @@ export const intents = {
   stock: '库存咨询', spec: '规格咨询', quality: '质量问题', delivery: '交期咨询',
   cert: '认证咨询', after_sales: '售后', order: '订单进度', greeting: '问候', other: '其他诉求',
 }
-export const tools = { stock: '库存', knowledge: '知识库', customer: '客户资料', order: '订单' }
+export const tools = { colors: '色号查询', stock: '库存', knowledge: '知识库', customer: '客户资料', order: '订单' }
 export const fields = { product_id: '型号', color_code: '色号', order_id: '订单号' }
 export const reasons = {
+  missing_color: '等待补充色号', frozen: '原任务已冻结，请人工确认', invalid_semantics: '模型候选与原文不一致',
+  semantic_unavailable: '语义复核不可用', unresolved_clause: '条件或诉求待确认', unresolved_subject: '查询对象待确认',
+  unsupported_topic: '暂不支持该任务', handoff:'客户要求转人工', nested_condition:'多层条件需人工核实',
   PLAN_MISSING_FIELDS: '缺少查询参数，待客服核实',
   PLAN_ORDER_SCOPE: '无法确认客户身份，停止订单查询',
   PLAN_UNSUPPORTED: '当前工具无法覆盖全部需求',
@@ -108,6 +111,7 @@ function describeResult(row) {
   if (row.status === 'stale') return name + '快照已过期'
   if (row.status === 'not_found') return name + '未匹配到记录'
   if (row.status !== 'ok') return join([name, row.status])
+  if (row.kind === 'colors') return join([row.product_id, '库存记录色号', row.codes?.join('、')])
   if (row.kind === 'stock') {
     const time = formatDate(row.updated_at)
     return join([row.available_quantity != null ? '可用 ' + row.available_quantity + ' 米' : '库存已匹配', time && time + ' 更新'])
@@ -134,14 +138,17 @@ function describeNode(node, input, output) {
         output.missing_slots?.length && '缺少' + output.missing_slots.map(k => fields[k] || k).join('、'),
         output.additional_intents?.length && '多个诉求需复核',
         output.queries?.length ? '计划查询' + output.queries.map(k => tools[k] || k).join('、') : '无需业务查询'])
+    case 'shadow_v2':
+      return join(['仅比较计划', '当前 ' + (output.actual_plan || []).map(x=>tools[x] || x).join(' → '),
+        'V2 ' + ((output.steps || []).map(s=>tools[s.tool] || s.tool).join(' → ') || '待确认')])
     case 'plan':
-      return join([output.source === 'model' ? '模型规划' : '规则规划', reason,
+      return join([output.source === 'semantic_v2' ? '语义复核' : output.source === 'rules_v2' ? '规则规划' : output.source === 'model' ? '模型规划' : '规则规划', output.resumed && '恢复已确认的追问', output.corrected && '已按本轮更正', reason,
         output.order_bindings?.length && '从本客户订单补齐查询参数',
-        output.condition && '库存' + (output.condition.operator === 'gt' ? '超过' : '至少') + output.condition.meters + ' 米',
-        (output.steps || []).map(s => tools[s.tool] + (s.depends_on?.length ? '（依赖第' + s.depends_on.map(i => i + 1).join('、') + '步）' : '')).join(' → ')])
+        output.condition && '库存' + ({gt:'超过',ge:'至少',lt:'小于',le:'不超过',eq:'等于'}[output.condition.operator] || '') + output.condition.meters + ' 米',
+        (output.steps || []).map(s => (s.clause || tools[s.tool]) + (s.branch === false ? '（否则）' : '') + (s.depends_on?.length ? '（依赖第' + s.depends_on.map(i => i + 1).join('、') + '步）' : '')).join(' → ')])
     case 'verify_plan':
       return join([reason, ...(output.step_results || []).map(r => tools[r.tool] + '：' + ({
-        ok: '通过', condition_not_met: '未满足条件，跳过', dependency_failed: '前置查询失败，跳过',
+        ok: '通过', timeout:'超时', stale:'已过期', unavailable:'无法核实', no_evidence:'缺少依据', condition_not_met: '未满足条件，跳过', dependency_failed: '前置查询失败，跳过',
       }[r.status] || r.status))])
     case 'query':
       return (output.results || []).map(describeResult).join('，') || '未返回查询结果'
@@ -178,19 +185,27 @@ export function presentTraceEvent(event) {
 
 export function presentTrace(data) {
   const events = (data.events || []).map(presentTraceEvent)
+  const plan = events.find(e => e.node === 'plan' && e.output.workflow_version === 'v2')?.output
+  const resultsByStep = new Map((events.find(e => e.node === 'verify_plan')?.output.step_results || []).map(r => [r.step_id,r]))
+  const tasks = (plan?.steps || []).map(step => {
+    const result = resultsByStep.get(step.id)
+    const branch = step.branch === false ? '否则' : step.branch ? '满足条件时' : ''
+    const product = result?.arguments?.product_id || step.product_id
+    return { ...result, step_id: step.id, label: join([product, branch, step.clause]) }
+  })
   const total = data.duration_ms
   const results = events.flatMap(e => e.output.results || [])
   const used = events.find(e => e.node === 'compose')?.output.draft_evidence_refs
   const evidence = results.filter(r => r.status === 'ok').map(row => {
     const ref = row.kind === 'knowledge' ? row.reference || row.document_id + '@' + row.version
-      : row.kind === 'order' ? 'order:' + row.order_id : null
+      : row.kind === 'order' ? 'order:' + row.order_id : row.kind === 'colors' ? row.reference : null
     const adopted = Array.isArray(used) && used.some(id => row.kind === 'stock' ? id.startsWith('inventory:') : ref === id)
     return { label: describeResult(row), adopted, kind: row.kind, visibility: row.visibility || 'public',
       ...(row.kind === 'knowledge' && { reference: ref, title: row.title, section_path: row.section_path, runId: data.run_id,
         usage: row.visibility === 'internal' ? '仅客服可见' : adopted ? '草稿采用' : Array.isArray(used) ? '仅召回' : '查询结果' }) }
   })
   return {
-    ...data, evidence, stock: results.find(r => r.kind === 'stock' && r.status === 'ok'),
+    ...data, evidence, tasks, stock: results.find(r => r.kind === 'stock' && r.status === 'ok'),
     events: events.map(event => ({
       ...event,
       share: validTime(total) && total > 0 && event.durationMs != null

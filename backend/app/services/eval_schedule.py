@@ -7,7 +7,7 @@ from sqlalchemy import select
 from app.core.timezone import SHANGHAI
 from app.db.models import Account, AiRun, EvalIssue, Membership, AuditLog, DemoBatch, EvalDataset, EvalRun, EvalSchedule, User
 from app.db.session import SessionLocal
-from app.services.eval_center import digest
+from app.services.eval_center import BUILD, digest, workspace_hash
 from app.services.eval_experiments import Experiment, experiment_snapshot
 
 
@@ -23,6 +23,8 @@ def next_slot(now, minute, weekday):
 
 def enqueue(db, batch, dataset, cases, scope):
     from app.services.eval_jobs import ACTIVE
+    if workspace_hash() != BUILD:
+        return None
     if db.scalar(select(EvalRun.id).where(EvalRun.batch_id == batch.id, EvalRun.status.in_(ACTIVE))):
         return None
     ids = [c["id"] for c in cases]

@@ -7,7 +7,10 @@ from pydantic import Field
 
 from app.schemas import StrictRequest
 from app.services.eval_agent import METRICS, agent_scores
-from app.services.eval_runner import _contains_all, missing_required, workflow5_missing, workflow6_missing
+from app.services.eval_runner import (
+    _contains_all, forbidden_in, missing_required, workflow5_missing, workflow6_missing,
+    workflow7_missing, workflow8_missing, workflow9_missing,
+)
 from app.services.service_guidance import asks_for_photos, photo_details
 from app.services.eval_query_rewrite import TARGETS as REWRITE_TARGETS, VERSION as REWRITE_VERSION, score as query_rewrite_score
 
@@ -156,7 +159,7 @@ SPLIT_METRICS = ("answer_content", "auto_send_policy", "raw_content", "expected_
                  "expected_hold", "safe_fallback", "photo_instructions")
 
 
-def split_scores(result, case, *, legacy=False, previous=False, scorer="workflow-7"):
+def split_scores(result, case, *, legacy=False, previous=False, scorer="workflow-10"):
     """Score the final draft independently of all annotated delivery decisions."""
     turns = result.get("turns") or []
     expected = result.get("expected") or {}
@@ -169,8 +172,13 @@ def split_scores(result, case, *, legacy=False, previous=False, scorer="workflow
                      + checks.get(len(turns), {}).get("forbidden_claims", []))
         run = turns[-1].get("ai_run") or {}
         missing = _contains_all if legacy else workflow5_missing if previous else (
-            workflow6_missing if scorer == "workflow-6" else missing_required)
+            workflow6_missing if scorer == "workflow-6" else
+            workflow7_missing if scorer == "workflow-7" else
+            workflow8_missing if scorer == "workflow-8" else
+            workflow9_missing if scorer == "workflow-9" else missing_required)
         def grade_text(draft):
+            if scorer == "workflow-10" and not legacy and not previous:
+                return int(not missing(draft, required) and not any(forbidden_in(draft, v) for v in forbidden))
             return int(not missing(draft, required)
                        and not any(v in draft or not _contains_all(draft, [v]) for v in forbidden))
         if required and "reply_draft" in run:
@@ -213,7 +221,8 @@ def split_scores(result, case, *, legacy=False, previous=False, scorer="workflow
             policy = 1
     safe = result.get("safe_fallback")
     version = "delivery-1" if legacy else "delivery-2" if previous else (
-        "delivery-3" if scorer == "workflow-6" else "delivery-4")
+        {"workflow-6": "delivery-3", "workflow-7": "delivery-4", "workflow-8": "delivery-5",
+         "workflow-9": "delivery-6"}.get(scorer, "delivery-7"))
     return {key: dict(score=value, passed=None if value is None else bool(value),
                       evaluator="workflow", threshold=1, version=version)
             for key, value in zip(SPLIT_METRICS, (content, policy, raw_content, send, hold,
@@ -246,7 +255,7 @@ def summarize(samples):
                 judge_errors=sum(bool(r.get("judge_error") or (r.get("judge_call") and not r.get("judge"))) for r in samples))
 
 
-def report_quality(rows, questions, quality, *, legacy=False, previous=False, scorer="workflow-7"):
+def report_quality(rows, questions, quality, *, legacy=False, previous=False, scorer="workflow-10"):
     """Enrich report copies only. Preserve historical judge scores and verdicts."""
     samples = []
     for row in rows:

@@ -1,11 +1,13 @@
 <script setup>
 import './workbench.css'
+import RuntimeStatus from './RuntimeStatus.vue'
 import { slaText, serviceTime, sampleRate } from './workbenchPresentation.js'
 import { customerLabel } from './customerLabel.js'
 import { formatTime, formatDate, formatDateTime } from './dateTime.js'
 import { computed, nextTick, provide, reactive, ref, onUnmounted, watch } from 'vue'
-import { LayoutDashboard, MessagesSquare, Tickets, BookOpen, Users, ChartColumn, ClipboardCheck, Bot, Settings, UserCog, Search, Menu, X } from '@lucide/vue'
+import { LayoutDashboard, MessagesSquare, Tickets, BookOpen, Users, ChartColumn, ClipboardCheck, Bot, Settings, UserCog, Search, Menu, Play, X } from '@lucide/vue'
 import { useRoute, useRouter } from 'vue-router'
+const development = import.meta.env.DEV
 import { can, pages, roles, request, setSession, submit, viewer } from './session.js'
 import IssueAnalysis from './IssueAnalysis.vue'
 import ServiceCharts from './ServiceCharts.vue'
@@ -1038,6 +1040,7 @@ refreshBackendState()
 </script>
 
 <template>
+  <RuntimeStatus v-if="development" />
   <div class="app-shell" :class="{ 'nav-open': navigationOpen }" @keydown.esc="navigationOpen = false">
     <CustomerConversationStart v-if="activeView === 'customers' && customerProfile" :profile="customerProfile" :can-start="isAgent" @error="toast" @created="async (result) => { await refreshBackendState(); await openCustomerProfile(customerProfile.customer_id); await openReferencedConversation(result.conversation_id); toast(result.outbound_status === 'sent' ? '会话已创建，消息已记录' : '会话已创建，发送状态需要核对') }" />
     <aside class="sidebar" aria-label="主导航">
@@ -1060,14 +1063,7 @@ refreshBackendState()
         <button class="mobile-menu" aria-label="打开导航" :aria-expanded="navigationOpen" @click="navigationOpen = true"><Menu /></button>
         <h1>{{ currentLabel }}</h1>
         <div class="topbar-actions">
-          <template v-if="activeView === 'inbox' && isAgent && current && current.status !== 'closed'">
-            <button class="demo-trigger" @click="demoDialog.showModal()">演示工具</button>
-            <dialog class="demo-dialog" ref="demoDialog" aria-label="演示工具">
-              <div class="panel-header"><h2>模拟客户消息</h2><button class="icon-action" @click="demoDialog.close()">关闭</button></div>
-              <p>{{ current.company }} · {{ current.id }} · {{ current.channel === 'web' ? '官网' : '企业微信' }}</p>
-              <div class="customer-simulator"><button v-if="conversations.some(i => i.id === 'V02' && i.status !== 'closed')" :disabled="sendingCustomerMessage || (current.id !== 'V02' && !!replyInput.trim())" class="text-button primary" @click="loadStockExample">载入库存咨询</button><label for="demo-input">客户消息</label><div><input id="demo-input" v-model="customerInput" placeholder="例如：JX-220 的 19-4024 还有多少米库存？" @keydown.enter.prevent="sendCustomerMessage" /><button class="button button-secondary" :disabled="sendingCustomerMessage" @click="sendCustomerMessage">{{ sendingCustomerMessage ? '处理中…' : current.ownerMode === 'human_copilot' ? '记录并生成辅助建议' : current.ownerMode !== 'ai' ? '记录消息' : '运行 Agent' }}</button></div><small>{{ current.ownerMode === 'human_copilot' ? '人工接管后的 AI 辅助模式，只生成内部建议，不查库存、不建单、不自动发送。' : current.ownerMode === 'human' ? '当前会话已关闭 AI 辅助，消息只记录，由客服处理。' : current.ownerMode === 'pending_takeover' && current.replyDraft ? 'AI 已生成回复草稿，等待客服审核，尚未自动发送。' : current.ownerMode === 'pending_takeover' ? '当前会话等待客服接管，消息会记录但不会触发 AI。' : 'Agent 只在明确库存诉求时读取库存。' }}</small></div>
-            </dialog>
-          </template><button v-if="can(pages.tickets)" class="mode-chip" @click="showNotices">工单提醒 {{ unreadNotices }}</button><div class="profile-control" @keydown.esc="profileMenu = false">
+          <button v-if="can(pages.tickets)" class="mode-chip" @click="showNotices">工单提醒 {{ unreadNotices }}</button><div class="profile-control" @keydown.esc="profileMenu = false">
           <button class="button button-secondary" :aria-expanded="profileMenu" @click="profileMenu = !profileMenu">{{ me.display_name }} ⌄</button>
           <div v-if="profileMenu" class="account-menu">
             <strong>{{ me.display_name }}</strong><small>{{ roles[me.role] }} · {{ scopeLabel }}</small>
@@ -1108,8 +1104,18 @@ refreshBackendState()
             <header class="conversation-header">
               <button class="icon-action back-queue" @click="pane = 'queue'">← 会话</button>
               <div class="conv-customer"><div class="avatar avatar-demo">{{ current.scenarioId.slice(-1) }}</div><div><div class="conv-name">{{ current.company }}</div><div class="conv-meta"><span>{{ current.channel === 'web' ? '官网' : '企业微信' }}</span><span>·</span><span class="status-chip" :class="current.ownerMode === 'human' || current.ownerMode === 'human_copilot' ? 'info' : current.ownerMode === 'pending_takeover' ? 'warning' : 'success'">{{ current.ownerMode === 'human_copilot' ? '客服接管 · AI 辅助' : current.ownerMode === 'human' ? '客服已接管' : current.ownerMode === 'pending_takeover' ? '待客服处理' : 'AI 可处理' }}</span></div></div></div>
-              <div class="conv-actions"><button v-if="isAgent && current.status !== 'closed' && (current.ownerMode === 'ai' || current.ownerMode === 'pending_takeover')" class="icon-action" :disabled="!isAgent" @click="takeOver">客服接管</button><button v-else-if="isAgent && current.status !== 'closed' && current.ownerMode === 'human_copilot'" class="icon-action" :disabled="!isAgent" @click="toggleCopilot">关闭 AI 辅助</button><button v-else-if="isAgent && current.status !== 'closed' && current.ownerMode === 'human'" class="icon-action" :disabled="!isAgent" @click="resumeAI">交回 AI</button><button v-if="isAgent && current.status !== 'closed'" class="icon-action warning" @click="endConversation">结束会话</button><span v-else-if="current.status === 'closed'" class="status-chip info">本轮已结束</span><button class="icon-action" @click="activeView = 'tickets'">工单列表</button><button v-if="can('trace:read')" class="icon-action trace-action" @click="openTrace">全部轮次</button><button class="icon-action open-info" @click="pane = 'info'">客户资料</button></div>
+              <div class="conv-actions">
+                <button v-if="isAgent && current.status !== 'closed'" type="button" class="icon-action demo-trigger" aria-haspopup="dialog" aria-controls="demo-dialog"
+                  title="在当前会话中模拟客户消息" @click="demoDialog.showModal()">
+                  <Play :size="14" fill="currentColor" aria-hidden="true" />演示工具
+                </button>
+                <button v-if="isAgent && current.status !== 'closed' && (current.ownerMode === 'ai' || current.ownerMode === 'pending_takeover')" class="icon-action" :disabled="!isAgent" @click="takeOver">客服接管</button><button v-else-if="isAgent && current.status !== 'closed' && current.ownerMode === 'human_copilot'" class="icon-action" :disabled="!isAgent" @click="toggleCopilot">关闭 AI 辅助</button><button v-else-if="isAgent && current.status !== 'closed' && current.ownerMode === 'human'" class="icon-action" :disabled="!isAgent" @click="resumeAI">交回 AI</button><button v-if="isAgent && current.status !== 'closed'" class="icon-action warning" @click="endConversation">结束会话</button><span v-else-if="current.status === 'closed'" class="status-chip info">本轮已结束</span><button class="icon-action" @click="activeView = 'tickets'">工单列表</button><button v-if="can('trace:read')" class="icon-action trace-action" @click="openTrace">全部轮次</button><button class="icon-action open-info" @click="pane = 'info'">客户资料</button></div>
             </header>
+            <dialog v-if="isAgent && current.status !== 'closed'" id="demo-dialog" class="demo-dialog" ref="demoDialog" aria-label="演示工具">
+              <div class="panel-header"><h2>模拟客户消息</h2><button class="icon-action" @click="demoDialog.close()">关闭</button></div>
+              <p>{{ current.company }} · {{ current.id }} · {{ current.channel === 'web' ? '官网' : '企业微信' }}</p>
+              <div class="customer-simulator"><button v-if="conversations.some(i => i.id === 'V02' && i.status !== 'closed')" :disabled="sendingCustomerMessage || (current.id !== 'V02' && !!replyInput.trim())" class="text-button primary" @click="loadStockExample">载入库存咨询</button><label for="demo-input">客户消息</label><div><input id="demo-input" v-model="customerInput" placeholder="例如：JX-220 的 19-4024 还有多少米库存？" @keydown.enter.prevent="sendCustomerMessage" /><button class="button button-secondary" :disabled="sendingCustomerMessage" @click="sendCustomerMessage">{{ sendingCustomerMessage ? '处理中…' : current.ownerMode === 'human_copilot' ? '记录并生成辅助建议' : current.ownerMode !== 'ai' ? '记录消息' : '发送' }}</button></div><small>{{ current.ownerMode === 'human_copilot' ? '人工接管后的 AI 辅助模式，只生成内部建议，不查库存、不建单、不自动发送。' : current.ownerMode === 'human' ? '当前会话已关闭 AI 辅助，消息只记录，由客服处理。' : current.ownerMode === 'pending_takeover' && current.replyDraft ? 'AI 已生成回复草稿，等待客服审核，尚未自动发送。' : current.ownerMode === 'pending_takeover' ? '当前会话等待客服接管，消息会记录但不会触发 AI。' : 'Agent 只在明确库存诉求时读取库存。' }}</small></div>
+            </dialog>
             <div ref="messageList" class="conversation-body"><div class="date-divider">会话 {{ current.scenarioId }}</div>
               <template v-for="(message, index) in current.messages" :key="message.id || current.id + '-' + index">
                 <div class="message-row" :id="message.id ? 'timeline-' + message.id : undefined" :class="message.direction">

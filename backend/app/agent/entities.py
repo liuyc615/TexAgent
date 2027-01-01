@@ -144,6 +144,26 @@ def needs_wash_review(text: str) -> bool:
     return any(term in text for term in ("缩水", "水洗", "洗后", "尺寸")) or bool(_WASH_SHRINKAGE.search(text))
 
 
+def color_list_mode(text: str) -> str | None:
+    """Only match a standalone request about one explicit product."""
+    if len(product_ids(text)) != 1:
+        return None
+    clause = re.sub(r"\s+", "", text).strip("。！!？?")
+    product = r"(?:JX-?\d{3}|" + "|".join(map(re.escape, PRODUCT_ALIASES)) + ")"
+    prefix = rf"(?:请问|麻烦|请)?(?:帮我)?(?:查一下|查下|查询|看看|查查)?{product}(?:这款)?(?:面料)?的?"
+    colors = r"(?:色号|颜色)"
+    patterns = {
+        "available": rf"(?:现在|目前)?(?:(?:都)?有?哪些{colors}(?:现在|目前)?(?:有现货|有库存|有货|可供货)"
+                     rf"|有哪些(?:现货|有库存的|有现货的){colors}|(?:现货|库存)(?:都)?有哪些{colors})",
+        "quantities": rf"(?:每个|各个|各){colors}的?(?:库存|现货)?(?:分别|各)?(?:还有|有|是)?(?:多少米|多少库存|多少|几米)",
+        "recorded": rf"(?:(?:都)?有(?:哪些|什么|哪几种){colors}|{colors}(?:都)?有哪些|{colors}(?:列表|清单))",
+    }
+    for mode, pattern in patterns.items():
+        if re.fullmatch(prefix + pattern + r"(?:呢|啊|吗)?", clause, re.I):
+            return mode
+    return None
+
+
 def extract_entities(text: str) -> dict[str, str]:
     found: dict[str, str] = {}
     products = product_ids(text)

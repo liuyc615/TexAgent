@@ -1,4 +1,5 @@
 """Resolve batch models without putting secrets in workspace or workflow state."""
+import os
 from decimal import Decimal
 from hashlib import sha256
 from pathlib import Path
@@ -12,8 +13,7 @@ from sqlalchemy.orm import Session
 
 from app.db.models import ModelLibrary
 
-
-ROOT = Path(__file__).resolve().parents[2] / "models"
+ROOT = (Path.cwd() if os.environ.get("TEXAGENT_MANAGED_DEV") == "1" else Path(__file__).resolve().parents[2]) / "models"
 PRICES = dict(cached_price="deepseek_cached_input_cny_per_million", input_price="deepseek_input_cny_per_million", output_price="deepseek_output_cny_per_million",
               message_budget="deepseek_message_budget_cny", rolling_budget="deepseek_rolling_budget_cny")
 

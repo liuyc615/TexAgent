@@ -7,7 +7,7 @@
 在项目根目录启动数据库：
 
 ```powershell
-docker compose up -d db redis
+docker compose -p agent up -d --wait db redis
 ```
 
 在项目根目录执行，`uv` 将后端环境放在根目录的 `.venv`：
@@ -15,12 +15,12 @@ docker compose up -d db redis
 ```powershell
 uv sync --locked
 if (-not (Test-Path backend\.env)) { Copy-Item backend\.env.example backend\.env }
-Set-Location backend
-uv run alembic upgrade head
-uv run uvicorn app.main:app --reload --host 127.0.0.1 --port 8010
+uv run --directory backend alembic upgrade head
+npm ci
+npm run dev
 ```
 
-如需更换本地端口，请同步修改启动命令的 `--port` 和项目根目录 `.env.development.local` 中的 `TEXAGENT_API_TARGET`（例如 `http://127.0.0.1:8011`）。Vite 只代理到指定地址。切换版本时应避免两个版本的评测进程同时消费同一数据库队列。
+开发启动器统一使用 5173 → 8011。已启动时再次运行会校验代理与运行构建，避免重复创建评测进程。通过 `/api/v1/health/version` 核对运行版本。评测执行期间保留启动时的 Python 副本，待空闲后更新。请勿并行运行其他连接同一队列的开发 API。
 
 使用旧配置时，请将 DEMO_TEMPLATE_PATH 的默认样例路径更新为 `samples/demo.json`。
 

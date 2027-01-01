@@ -2,12 +2,54 @@ import unittest
 from types import SimpleNamespace
 
 from app.agent.entities import consultation_topic, extract_entities, is_quality_request
+from app.agent.templates import rule_draft
 from app.agent.tools.knowledge import search_query_for_intent
 from app.agent.validation import customer_body, reply_validation_error
 from app.services.service_guidance import select_guidance
 
 
 class ConsultationTests(unittest.TestCase):
+    def test_delivery_stock_requires_current_evidence_and_reference(self):
+        stock = dict(kind="stock", status="ok", available_quantity="700.00")
+        state = dict(route="review", intent="delivery", additional_intents=["stock"],
+                     message=SimpleNamespace(content="能明早到吗，还有多少米？"),
+                     evidence=[stock], evidence_refs=["inventory:example"])
+        draft = rule_draft(state)
+        self.assertIn("700 米", draft.text)
+        self.assertEqual(draft.route, "review")
+        self.assertEqual(draft.references, state["evidence_refs"])
+        for status, refs in (("stale", ["inventory:example"]), ("ok", [])):
+            draft = rule_draft(dict(state, evidence=[dict(stock, status=status)], evidence_refs=refs))
+            self.assertNotIn("700", draft.text)
+            self.assertEqual(draft.references, [])
+
+    def test_order_commitment_requires_production_review(self):
+        order = dict(kind="order", order_id="TX-1", status="ok", estimated_date="2026-12-26")
+        state = dict(route="review", intent="delivery", additional_intents=[],
+                     message=SimpleNamespace(content="确保26日前送达"), evidence=[order],
+                     evidence_refs=["order:TX-1"])
+        draft = rule_draft(state)
+        self.assertEqual(draft.reason, "DELIVERY_COMMITMENT_REVIEW")
+        self.assertIn("需生产计划复核", draft.text)
+        self.assertIn("2026-12-26", draft.text)
+        order["status"] = "unavailable"
+        denied = rule_draft(state)
+        self.assertIn("核实身份", denied.text)
+        self.assertNotIn("2026-12-26", denied.text)
+        self.assertEqual(denied.references, [])
+
+    def test_delivery_disclaimers_do_not_allow_later_promises(self):
+        state = dict(intent="delivery", message=SimpleNamespace(content="哪天能到？"),
+                     evidence_refs=[], evidence=[])
+        def check(body):
+            return reply_validation_error(SimpleNamespace(body=body, evidence_refs=[]), state, "")
+        for text in ("交期需人工确认，我无法承诺。", "到货需要人工核实，我无法保证。",
+                     "关于能否确保明天送达，需要人工核实，我无法在此作出送达承诺。"):
+            self.assertIsNone(check(text), text)
+        for text in ("我无法保证，但我承诺明天到。", "不能不保证到货。", "我保证送到。",
+                     "关于能否确保到货，我保证可以。", "不是我无法保证到货。"):
+            self.assertEqual(check(text + "需人工核实。"), "UNSUPPORTED_ACTION_OR_PROMISE", text)
+
     def test_content_terms_do_not_route_unrelated_substances_as_composition(self):
         from app.agent.entities import find_additional_intents
         for question in ("涤纶含量多少", "亚麻的占比", "氨纶占多少"):

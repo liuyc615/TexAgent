@@ -85,7 +85,7 @@ def current_config(actor: Actor = Depends(require("config:read")), db: Session =
     return {
         **ai_config(settings), **model_budget.snapshot(settings.deepseek_rolling_budget_cny),
         **{k: options[k] for k in ("knowledge_top_k", "knowledge_min_lexical_score",
-                                    "understanding_enabled", "planning_enabled", "timeout_seconds")},
+                                    "understanding_enabled", "timeout_seconds")},
         "embedding_mode": settings.embedding_mode, "reranker_mode": settings.reranker_mode,
         "embedding_model": settings.embedding_model, "rerank_available": configured(settings),
         "reranker_model": model_directory(settings.reranker_model_path).name if configured(settings) else None,

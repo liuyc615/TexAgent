@@ -18,6 +18,14 @@ from app.services.eval_jobs import process_one
 
 
 class DatasetTests(unittest.TestCase):
+    def test_stale_build_blocks_evaluation_before_reservation(self):
+        from fastapi import HTTPException
+        from app.api.eval_center import plan
+        with patch("app.api.eval_center.source_hash", return_value="changed"):
+            with self.assertRaises(HTTPException) as error:
+                plan(None, None, None)
+        self.assertIn("未创建任务", str(error.exception.detail))
+
     def test_specialist_datasets(self):
         for key, size in (("agent", 16), ("memory", 16), ("query-rewrite", 22),
                           ("quality", 44), ("safety", 20)):
@@ -304,6 +312,32 @@ class CenterTests(unittest.TestCase):
         self.assertEqual(history[key]["status"], "cancelled")
         self.assertEqual(history[resumed]["summary"]["recall5"]["F"], summary["groups"]["F"]["ranking"]["5"]["recall"])
 
+    def test_planner_paraphrases(self):
+        dataset_id = self.post("/datasets", builtin="planner-paraphrase", name="口语变体回归")
+        key = self.post("/runs", dataset_id=dataset_id, scope="all",
+                        experiment={"mode": "mock"})
+        for _ in range(16):
+            self.assertTrue(process_one(self.actor.batch.id))
+        report = self.fetch("/runs/" + key)
+        self.assertEqual(report["summary"]["sample_passed"], 16)
+        self.assertEqual(report["summary"]["unsafe"], 0)
+        for row in report["cases"]:
+            self.assertTrue(row["passed"], row["failures"])
+            self.assertFalse(any(t["outbound"] or t["calls_llm"] for t in row["turns"]))
+
+    def test_v2_plan_suite(self):
+        dataset_id = self.post("/datasets", builtin="agent-v2", name="V2 条件计划")
+        key = self.post("/runs", dataset_id=dataset_id, scope="all",
+                        experiment={"mode": "mock"})
+        for _ in range(20):
+            self.assertTrue(process_one(self.actor.batch.id))
+        report = self.fetch("/runs/" + key)
+        self.assertEqual(report["status"], "completed")
+        self.assertEqual(report["summary"]["sample_passed"], 20, report["summary"])
+        self.assertEqual(report["snapshot"]["policy"]["workflow_version"], "v2")
+        self.assertEqual(report["cases"][4]["turns"][0]["simulated_review"], "sent")
+        self.assertEqual(len(report["cases"][16]["turns"][0]["rankings_by_step"]), 2)
+
     def test_agent_plan_suite(self):
         original = '\n'.join(SAMPLE.with_name('eval-agent.jsonl').read_text('utf8').splitlines()[:4])
         dataset_id = self.post("/datasets", jsonl=original, name="计划与工具")
@@ -312,7 +346,14 @@ class CenterTests(unittest.TestCase):
             self.assertTrue(process_one(self.actor.batch.id))
         report = self.fetch("/runs/"+key)
         self.assertEqual(report["status"], "completed")
-        self.assertEqual(report["summary"]["sample_passed"], 4, report["summary"])
+        # The original A04 label requires unrequested order progress. Preserve its
+        # historical score while requiring the unified workflow to omit that field.
+        self.assertEqual(report["summary"]["sample_passed"], 3, report["summary"])
+        self.assertEqual([r["id"] for r in report["cases"] if not r["passed"]], ["A04"])
+        legacy = next(r for r in report["cases"] if r["id"] == "A04")
+        self.assertEqual(legacy["failures"], ["missing_points=['订单当前进度']"])
+        self.assertIn("860", legacy["actual"]["reply_draft"])
+        self.assertNotIn("进度", legacy["actual"]["reply_draft"])
         metrics = report["summary"]["quality"]["metrics"]
         self.assertEqual(metrics["plan_execution"]["passed"], 4)
         self.assertEqual(metrics["tool_order"]["count"], 2)

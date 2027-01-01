@@ -50,7 +50,7 @@ def active(version, clock):
             and version.valid_from <= clock and (not version.valid_to or version.valid_to >= clock))
 
 
-def eligible(db, batch, citations, entities):
+def eligible(db, batch, citations, entities, subjects=None):
     if not citations:
         return True
     versions = {v.id: v for v in db.scalars(select(Version).where(
@@ -61,15 +61,16 @@ def eligible(db, batch, citations, entities):
         v = versions.get(c.version_id)
         if c.purpose != "customer" or not v or not active(v, batch.clock_now):
             return False
-        if v.product_id and v.product_id != entities.get("product_id"):
+        scope=(subjects or {}).get(c.reference,entities)
+        if v.product_id and v.product_id != scope.get("product_id"):
             return False
-        if v.color_code and v.color_code != entities.get("color_code"):
+        if v.color_code and v.color_code != scope.get("color_code"):
             return False
         body = v.body
         if c.chunk_id:
             chunk = db.get(KnowledgeChunk, (batch.id, c.chunk_id))
             if not chunk or chunk.version_id != v.id or (
-                chunk.color_code and chunk.color_code != entities.get("color_code")
+                chunk.color_code and chunk.color_code != scope.get("color_code")
             ):
                 return False
             body = chunk.text
@@ -109,7 +110,8 @@ def for_send(db, batch, conversation, body, run=None):
         )))
         if not required.issubset({c.id for c in rows}):
             raise HTTPException(409, {"code": "CITATIONS_REQUIRED", "message": "原稿所用依据未确认，请核对内容"})
-    if rows and not eligible(db, batch, rows, source_entities(db, source)):
+    subjects=(run.model_metadata or {}).get("v2",{}).get("subjects") if run else None
+    if rows and not eligible(db, batch, rows, source_entities(db, source),subjects):
         raise HTTPException(409, {"code": "EVIDENCE_STALE", "message": "引用已失效或不适用，请重新核对"})
     facts = []
     for citation in rows:
@@ -117,7 +119,9 @@ def for_send(db, batch, conversation, body, run=None):
         if version.trust_level != "authoritative":
             continue
         quote = citation.quote_snapshot
+        approved = set(citation.field_names) if subjects and citation.reference in subjects else None
         facts.append({key: value for key, value in version.facts.items()
+                      if approved is None or key in approved
                       if quote["start_char"] <= value["span"][0] < value["span"][1] <= quote["end_char"]})
     if not supported_claims(body.body or run.reply_draft, facts):
         raise HTTPException(409, {"code": "UNSUPPORTED_SPEC_CLAIM", "message": "规格结论与所选核准依据不一致，请复核"})

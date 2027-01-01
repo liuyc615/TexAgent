@@ -167,7 +167,9 @@ def color_review(state):
 def draft_requirements(state, guidance):
     rules = ["直接对客户称“您”，不用内部客服指令。结论只说一次，不套用“下一步”，不索取已知信息。"]
     if state["intent"] == "spec":
-        rules.append("直接给出所问参数及单位，成分用百分比加纤维名。无缺项时不追加问题。")
+        rules.append("直接给出所问参数及单位，成分和比例沿用证据原文。无缺项时不追加问题。")
+    elif state["intent"] == "delivery":
+        rules.append("预计日期不等于确认交期。不得保证送达。交期未确认时须说明需人工确认，涉及具体到货承诺时说明需生产计划复核。")
     elif informational_only(state, guidance):
         rules.append("只解释所问知识或操作要点，不主动索取材料，不重复总结。")
     elif state["intent"] == "after_sales":

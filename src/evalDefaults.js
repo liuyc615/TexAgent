@@ -1,5 +1,5 @@
 export function liveExperiment(source = {}) {
-  const settings = Object.fromEntries(Object.entries(source).filter(([, value]) => value != null))
+  const settings = Object.fromEntries(Object.entries(source).filter(([key, value]) => value != null && !['workflow_version', 'planning'].includes(key)))
   const form = { repeats: 1, retrieval: 'hybrid', rerank: true, judge: false, ...settings, mode: 'live' }
   if (form.retrieval !== 'hybrid') form.rerank = false
   return form

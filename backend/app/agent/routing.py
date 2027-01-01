@@ -39,6 +39,9 @@ def route(state: WorkflowState) -> dict:
             and entities.get("color_code")
         ):
             queries = ["stock"]
+    elif state.get("color_mode"):
+        route_name, risk = "review", "medium"
+        queries = ["stock"]
     elif intent == "stock":
         if not entities.get("product_id") or not entities.get("color_code"):
             route_name, risk = "clarify", "medium"
@@ -84,16 +87,8 @@ def route(state: WorkflowState) -> dict:
         route_name, risk = "review", "high"
         queries = ["knowledge"]
     complexity = _task_complexity(intent, secondary_intents, queries, route_name)
-    bindings = []
-    if complexity == "complex" and entities.get("order_id") and "order" in queries:
-        for name, tool in (("stock", "stock"), ("spec", "knowledge")):
-            if name in [intent, *secondary_intents] and missing_slots(name, entities):
-                bindings.append(tool)
-                if tool not in queries:
-                    queries.append(tool)
     return {
         "additional_intents": secondary_intents,
-        "order_bindings": bindings,
         "route": route_name,
         "risk_level": risk,
         "required_queries": queries,
@@ -118,5 +113,5 @@ def route(state: WorkflowState) -> dict:
 
 def query_next(state: WorkflowState) -> str:
     if state["complexity"] == "complex":
-        return "plan"
+        return "compile_v2"
     return "query" if state["required_queries"] else "risk_check"
