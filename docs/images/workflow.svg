@@ -1,54 +1,72 @@
-<svg xmlns="http://www.w3.org/2000/svg" width="960" height="628" viewBox="0 0 960 628" font-family="Segoe UI,Microsoft YaHei,PingFang SC,sans-serif" text-anchor="middle"><title>LangGraph 从路由到回复的执行路径</title>
+<svg xmlns="http://www.w3.org/2000/svg" width="960" height="674" viewBox="0 0 960 674" font-family="Segoe UI,Microsoft YaHei,PingFang SC,sans-serif" text-anchor="middle"><title>统一工作流中的单项查询与条件任务</title>
 <defs><marker id="arrow" markerWidth="7" markerHeight="7" refX="6" refY="3.5" orient="auto"><path d="M0 0L7 3.5L0 7" fill="#607d91"/></marker></defs>
 <rect width="960" height="100%" rx="18" fill="#f4f8fb"/>
-<rect x="39" y="24" width="282" height="74" rx="12" fill="#14334a" stroke="#14334a" stroke-width="1.5"/>
-<text x="180" y="55" fill="#ffffff" font-size="21" font-weight="700">理解消息</text>
-<text x="180" y="80" fill="#c5deec" font-size="16" font-weight="500">understand · 意图与实体</text>
-<rect x="373" y="24" width="214" height="74" rx="12" fill="#14334a" stroke="#14334a" stroke-width="1.5"/>
-<text x="480" y="55" fill="#ffffff" font-size="21" font-weight="700">选择路径</text>
-<text x="480" y="80" fill="#c5deec" font-size="16" font-weight="500">route · 任务复杂度</text>
-<rect x="639" y="24" width="282" height="74" rx="12" fill="#e7efff" stroke="#9dbaf4" stroke-width="1.5"/>
-<text x="780" y="55" fill="#234b95" font-size="21" font-weight="700">生成并校验计划</text>
-<text x="780" y="80" fill="#425e90" font-size="16" font-weight="500">plan · 工具与依赖</text>
-<rect x="359" y="202" width="242" height="74" rx="12" fill="#e0f6f1" stroke="#71c9b6" stroke-width="1.5"/>
-<text x="480" y="233" fill="#086459" font-size="21" font-weight="700">执行只读查询</text>
-<text x="480" y="258" fill="#29695f" font-size="16" font-weight="500">query · 库存 / 订单 / 知识</text>
-<rect x="639" y="202" width="282" height="74" rx="12" fill="#e7efff" stroke="#9dbaf4" stroke-width="1.5"/>
-<text x="780" y="233" fill="#234b95" font-size="21" font-weight="700">核验计划结果</text>
-<text x="780" y="258" fill="#425e90" font-size="16" font-weight="500">verify_plan · 逐步核对</text>
-<rect x="359" y="384" width="242" height="74" rx="12" fill="#fff3db" stroke="#eac078" stroke-width="1.5"/>
-<text x="480" y="415" fill="#874809" font-size="21" font-weight="700">检查风险</text>
-<text x="480" y="440" fill="#835622" font-size="16" font-weight="500">risk_check · 审核策略</text>
-<rect x="639" y="384" width="282" height="74" rx="12" fill="#14334a" stroke="#14334a" stroke-width="1.5"/>
-<text x="780" y="415" fill="#ffffff" font-size="21" font-weight="700">生成回复</text>
-<text x="780" y="440" fill="#c5deec" font-size="16" font-weight="500">compose · 草稿与依据</text>
-<path d="M321 61H371" fill="none" stroke="#607d91" stroke-width="2" stroke-linejoin="round" marker-end="url(#arrow)"/>
-<path d="M587 61H637" fill="none" stroke="#607d91" stroke-width="2" stroke-linejoin="round" marker-end="url(#arrow)"/>
-<path d="M480 98V200" fill="none" stroke="#607d91" stroke-width="2" stroke-linejoin="round" marker-end="url(#arrow)"/>
-<path d="M780 98V152H546V200" fill="none" stroke="#607d91" stroke-width="2" stroke-linejoin="round" marker-end="url(#arrow)"/>
-<path d="M411 98V132H180V421H357" fill="none" stroke="#607d91" stroke-width="2" stroke-linejoin="round" marker-end="url(#arrow)"/>
-<path d="M601 239H637" fill="none" stroke="#607d91" stroke-width="2" stroke-linejoin="round" marker-end="url(#arrow)"/>
-<path d="M480 276V382" fill="none" stroke="#607d91" stroke-width="2" stroke-linejoin="round" marker-end="url(#arrow)"/>
-<path d="M780 276V331H552V382" fill="none" stroke="#607d91" stroke-width="2" stroke-linejoin="round" marker-end="url(#arrow)"/>
-<path d="M601 421H637" fill="none" stroke="#607d91" stroke-width="2" stroke-linejoin="round" marker-end="url(#arrow)"/>
-<text x="780" y="132" fill="#486575" font-size="16" font-weight="500">有可执行步骤</text>
-<text x="417" y="173" fill="#486575" font-size="16" font-weight="500">直接查询</text>
-<text x="614" y="45" fill="#486575" font-size="16" font-weight="500">多步</text>
-<text x="103" y="236" fill="#486575" font-size="16" font-weight="500">无需查询</text>
-<text x="103" y="260" fill="#486575" font-size="16" font-weight="500">直接检查风险</text>
-<text x="414" y="334" fill="#486575" font-size="16" font-weight="500">无计划</text>
-<text x="620" y="193" fill="#486575" font-size="16" font-weight="500">有计划</text>
-<text x="683" y="320" fill="#486575" font-size="16" font-weight="500">核验完成</text>
-<path d="M921 61H940V356H585V382" fill="none" stroke="#607d91" stroke-width="2" stroke-dasharray="5 4" marker-end="url(#arrow)"/><text x="801" y="350" fill="#486575" font-size="16">无可执行计划</text><rect x="28" y="530" width="274" height="74" rx="12" fill="#e0f6f1" stroke="#71c9b6" stroke-width="1.5"/>
-<text x="165" y="561" fill="#086459" font-size="21" font-weight="700">策略允许自动回复</text>
-<text x="165" y="586" fill="#29695f" font-size="16" font-weight="500">低风险 · 模拟发送与回执</text>
-<rect x="343" y="530" width="274" height="74" rx="12" fill="#fff3db" stroke="#eac078" stroke-width="1.5"/>
-<text x="480" y="561" fill="#874809" font-size="21" font-weight="700">客服审核</text>
-<text x="480" y="586" fill="#835622" font-size="16" font-weight="500">多步任务、模型草稿或降级</text>
-<rect x="658" y="530" width="274" height="74" rx="12" fill="#e7efff" stroke="#9dbaf4" stroke-width="1.5"/>
-<text x="795" y="561" fill="#234b95" font-size="21" font-weight="700">人工处理</text>
-<text x="795" y="586" fill="#425e90" font-size="16" font-weight="500">接管会话或仅提供内部建议</text>
-<path d="M780 458V494H165V528" fill="none" stroke="#607d91" stroke-width="2" stroke-linejoin="round" marker-end="url(#arrow)"/>
-<path d="M480 494V528" fill="none" stroke="#607d91" stroke-width="2" stroke-linejoin="round" marker-end="url(#arrow)"/>
-<path d="M780 494H795V528" fill="none" stroke="#607d91" stroke-width="2" stroke-linejoin="round" marker-end="url(#arrow)"/>
+
+<g transform="translate(343 24)">
+  <rect width="274" height="74" rx="12" fill="#14334a" stroke="#14334a" stroke-width="1.5"/>
+  <text x="137" y="31" fill="#ffffff" font-size="21" font-weight="700">识别客户诉求</text>
+  <text x="137" y="56" fill="#c5deec" font-size="16" font-weight="500">客户消息 · 会话上下文</text>
+</g>
+<path d="M480 98V126H240V164" fill="none" stroke="#607d91" stroke-width="2" stroke-linejoin="round" marker-end="url(#arrow)"/>
+<path d="M480 126H720V164" fill="none" stroke="#607d91" stroke-width="2" stroke-linejoin="round" marker-end="url(#arrow)"/>
+<text x="330" y="151" fill="#486575" font-size="16" font-weight="500">单项查询</text>
+<text x="616" y="151" fill="#486575" font-size="16" font-weight="500">条件或多步任务</text>
+<g transform="translate(103 166)">
+  <rect width="274" height="74" rx="12" fill="#e7efff" stroke="#9dbaf4" stroke-width="1.5"/>
+  <text x="137" y="31" fill="#234b95" font-size="21" font-weight="700">检查查询参数</text>
+  <text x="137" y="56" fill="#425e90" font-size="16" font-weight="500">核对型号、色号或订单号</text>
+</g>
+<g transform="translate(583 166)">
+  <rect width="274" height="74" rx="12" fill="#e7efff" stroke="#9dbaf4" stroke-width="1.5"/>
+  <text x="137" y="31" fill="#234b95" font-size="21" font-weight="700">编译任务依赖图</text>
+  <text x="137" y="56" fill="#425e90" font-size="16" font-weight="500">校验工具、参数和执行条件</text>
+</g>
+<path d="M240 240V298" fill="none" stroke="#607d91" stroke-width="2" stroke-linejoin="round" marker-end="url(#arrow)"/>
+<path d="M720 240V298" fill="none" stroke="#607d91" stroke-width="2" stroke-linejoin="round" marker-end="url(#arrow)"/>
+<text x="296" y="275" fill="#486575" font-size="16" font-weight="500">参数齐全</text>
+<text x="664" y="275" fill="#486575" font-size="16" font-weight="500">计划有效</text>
+<g transform="translate(103 300)">
+  <rect width="274" height="74" rx="12" fill="#e0f6f1" stroke="#71c9b6" stroke-width="1.5"/>
+  <text x="137" y="31" fill="#086459" font-size="21" font-weight="700">执行只读查询</text>
+  <text x="137" y="56" fill="#29695f" font-size="16" font-weight="500">库存 · 订单 · 知识库</text>
+</g>
+<g transform="translate(583 300)">
+  <rect width="274" height="74" rx="12" fill="#e0f6f1" stroke="#71c9b6" stroke-width="1.5"/>
+  <text x="137" y="31" fill="#086459" font-size="21" font-weight="700">按依赖执行查询</text>
+  <text x="137" y="56" fill="#29695f" font-size="16" font-weight="500">先查库存，再判断是否查克重</text>
+</g>
+<path d="M240 374V432" fill="none" stroke="#607d91" stroke-width="2" stroke-linejoin="round" marker-end="url(#arrow)"/>
+<path d="M720 374V432" fill="none" stroke="#607d91" stroke-width="2" stroke-linejoin="round" marker-end="url(#arrow)"/>
+<path d="M103 203H50V471H101" fill="none" stroke="#607d91" stroke-width="2" stroke-linejoin="round" stroke-dasharray="5 4" marker-end="url(#arrow)"/>
+<path d="M857 203H910V471H859" fill="none" stroke="#607d91" stroke-width="2" stroke-linejoin="round" stroke-dasharray="5 4" marker-end="url(#arrow)"/>
+<text x="121" y="263" fill="#486575" font-size="16" font-weight="500">缺少参数</text>
+<text x="121" y="285" fill="#486575" font-size="16" font-weight="500">跳过查询</text>
+<text x="839" y="263" fill="#486575" font-size="16" font-weight="500">计划无效</text>
+<text x="839" y="285" fill="#486575" font-size="16" font-weight="500">停止执行</text>
+<g transform="translate(103 434)">
+  <rect width="274" height="74" rx="12" fill="#fff3db" stroke="#eac078" stroke-width="1.5"/>
+  <text x="137" y="31" fill="#874809" font-size="21" font-weight="700">检查证据与风险</text>
+  <text x="137" y="56" fill="#835622" font-size="16" font-weight="500">缺少参数时生成追问</text>
+</g>
+<g transform="translate(583 434)">
+  <rect width="274" height="74" rx="12" fill="#fff3db" stroke="#eac078" stroke-width="1.5"/>
+  <text x="137" y="31" fill="#874809" font-size="21" font-weight="700">汇总任务结果</text>
+  <text x="137" y="56" fill="#835622" font-size="16" font-weight="500">记录依据、跳过或失败原因</text>
+</g>
+<path d="M240 508V574" fill="none" stroke="#607d91" stroke-width="2" stroke-linejoin="round" marker-end="url(#arrow)"/>
+<text x="302" y="547" fill="#486575" font-size="16" font-weight="500">策略允许</text>
+<path d="M377 471H480V611H581" fill="none" stroke="#607d91" stroke-width="2" stroke-linejoin="round" marker-end="url(#arrow)"/>
+<text x="480" y="453" fill="#486575" font-size="16" font-weight="500">需复核</text>
+<path d="M720 508V574" fill="none" stroke="#607d91" stroke-width="2" stroke-linejoin="round" marker-end="url(#arrow)"/>
+<text x="658" y="547" fill="#486575" font-size="16" font-weight="500">多步任务</text>
+<g transform="translate(103 576)">
+  <rect width="274" height="74" rx="12" fill="#e0f6f1" stroke="#71c9b6" stroke-width="1.5"/>
+  <text x="137" y="31" fill="#086459" font-size="21" font-weight="700">自动回复</text>
+  <text x="137" y="56" fill="#29695f" font-size="16" font-weight="500">低风险 · 模拟发送与回执</text>
+</g>
+<g transform="translate(583 576)">
+  <rect width="274" height="74" rx="12" fill="#14334a" stroke="#14334a" stroke-width="1.5"/>
+  <text x="137" y="31" fill="#ffffff" font-size="21" font-weight="700">客服审核</text>
+  <text x="137" y="56" fill="#c5deec" font-size="16" font-weight="500">核对草稿与依据，确认后回复</text>
+</g>
 </svg>
