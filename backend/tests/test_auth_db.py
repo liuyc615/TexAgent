@@ -889,14 +889,29 @@ class AuthTests(unittest.TestCase):
             for mode in ["vector", "hybrid"]:
                 self.assertEqual(self.admin.post(base, json={**body, "mode": mode}).status_code, 409)
 
+    def listed_knowledge(self, document_id):
+        items = []
+        page = 1
+        while True:
+            response = self.admin.get(self.prefix + f"/knowledge/documents?page={page}&page_size=100")
+            self.assertEqual(response.status_code, 200, response.text)
+            data = response.json()
+            items.extend(data["items"])
+            if len(items) >= data["total"]:
+                break
+            self.assertTrue(data["items"], "Knowledge pagination ended before total")
+            page += 1
+        matches = [item for item in items if item["document_id"] == document_id]
+        self.assertEqual(len(matches), 1, document_id)
+        return matches[0]
+
     def test_manual_knowledge_is_enabled_without_review_queue(self):
         base = self.prefix + "/knowledge/documents"
         reply = self.admin.post(base, headers={"Idempotency-Key": "spec"}, json={
             "title": "克重说明", "body": "克重 210 克/平方米。", "product_id": "JX-220",
             "visibility": "public", "action_id": "spec"})
         self.assertEqual(reply.status_code, 201, reply.text)
-        listed, = [item for item in self.admin.get(self.prefix + "/knowledge/documents").json()["items"]
-                   if item["document_id"] == reply.json()["document_id"]]
+        listed = self.listed_knowledge(reply.json()["document_id"])
         self.assertEqual(listed["status"], "published")
         self.assertEqual(listed["tags"], [])
         self.assertTrue(listed["created_at"])
@@ -928,8 +943,7 @@ class AuthTests(unittest.TestCase):
         edited = write(published, dict(data, expected_row_version=1, body="已修改的色卡说明", tags=["色卡", "客服"]), "PATCH")
         self.assertEqual(edited.status_code, 200, edited.text)
         self.assertEqual(agent.get(path).json()["items"][0]["body"], "已修改的色卡说明")
-        listed, = [item for item in self.admin.get(self.prefix + "/knowledge/documents").json()["items"]
-                   if item["document_id"] == doc]
+        listed = self.listed_knowledge(doc)
         self.assertEqual(listed["tags"], ["色卡", "客服"])
         self.assertEqual(listed["creator_name"], self.db.get(User, (self.batch.id, self.admin_id)).display_name)
         off = write(published + ":disable", {"expected_row_version": 2, "reason": "需要补充"})

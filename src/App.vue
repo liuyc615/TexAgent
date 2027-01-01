@@ -3,7 +3,7 @@ import './workbench.css'
 import { slaText, serviceTime, sampleRate } from './workbenchPresentation.js'
 import { customerLabel } from './customerLabel.js'
 import { formatTime, formatDate, formatDateTime } from './dateTime.js'
-import { computed, nextTick, reactive, ref, onUnmounted, watch } from 'vue'
+import { computed, nextTick, provide, reactive, ref, onUnmounted, watch } from 'vue'
 import { LayoutDashboard, MessagesSquare, Tickets, BookOpen, Users, ChartColumn, ClipboardCheck, Bot, Settings, UserCog, Search, Menu, X } from '@lucide/vue'
 import { useRoute, useRouter } from 'vue-router'
 import { can, pages, roles, request, setSession, submit, viewer } from './session.js'
@@ -18,6 +18,8 @@ import UserAdmin from './UserAdmin.vue'
 import KnowledgeTrash from './KnowledgeTrash.vue'
 import KnowledgeBulk from './KnowledgeBulk.vue'
 import KnowledgeEditor from './KnowledgeEditor.vue'
+import KnowledgeLink from './KnowledgeLink.vue'
+import KnowledgePreview from './KnowledgePreview.vue'
 import ReplyCitations from './ReplyCitations.vue'
 import KnowledgeImport from './KnowledgeImport.vue'
 import KnowledgeSearch from './KnowledgeSearch.vue'
@@ -34,6 +36,18 @@ import { useNotifications } from './notifications.js'
 const me = viewer.value
 const scopeLabel = me.scope === '授权批次' ? '授权工作区' : me.scope
 const template = reactive({ initial_time: new Date().toISOString(), template_id: '', customers: [], orders: [], users: [], knowledge: [] })
+const previewItem = ref(null)
+const knowledgeIndex = computed(() => {
+  const titles = new Set()
+  const duplicates = new Set()
+  for (const doc of template.knowledge) {
+    if (titles.has(doc.title)) duplicates.add(doc.title)
+    titles.add(doc.title)
+  }
+  return new Map(template.knowledge.map(doc => [doc.document_id + '@' + doc.version,
+    { title: doc.title, duplicate: duplicates.has(doc.title) }]))
+})
+provide('knowledgePreview', { index: knowledgeIndex, preview: item => { previewItem.value = item } })
 const failure = ref('')
 const profileMenu = ref(false)
 const passwords = reactive({ current_password: '', new_password: '' })
@@ -1113,10 +1127,11 @@ refreshBackendState()
                       <button v-if="message.status === 'failed' && (message.auto ? current.ownerMode === 'ai' : current.ownerMode !== 'ai') && current.status !== 'closed' && current.messages.at(-1) === message"
                         class="text-button primary" @click="resolveDelivery(current, message, 'retry')">核对并重试原消息</button>
                     </div>
-                    <details v-for="c in message.citations" :key="c.citation_id" class="message-citation">
-                      <summary>{{ c.quote.title }} · {{ c.reference }} {{ c.reusable ? '' : '（历史引用，当前不可复用）' }}</summary>
-                      <p>{{ c.quote.body }}</p><small>{{ c.quote.section_path }} · {{ c.confirmed_by === 'system' ? '系统自动采用' : c.confirmed_by + ' 确认' }}</small>
-                    </details>
+                    <div v-for="c in message.citations" :key="c.citation_id" class="message-citation">
+                      <KnowledgeLink :reference="c.reference" :quote="{ ...c.quote, reusable:c.reusable }"
+                        :usage="c.confirmed_by === 'system' ? '系统自动采用' : c.confirmed_by + ' 确认'" />
+                      <small v-if="!c.reusable">（历史引用，当前不可复用）</small>
+                    </div>
                   </div>
                 </div>
                 <details v-if="message.trace" class="round-trace" @toggle.self="toggleTrace($event, message.trace)">
@@ -1176,7 +1191,8 @@ refreshBackendState()
               <p v-else-if="latestTrace?.error" class="empty-note">{{ latestTrace.error }}</p>
               <p v-else-if="!latestKnowledge.length" class="empty-note">本轮没有可用的知识结果。</p>
               <div v-for="doc in latestKnowledge" :key="doc.label" class="knowledge-item-static">
-                <strong>{{ doc.label }}</strong><span>{{ doc.visibility === 'internal' ? '仅客服可见' : doc.adopted ? '草稿采用' : '查询结果' }}</span>
+                <KnowledgeLink :reference="doc.reference" :quote="doc" :usage="doc.usage" />
+                <span :class="{ adopted: doc.adopted && doc.visibility !== 'internal' }">{{ doc.usage }}</span>
               </div>
             </details>
           </aside>
@@ -1251,7 +1267,10 @@ refreshBackendState()
             v-bind="knowledgeEditor" @saved="knowledgeSaved" @close="knowledgeEditor = null" />
           <KnowledgeBulk v-if="singleDelete && knowledgeDetail" :documents="[knowledgeDetail]" :batch-id="me.batch_id"
             fixed="delete" @close="singleDelete = false" @saved="bulkSaved" />
-          <KnowledgeDocumentDetail v-if="knowledgeDetail" @delete="singleDelete = true" :key="knowledgeDetail.document_id + knowledgeDetail.row_version"
+          <KnowledgeDocumentDetail v-if="route.query.document && route.query.version != null" :key="route.fullPath"
+            :document="{ document_id: route.query.document }" :revision="Number(route.query.version)"
+            :focus-chunk="route.query.chunk" @close="closeKnowledgeDetail" />
+          <KnowledgeDocumentDetail v-else-if="knowledgeDetail" @delete="singleDelete = true" :key="knowledgeDetail.document_id + knowledgeDetail.row_version"
             :document="knowledgeDetail" :editable="can('knowledge:publish')" @close="closeKnowledgeDetail"
             @edit="doc => knowledgeEditor = { mode: 'edit', source: doc }" />
           <section v-else-if="route.query.document" class="panel module-card">
@@ -1470,6 +1489,8 @@ refreshBackendState()
       </button>
       <button @click="navigationOpen = true"><Menu :size="18" />更多</button>
     </nav>
+    <KnowledgePreview v-if="previewItem" :item="previewItem"
+      :current="template.knowledge.find(doc => doc.document_id === previewItem.document)" @close="previewItem = null" />
     <div v-if="modal" class="modal-backdrop open" @click.self="modal = ''">
       <form v-if="modal === 'password'" class="modal auth-form" @submit.prevent="changePassword">
         <header class="modal-header"><h2>修改密码</h2><button type="button" class="icon-button" @click="modal = ''">×</button></header>

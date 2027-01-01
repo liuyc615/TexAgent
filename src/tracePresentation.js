@@ -185,7 +185,9 @@ export function presentTrace(data) {
     const ref = row.kind === 'knowledge' ? row.reference || row.document_id + '@' + row.version
       : row.kind === 'order' ? 'order:' + row.order_id : null
     const adopted = Array.isArray(used) && used.some(id => row.kind === 'stock' ? id.startsWith('inventory:') : ref === id)
-    return { label: describeResult(row), adopted, kind: row.kind, visibility: row.visibility || 'public' }
+    return { label: describeResult(row), adopted, kind: row.kind, visibility: row.visibility || 'public',
+      ...(row.kind === 'knowledge' && { reference: ref, title: row.title, section_path: row.section_path, runId: data.run_id,
+        usage: row.visibility === 'internal' ? '仅客服可见' : adopted ? '草稿采用' : Array.isArray(used) ? '仅召回' : '查询结果' }) }
   })
   return {
     ...data, evidence, stock: results.find(r => r.kind === 'stock' && r.status === 'ok'),

@@ -98,6 +98,8 @@ body:has(.ticket-drawer[open]) {overflow:hidden}
 .inbox-page .draft-card .text-button + .text-button {margin-left:16px}
 .inbox-page .draft-card .text-button.warning {color:#9a4b26}
 .inbox-page :is(.knowledge-item-static strong,.knowledge-item-static span,.detail-line,.customer-company,.draft-heading strong,.draft-heading span) {font-size:12px}
+.knowledge-item-static > span:not(.adopted) {color:#52616b}
+.knowledge-item-static > span.adopted {color:#16634f;font-weight:600}
 .drawer-status {position:sticky;bottom:8px;background:#193443;color:white;padding:12px;border-radius:6px}
 .ticket-table-wide .ticket-row {grid-template-columns:minmax(235px,2.4fr) minmax(100px,1fr) minmax(95px,1fr) 82px 105px minmax(84px,1fr);min-width:780px}
 

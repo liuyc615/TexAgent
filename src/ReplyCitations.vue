@@ -1,4 +1,5 @@
 <script setup>
+import KnowledgeLink from './KnowledgeLink.vue'
 import { onMounted, ref } from 'vue'
 import { request } from './session.js'
 
@@ -65,18 +66,20 @@ function choose(hit) {
   <section class="reply-refs">
     <strong>确认对客依据 · 已选 {{ selected.length }} 段</strong>
     <small>修改后请重新勾选实际采用的公开原文。澄清或待核实回复可不选。</small>
-    <label v-for="c in rows" :key="c.citation_id">
-      <input type="checkbox" v-model="selected" :value="c.citation_id" :disabled="!c.reusable || busy" />
-      {{ c.reference }} · {{ c.quote.title }} {{ c.reusable ? c.draft_used ? '（原稿引用）' : '' : '（已失效）' }}
+    <div v-for="c in rows" :key="c.citation_id">
+      <input type="checkbox" :aria-label="'选用' + c.quote.title" v-model="selected" :value="c.citation_id" :disabled="!c.reusable || busy" />
+      <KnowledgeLink :reference="c.reference" :quote="{ ...c.quote, reusable:c.reusable }" :usage="c.draft_used ? '原稿引用' : '备选依据'" /> {{ c.reusable ? c.draft_used ? '（原稿引用）' : '' : '（已失效）' }}
       <small>{{ c.quote.body }}</small>
-    </label>
+    </div>
     <form v-if="loaded && item.messageId" @submit.prevent="search">
       <input v-model="query" class="module-search" aria-label="搜索本轮公开知识" placeholder="搜索本轮公开知识" maxlength="2000" />
       <button class="text-button primary" :disabled="busy || !query.trim()">搜索</button>
     </form>
-    <button v-for="hit in results" :key="hit.reference" class="text-button primary" :disabled="busy" @click="choose(hit)">
-      选用 {{ hit.reference }} · {{ hit.title }}<small>{{ hit.snippet }}</small>
-    </button>
+    <div v-for="hit in results" :key="hit.reference">
+      <KnowledgeLink :reference="hit.reference" :quote="hit" usage="搜索结果" search-result />
+      <button type="button" class="text-button primary" :disabled="busy" @click="choose(hit)">选用</button>
+      <small>{{ hit.snippet }}</small>
+    </div>
     <p v-if="error" role="alert">{{ error }} <button v-if="!loaded" @click="load">重试</button></p>
   </section>
 </template>

@@ -1,4 +1,5 @@
 <script setup>
+import KnowledgeLink from './KnowledgeLink.vue'
 import { formatDuration, sourceLocation, traceNodeLabel, traceOutcome, traceStatus } from './tracePresentation.js'
 
 defineProps({ trace: { type: Object, required: true }, question: String })
@@ -59,14 +60,20 @@ function shareText(share) {
           </details>
         </div>
       </details>
-      <div class="sources">
-        <b>本轮依据</b>
-        <span v-if="!trace.evidence.length">无可用查询结果</span>
-        <div v-for="(source, i) in trace.evidence" :key="i">
-          <span>{{ source.visibility === 'internal' ? '仅客服可见' : source.adopted ? '草稿采用' : '查询结果' }}</span>{{ source.label }}
-        </div>
-      </div>
       <p class="note">横条表示步骤耗时占比。总耗时包含流程调度，不含人工等待。</p>
+      <section class="sources" aria-label="本轮依据">
+        <h4>本轮依据<small v-if="trace.evidence.length">{{ trace.evidence.length }} 条</small></h4>
+        <span v-if="!trace.evidence.length">无可用查询结果</span>
+        <ul v-else>
+          <li v-for="(source, i) in trace.evidence" :key="i">
+            <KnowledgeLink v-if="source.kind === 'knowledge'" :reference="source.reference" :quote="source" :usage="source.usage" />
+            <span v-else>{{ source.label }}</span>
+            <span class="usage" :class="{ adopted: source.adopted && source.visibility !== 'internal' }">
+              {{ source.usage || (source.adopted ? '草稿采用' : '查询结果') }}
+            </span>
+          </li>
+        </ul>
+      </section>
     </template>
     <footer>
       <details><summary>记录编号</summary><div>Trace ID　{{ trace.trace_id }}</div><div>Run ID　{{ trace.run_id }}</div></details>
@@ -77,7 +84,7 @@ function shareText(share) {
 
 <style scoped>
 .trace-panel {container-type:inline-size; min-width:0; padding:15px 17px 10px; background:white; border:1px solid #dce7e4; border-radius:10px; color:#263c39; font-size:12px; line-height:1.55; overflow-wrap:anywhere; font-variant-numeric:tabular-nums}
-header, footer, .metrics, .sources {display:flex; align-items:center; justify-content:space-between; flex-wrap:wrap; gap:6px 15px}
+header, footer, .metrics {display:flex; align-items:center; justify-content:space-between; flex-wrap:wrap; gap:6px 15px}
 h3 {font-size:15px; margin:0}
 .result {background:#fff3dd; color:#86500c; border-radius:20px;padding:3px 9px; font-size:11px}
 .succeeded {background:#e7f6ef; color:#19684f}
@@ -103,9 +110,14 @@ summary {cursor:pointer}
 .step-detail {margin:0 0 10px 30px; font-size:12px}
 .raw {margin-top:4px;color:#48645e}
 pre {white-space:pre-wrap;overflow-wrap:anywhere;margin:8px 0 0;font-size:11px}
-.sources {padding:10px 0 0;align-items:baseline}
-.sources b {color:#244a42}
-.sources div span {margin-right:8px;color:#21715d}
+.sources {padding:10px 0 6px}
+.sources h4 {margin:0 0 4px;color:#244a42;font-size:13px}
+.sources small {margin-left:8px;color:#52616b;font-size:12px;font-weight:400}
+.sources ul {list-style:none;margin:0;padding:0}
+.sources li {display:grid;grid-template-columns:minmax(0,1fr) auto;align-items:center;gap:12px;padding:6px 0}
+.sources li + li {border-top:1px solid #edf2f1}
+.usage {min-width:5.4em;text-align:center;padding:2px 8px;border-radius:5px;color:#52616b;background:#f0f3f5;font-size:12px}
+.usage.adopted {color:#16634f;background:#e3f5ec;font-weight:600}
 .note {font-size:11px;margin:8px 0 10px}
 footer {font-size:11px;align-items:baseline;padding-top:6px}
 footer button {border:0;background:none;padding:6px 0;color:#216e5b;font:inherit;cursor:pointer}

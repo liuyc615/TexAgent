@@ -1,4 +1,5 @@
 <script setup>
+import KnowledgeLink from './KnowledgeLink.vue'
 import { customerLabel } from './customerLabel.js'
 import { ref, onMounted, computed } from 'vue'
 import { request, viewer } from './session.js'
@@ -65,9 +66,11 @@ onMounted(() => load())
           <span>{{ routes[item.route] }} · {{ item.trace_id }}</span>
           <p>客户原话　{{ item.question }}</p>
           <p>原始建议　{{ item.original ?? '没有可用快照' }}</p>
-          <p>本轮检索依据　{{ item.references.join('、') || '—' }}</p>
+          <p>本轮检索依据　<span v-if="!item.references.length">—</span>
+            <template v-for="(refId, i) in item.references" :key="refId">{{ i ? '、' : '' }}<KnowledgeLink :reference="refId" :quote="item.quotes?.[refId]" usage="检索结果" /></template></p>
           <p>{{ delivery[item.delivery] || '无关联回执' }}　{{ item.final }}</p>
-          <p v-if="item.delivery">外发引用　{{ item.final_references.join('、') || '—' }}</p>
+          <p v-if="item.delivery">外发引用　<span v-if="!item.final_references.length">—</span>
+            <template v-for="(refId, i) in item.final_references" :key="refId">{{ i ? '、' : '' }}<KnowledgeLink :reference="refId" :quote="item.final_quotes?.[refId]" usage="外发引用" /></template></p>
         </article>
         <button :disabled="examples.page === 1" @click="load(topic,examples.page - 1)">上一页</button>
         <button :disabled="!examples.has_next" @click="load(topic,examples.page + 1)">下一页</button>

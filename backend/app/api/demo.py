@@ -428,6 +428,7 @@ def knowledge_versions(batch_id: UUID, document_id: str, actor: Actor = Depends(
 
 @router.get("/batches/{batch_id}/knowledge/documents/{document_id}", summary="读取文档正文与分段")
 def knowledge_document_detail(batch_id: UUID, document_id: str,
+                              revision: int | None = Query(None, alias="version", ge=1, le=2147483647),
                               actor: Actor = Depends(require("knowledge:read")),
                               db: Session = Depends(get_db)) -> dict:
     doc = db.get(KnowledgeDocument, (batch_id, document_id))
@@ -437,8 +438,11 @@ def knowledge_document_detail(batch_id: UUID, document_id: str,
         KnowledgeVersion.batch_id == batch_id,
         KnowledgeVersion.document_id == document_id,
     )
+    current = stmt.where(knowledge_filter(actor))
     if actor.user.role != "manager":
-        stmt = stmt.where(knowledge_filter(actor))
+        stmt = current
+    if revision is not None:
+        stmt = stmt.where(KnowledgeVersion.version == revision)
     version = db.scalar(stmt.order_by(KnowledgeVersion.version.desc()).limit(1))
     if not version:
         raise HTTPException(404, {"code": "NOT_FOUND", "message": "没有可查看的文档内容"})
@@ -448,6 +452,11 @@ def knowledge_document_detail(batch_id: UUID, document_id: str,
     ).order_by(KnowledgeChunk.ordinal)).all()
     return {
         "document_id": document_id,
+        "version": version.version,
+        "current_version": db.scalar(current.with_only_columns(func.max(KnowledgeVersion.version))),
+        "visibility": version.visibility,
+        "product_id": version.product_id,
+        "color_code": version.color_code,
         "title": version.title_snapshot or doc.title,
         "status": version.status,
         "index_state": version.index_state,

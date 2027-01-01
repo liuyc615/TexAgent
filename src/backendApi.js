@@ -28,8 +28,9 @@ export const backendApi = {
     }
     return result
   },
-  async getKnowledgeDocument(documentId) {
-    return request(`/batches/${this.ensureBatch()}/knowledge/documents/${encodeURIComponent(documentId)}`)
+  async getKnowledgeDocument(documentId, version) {
+    const query = version == null ? '' : '?version=' + encodeURIComponent(version)
+    return request(`/batches/${this.ensureBatch()}/knowledge/documents/${encodeURIComponent(documentId)}${query}`)
   },
   async getKnowledgeJobs(limit = 30) {
     return request(`/batches/${this.ensureBatch()}/knowledge/jobs?limit=${limit}`)

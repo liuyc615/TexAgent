@@ -1186,13 +1186,24 @@ class DeepSeekDatabaseTests(unittest.TestCase):
         sent = self.client.post(path + ":send", json=body)
         self.assertEqual(sent.status_code, 202, sent.text)
         self.assertTrue(self.client.post(path + ":send", json=body).json()["duplicate"])
+        detail = base + "/knowledge/documents/K01?version=2"
+        current = self.client.get(detail).json()
+        self.assertEqual((current["version"], current["current_version"]), (2, 2))
+        self.assertEqual(self.manager.get(base + "/knowledge/documents/K01?version=9999").status_code, 404)
         self.assertEqual(self.manager.post(base + "/knowledge/documents/K01/versions/2:disable").status_code, 200)
+        self.assertEqual(self.client.get(detail).status_code, 404)
+        historical = self.manager.get(detail).json()
+        self.assertEqual(historical["body"], current["body"])
+        self.assertNotEqual(historical["current_version"], 2)
         url = base + "/conversations/" + data["conversation_id"] + "/messages"
         row = self.client.get(url).json()["items"][-1]
         self.assertIn("K01@2", row["evidence_refs"])
         ref = next(c for c in row["citations"] if c["reference"] == "K01@2")
         self.assertFalse(ref["reusable"])
         self.assertIn("220", ref["quote"]["body"])
+        example = self.manager.get(base + "/analytics/issues/spec").json()["items"][0]
+        self.assertEqual(example["quotes"]["K01@2"]["body"], ref["quote"]["body"])
+        self.assertEqual(example["final_quotes"]["K01@2"]["body"], ref["quote"]["body"])
         self.assertEqual(ref["confirmed_by"], "CS-01")
         path_refs = base + "/knowledge/documents/K01/references"
         usage = self.manager.get(path_refs + "?version=2&page_size=1").json()

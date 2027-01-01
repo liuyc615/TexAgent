@@ -7,7 +7,9 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session, aliased
 
 from app.core.timezone import SHANGHAI
-from app.db.models import AiRun, AuditLog, Conversation, Customer, Message, Ticket, TraceEvent
+from app.db.models import (
+    AiRun, AuditLog, Conversation, Customer, KnowledgeCitation, Message, MessageKnowledgeRef, Ticket, TraceEvent,
+)
 from app.dependencies.auth import Actor
 from app.services.authorization import conversation_filter, ticket_filter
 
@@ -109,12 +111,29 @@ def examples(db: Session, actor: Actor, intent: str, page: int) -> dict:
     sent = {links[m.id]: m for m in db.scalars(select(Message).where(
         Message.batch_id == bid, Message.conversation_id.in_(allowed), Message.direction == "outbound",
         Message.id.in_(links)).order_by(Message.created_at, Message.id))}
+    # The same reference can have different snapshots at retrieval and at send time.
+    quotes = defaultdict(dict)
+    sent_quotes = defaultdict(dict)
+    if ids and "knowledge:read" in actor.grants and "trace:read" in actor.grants:
+        outbound_ids = [message.id for message in sent.values()]
+        stmt = select(KnowledgeCitation, MessageKnowledgeRef.outbound_message_id).outerjoin(
+            MessageKnowledgeRef,
+        ).where(
+            KnowledgeCitation.batch_id == bid, KnowledgeCitation.purpose == "customer",
+            KnowledgeCitation.run_id.in_(ids) | MessageKnowledgeRef.outbound_message_id.in_(outbound_ids),
+        )
+        for citation, message_id in db.execute(stmt):
+            if citation.run_id in ids:
+                quotes[citation.run_id][citation.reference] = citation.quote_snapshot
+            if message_id in outbound_ids:
+                sent_quotes[message_id][citation.reference] = citation.quote_snapshot
     items = []
     for run, question in rows[:10]:
         outbound = sent.get(run.id)
         if outbound and outbound.conversation_id != run.conversation_id:
             outbound = None
         items.append({"run_id": run.id, "conversation_id": run.conversation_id, "question": question,
+                      "quotes": quotes[run.id], "final_quotes": sent_quotes[outbound.id] if outbound else {},
                       **({"cost": {"currency": "CNY", **_cost(run)}} if "cost:read" in actor.grants else {}),
                       "original": run.original_reply_draft, "references": run.evidence_refs,
                       "final_references": outbound.evidence_refs if outbound else [],
