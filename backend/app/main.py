@@ -20,6 +20,7 @@ from app.api.evaluations import router as evaluations_router
 from app.api.eval_center import router as center_router
 from app.api.eval_operations import router as operations_router
 from app.services.eval_jobs import wake, worker
+from app.services.model_warmup import initial_state, warmup
 from app.api.agent import router as agent_router
 from app.api.demo import router as demo_router
 from app.api.knowledge_management import jobs_router as knowledge_jobs_router
@@ -41,24 +42,29 @@ REQUEST_ID_PATTERN = re.compile(r"^[A-Za-z0-9_.:-]{1,100}$")
 
 
 @asynccontextmanager
-async def lifespan(_: FastAPI):
+async def lifespan(application: FastAPI):
     logger.info("application started", extra={"mode": settings.ai_mode})
-    if not settings.eval_embedded:
+    models = initial_state(settings)
+    application.state.retrieval_models = models
+    probe = None
+    if "warming" in models.values():
+        probe = asyncio.create_task(asyncio.to_thread(warmup, settings, models))
+    thread = None
+    if settings.eval_embedded:
+        stop = Event()
+        thread = Thread(target=worker, args=(stop,), name="eval-worker", daemon=True)
+        thread.start()
+    else:
         logger.info("using external evaluation worker and scheduler")
-        try:
-            yield
-        finally:
-            logger.info("application stopped")
-        return
-    stop = Event()
-    thread = Thread(target=worker, args=(stop,), name="eval-worker", daemon=True)
-    thread.start()
     try:
         yield
     finally:
-        stop.set()
-        wake.set()
-        await asyncio.to_thread(thread.join, 5)
+        if thread is not None:
+            stop.set()
+            wake.set()
+            await asyncio.to_thread(thread.join, 5)
+        if probe is not None:
+            await probe
         logger.info("application stopped")
 
 
@@ -68,6 +74,8 @@ app = FastAPI(
     description="AI-generated demo data only. Mock mode is enabled by default.",
     lifespan=lifespan,
 )
+# If lifespan is disabled, configured models must never be reported as warmed.
+app.state.retrieval_models = initial_state(settings)
 
 
 @app.middleware("http")
