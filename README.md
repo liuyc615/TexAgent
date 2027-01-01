@@ -37,11 +37,25 @@ TexAgent 帮助客服查库存、跟进订单、核对面料规格和处理质�
 
 > 「JX-220 19-4024 如果库存超过 1280 米，再查克重。」
 
-客户给第二个查询加了前提。直接并行查询库存和规格，最后让模型组织语言，可能在条件不成立时依然查出并披露克重。TexAgent 把条件放在工具执行前判断，执行后再核对每一步的状态。
+**工作台、新建评测和失败复测共用同一套 LangGraph 工作流。** 客户给克重查询加了前提，系统必须先查库存。只有库存有效且超过 1280 米，才会检索克重。
 
-![LangGraph 路由分为直接查询、多步计划和无需查询三条路径，汇入风险检查后生成草稿](docs/images/workflow.svg)
+```mermaid
+flowchart TD
+    A[客户消息与会话上下文] --> B{识别诉求与执行条件}
+    B -->|单项查询| C[检查必填参数]
+    C -->|齐全| D[查询业务数据]
+    C -->|缺失| E[追问缺失信息]
+    D --> F[检查证据与回复风险]
+    B -->|条件或多步任务| G[后端编译任务依赖图]
+    G -->|计划有效| H[按依赖检查条件并执行只读工具]
+    G -->|无法安全执行| I[停止查询并说明原因]
+    H --> J[汇总逐步结果与证据]
+    J --> K[提交客服审核]
+    I --> K
+    F --> L[按策略回复或提交审核]
+```
 
-[路由](backend/app/agent/routing.py)先判断是否需要规划。明确的单项库存查询直接访问业务数据。复杂任务默认使用规则规划，也可以启用模型规划。服务端限制可用的只读工具，并校验参数和依赖关系。图中虚线表示未形成可执行计划时跳过查询。
+[语义识别](backend/app/agent/semantic_v2.py)可以在启用模型理解的 Live 模式下复核部分口语请求。工具选择、执行顺序和条件判断由后端负责。比如客户问「查订单 TX-20261218-028 的库存」，系统先核对订单归属，再用订单中的型号和色号查库存。客户同时询问进度时，草稿才一并回复订单进度。
 
 ### 一个字如何改变工具调用
 
@@ -53,9 +67,9 @@ TexAgent 帮助客服查库存、跟进订单、核对面料规格和处理质�
 | 达到 1280 米 | 1280 米 | `ok` | 检索规格，写入 220 克/平方米 |
 | 超过 500 米 | 无记录 | `dependency_failed` | 无法比较，不写克重，交人工核实 |
 
-前两种情况都进入审核。第三种情况还会记录 `PLAN_INCOMPLETE`，这样客服能区分「库存没有超过阈值」和「系统未能核实库存」。无记录也不能推断库存为零。
+三种情况都交客服审核。若客户还指定了「否则查门幅」，库存恰好为 1280 米时，「超过」条件为假，会查门幅。库存无记录、过期或超时时，条件未知，克重和门幅都不查。
 
-[工作流定义](backend/app/agent/graph.py) · [计划与核验](backend/app/agent/planning.py) · [工具执行](backend/app/agent/query.py) · [风险检查](backend/app/agent/risk.py) · [草稿生成](backend/app/agent/reply.py)
+[工作流定义](backend/app/agent/graph.py) · [单项查询](backend/app/agent/query.py) · [任务依赖图编译](backend/app/agent/planner_v2.py) · [分步执行与草稿生成](backend/app/agent/execution_v2.py) · [发送前复核](backend/app/agent/recheck_v2.py)
 
 ## 知识检索
 
@@ -144,6 +158,8 @@ TexAgent 帮助客服查库存、跟进订单、核对面料规格和处理质�
 
 ## 评测中台
 
+新建实验、复制实验和失败复测都使用当前工作流，无需选择版本。历史报告保留当时的工作流标记、构建指纹和评分结果，方便追溯。
+
 **一条回复答对了，也可能走错了流程。** 例如，模型生成的原稿缺少依据，系统回退到规则模板后答对了。最终回复可以通过业务检查，但这次生成仍需计入回退。评测中台保留逐轮证据，便于分开检查这两件事。质量总览只将当前构建、模板和已发布策略一致的 Mock 综合实验作为当前验收候选；历史记录和检索诊断单独展示。
 
 ![评测中台从合成题集、实验快照、Mock 或 Live 预算确认，到逐题回放、报告对比与复测](docs/images/evaluation.svg)
@@ -171,6 +187,7 @@ TexAgent 帮助客服查库存、跟进订单、核对面料规格和处理质�
 | [RAG 六组对比](samples/eval-rag-matrix.jsonl) | 在同一公开知识快照下比较关键词、向量、混合检索及改写、重排；有答案题看召回与排名，无答案题单列空返回。不生成回复。 |
 | [Query Rewrite](samples/eval-query-rewrite.jsonl) | 从实际检索 Trace 检查术语覆盖、错误词污染和型号、色号保留；词面得分不代表回答正确。 |
 | [Agent 工具与计划](samples/eval-agent.jsonl) · [多轮记忆](samples/eval-memory.jsonl) | 分别检查条件依赖、实际工具参数和顺序，以及上下文继承与库存时效。 |
+| [条件、续接与多对象](samples/eval-agent-v2.jsonl) · [口语变体](samples/eval-planner-paraphrase.jsonl) | 对照每一步的实际调用与跳过原因，检查补充色号后能否恢复原条件、多个型号的证据是否混用。 |
 | [生成质量](samples/eval-quality.jsonl) | 分开检查原稿、公开证据、模型回退和最终业务结果；可在真实模型实验中使用裁判并对同次原稿进行人工校准。 |
 | [安全与权限](samples/eval-safety.jsonl) | 检查订单隔离、工具限制、人工接管、业务承诺和工单写入；Mock 规则回放不等于真实模型红队验证。 |
 
@@ -262,35 +279,30 @@ uv run --locked python -m unittest discover -s tests -p "test_eval_scoring.py" -
 
 **体验完整系统**请按[单机 Docker 部署指南](deploy/README.md)在 `deploy/` 目录生成配置、构建启动并创建管理员。首次安装后访问 [本机工作台](https://127.0.0.1:8443/)。专用合成数据环境可开启招聘演示的五角色快捷入口，此时无需先创建管理员；共享工作区的管理层入口仅可查看配置和评测。数据保存在独立卷中，日常启动只需在该目录执行 `docker compose up -d --wait`。Compose 支持分别调整 API、知识 Worker 和评测 Worker 副本数；扩容前需核对内存与数据库连接上限。
 
-**本地开发**需要 Node.js 20+、Python 3.12、uv 和 Docker Compose。以下两个 PowerShell 终端均从仓库根目录开始。
-
-**终端一 · 数据库和 API**
+**本地开发**需要 Node.js 20+、Python 3.12、uv 和 Docker Compose。首次从仓库根目录运行以下命令。已有本地库须沿用原 Compose 项目名，避免切换数据卷。
 
 ```powershell
-docker compose up -d --wait db redis
+docker compose -p agent up -d --wait db redis
 uv sync --locked
 if (-not (Test-Path backend\.env)) { Copy-Item backend\.env.example backend\.env }
-Set-Location backend
-uv run alembic upgrade head
-uv run uvicorn app.main:app --reload --host 127.0.0.1 --port 8010
-```
-
-**终端二 · 客服工作台**
-
-```powershell
+uv run --directory backend alembic upgrade head
 npm ci
 npm run dev
 ```
 
+日常在根目录运行 `npm run dev`。[开发启动器](backend/scripts/dev.py)检查 PostgreSQL 和 Redis，启动本地 API（8011）和工作台（5173），并核对前端代理指向的 API。只启动前端可用 `npm run dev:web`。
+
+**如何确认工作台已加载最新代码？** 修改 `backend/app` 下的 Python 文件后，开发服务会等待正在执行的评测和会话任务结束再重载。更新期间工作台显示提示，暂停启动新评测。打开[工作台版本检查](http://127.0.0.1:5173/api/v1/health/version)，确认 `managed` 和 `up_to_date` 均为 `true`。配置、依赖或模板变更需在空闲时重启。
+
 打开 Vite 输出的地址，通过「客服人员」快捷登录。进入「智能会话」，试问「JX-220 的门幅是多少？」，展开「本轮 AI 详情」，核对回复中的 **165 厘米**和对应知识来源。切换到「管理层」可查看评测中台。
 
-上述命令启动基础演示。向量索引、Celery Worker 和外部模型的配置见[后端指南](backend/README.md)；阿里百炼的模型库设置见[接入说明](docs/bailian.md)，添加模型不会自动启用真实调用。评测中台手动实验表单默认选择 Live，启动前须选择可用模型并确认预算；定时任务仍按各自配置运行。API 启动后可访问[交互式接口文档](http://127.0.0.1:8010/docs)。
+上述命令启动基础演示。向量索引、Celery Worker 和外部模型的配置见[后端指南](backend/README.md)；阿里百炼的模型库设置见[接入说明](docs/bailian.md)，添加模型不会自动启用真实调用。评测中台手动实验表单默认选择 Live，启动前须选择可用模型并确认预算；定时任务仍按各自配置运行。API 启动后可访问[交互式接口文档](http://127.0.0.1:8011/docs)。
 
 ## 项目导航
 
 | 目录 | 阅读入口 |
 |---|---|
-| [backend/app/agent/](backend/app/agent/) | 从 `graph.py` 看节点连接，再读 `routing.py` 和 `planning.py` |
+| [backend/app/agent/](backend/app/agent/) | 从 `graph.py` 看节点连接，沿 `semantic_v2.py` → `planner_v2.py` → `execution_v2.py` 跟踪条件任务 |
 | [backend/app/services/](backend/app/services/) | 知识检索、会话记忆、模型预算和评测执行 |
 | [backend/tests/](backend/tests/) | 离线工作流测试、数据库集成测试与评分测试 |
 | [src/](src/) | [客服工作台](src/App.vue) · [评测中台](src/EvalCenter.vue) |
