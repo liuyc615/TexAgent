@@ -213,8 +213,8 @@ def run_message(
         model_metadata={
             **usage_summary["metadata"],
             **({"color_mode": result["color_mode"]} if result.get("color_mode") else {}),
-            "workflow_version": "v2",
-            **({"v2":result["v2_meta"]} if result.get("v2_meta") else {}),
+            "workflow_version": "unified",
+            **({"execution": result["execution_meta"]} if result.get("execution_meta") else {}),
             "policy_version": policy.get("version"),
             "generation_policy_version": initial_policy.get("version"),
             "copilot_mode": conversation.owner_mode == "human_copilot",

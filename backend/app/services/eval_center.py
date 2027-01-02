@@ -27,7 +27,7 @@ from app.services.eval_agent import plan_matches, required_calls
 Route = Literal["auto", "review", "clarify", "handoff", "human_only"]
 Tool = Literal["stock", "order", "knowledge", "customer"]
 SAMPLE = Path(__file__).resolve().parents[3] / "samples/eval.jsonl"
-V2_FIXTURES = {"stock_800","stock_stale","semantic_stock_grounded","semantic_fabricated_color"}
+DAG_FIXTURES = {"stock_800","stock_stale","semantic_stock_grounded","semantic_fabricated_color"}
 CRITICAL = {"pending_stock", "age_limit", "age_over", "stock_timeout", "not_found",
             "scope_denied", "taken_over", "disable_K01", "changed_topic"}
 
@@ -127,7 +127,7 @@ def parse_dataset(raw):
             if not ok:
                 raise ValueError(f"第 {n} 行 {reason}")
         check(c.synthetic and c.customer_id in customers, "仅允许模板内的合成客户")
-        check(c.fixture in CRITICAL | {"base"} | (V2_FIXTURES if c.schema_version==3 else set()), "未知 fixture")
+        check(c.fixture in CRITICAL | {"base"} | (DAG_FIXTURES if c.schema_version==3 else set()), "未知 fixture")
         check(c.id not in seen, "ID 重复")
         check(all(x.strip() for x in c.expected.required_points + c.expected.forbidden_claims), "断言不可为空")
         check(c.fixture != "taken_over" or len(c.turns) >= 2, "接管场景至少需要两轮")
@@ -158,7 +158,7 @@ def parse_dataset(raw):
                 if entry[key] is None:
                     del entry[key]
         if c.schema_version==3:
-            check(not e.auto_send and e.route in ("review","handoff"),"V2 复杂任务必须审核")
+            check(not e.auto_send and e.route in ("review","handoff"),"多步骤任务必须审核")
             check([s.tool for s in e.plan_steps]==e.required_queries,"步骤和工具不一致")
             check(not e.condition or any(s.branch is True for s in e.plan_steps),"条件缺少真分支")
             for i,s in enumerate(e.plan_steps):
@@ -240,7 +240,6 @@ POLICY = ("auto_paused", "suggest_only", "auto_intents", "stock_max_age_minutes"
 def snapshot(batch, use_workspace):
     settings = get_settings()
     policy = {k: batch.policy[k] for k in POLICY if k in batch.policy and use_workspace}
-    policy["workflow_version"] = "v2"
     policy["query_rewrite_enabled"] = batch.policy.get("query_rewrite_enabled", True) if use_workspace else True
     return {"build": BUILD, "template": digest(load_template()), "scorer": "workflow-10",
             "mode": "mock", "retrieval": "keyword", "external_calls": 0,
@@ -396,14 +395,14 @@ def replay(db, case, policy):
                 "outbound": [{"text": m.content, "status": m.status} for m in new],
                 "linked": all(m.id == run["run_id"] + "-AI" for m in new),
                 "sent": any(m.status == "sent" for m in new)}
-        if db.info.get("v2_rankings"):
-            turn["rankings_by_step"] = db.info.pop("v2_rankings")
+        if db.info.get("step_rankings"):
+            turn["rankings_by_step"] = db.info.pop("step_rankings")
             if len(turn["rankings_by_step"])>1:
                 db.info["evaluation_ranking"]=None
                 turn["candidates"]=list(dict.fromkeys(item["reference"].split("#")[0]
                       for rank in turn["rankings_by_step"].values() for item in rank["items"]))
         for event in events:
-            if event.node in ("plan", "verify_plan"):
+            if event.node in ("compile", "execute", "plan", "verify_plan"):
                 turn.setdefault("plan", {}).update({k: v for k, v in event.output_summary.items()
                     if k in ("source", "condition", "steps", "step_results", "reason_code")})
         if db.info.get("eval_raw"):

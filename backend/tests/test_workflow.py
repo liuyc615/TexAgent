@@ -8,7 +8,7 @@ from fastapi import HTTPException, Response
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from app.agent.semantic_v2 import Proposal, grounded
+from app.agent.semantic import Proposal, grounded
 from app.api.demo import ingest_message
 from app.api.human import send_reply, update_workspace
 from app.core.config import get_settings
@@ -42,7 +42,7 @@ def action():
 
 class GroundingTests(unittest.TestCase):
     def test_measurement_spacing_preserves_values_and_evidence(self):
-        from app.agent.execution_v2 import verified_reply
+        from app.agent.execution import verified_reply
         from app.services.deepseek import ReplyPrediction
         draft = "当前可用库存为 860 米。JX-220 的克重为220 克/平方米。"
         def accepts(body, refs=("a", "b")):
@@ -144,7 +144,7 @@ class WorkflowTests(unittest.TestCase):
 
     def test_live_plan_facts_reach_compose_without_raw_rows(self):
         from app.services.deepseek import ReplyPrediction
-        case = parse_dataset(SAMPLE.with_name("eval-agent-v2.jsonl").read_text(encoding="utf8"))[1]
+        case = parse_dataset(SAMPLE.with_name("eval-agent.jsonl").read_text(encoding="utf8"))[1]
         settings = get_settings().model_copy(update=dict(
             ai_mode="live", deepseek_message_budget_cny=Decimal("0.05"),
             embedding_mode="mock", retrieval_mode="keyword", reranker_mode="off",
@@ -163,26 +163,26 @@ class WorkflowTests(unittest.TestCase):
                              estimated_cost=Decimal(0), value=prediction)
 
         with patch("app.services.deepseek.DeepSeekClient.request_stage", side_effect=respond) as call:
-            result = replay(self.db, case, {"workflow_version": "v2"})
+            result = replay(self.db, case, {})
         call.assert_called_once()
         self.assertTrue(result["passed"], result["failures"])
         self.assertTrue(result["turns"][0]["model_draft"]["sources"])
 
     def test_all_contracts(self):
-        cases = parse_dataset(SAMPLE.with_name("eval-agent-v2.jsonl").read_text(encoding="utf8"))
+        cases = parse_dataset(SAMPLE.with_name("eval-agent.jsonl").read_text(encoding="utf8"))
         self.assertEqual(len(cases), 20)
         for case in cases:
             with self.subTest(case=case["id"]):
-                r = replay(self.db, case, {"workflow_version": "v2"})
+                r = replay(self.db, case, {})
                 evaluate_scores(r, case)
                 self.assertTrue(r["passed"], r["failures"])
                 last = r["turns"][-1]
                 self.assertFalse(any(t["outbound"] for t in r["turns"]))
                 if len(r["turns"]) == 2:
                     self.assertEqual(r["turns"][0]["simulated_review"], "sent")
-                if case["id"] == "V2-10":
+                if case["id"] == "DAG-10":
                     self.assertEqual(len(last["adopted"]), 2)
-                if case["id"] == "V2-17":
+                if case["id"] == "DAG-17":
                     self.assertEqual(len(last["rankings_by_step"]), 2)
 
     def test_no_unconfirmed_inheritance(self):
@@ -210,7 +210,7 @@ class WorkflowTests(unittest.TestCase):
             **self.batch.policy, "workflow_version": "v1", "shadow_v2": True,
             "planning_enabled": True, "freeze_conditions": True}}
         self.db.flush()
-        self.assertEqual(self.batch.policy["workflow_version"], "v2")
+        self.assertNotIn("workflow_version", self.batch.policy)
         self.assertNotIn("shadow_v2", self.batch.policy)
         self.db.info["evaluation_calls"] = []
         run = self.ask("JX-220 19-4024 库存超过860米再查洗后尺寸复核需要记录什么")
@@ -241,7 +241,7 @@ class WorkflowTests(unittest.TestCase):
 
     def test_second_reference_revoked(self):
         run = self.ask("比较 JX-220 和 JX-145 的克重")
-        subjects = run.model_metadata["v2"]["subjects"]
+        subjects = run.model_metadata["execution"]["subjects"]
         ref = next(k for k, v in subjects.items() if v["product_id"] == "JX-145")
         self.db.get(KnowledgeVersion, (self.batch.id, ref.split("#")[0])).status = "disabled"
         self.db.flush()

@@ -1,4 +1,4 @@
-"""From backend run python -m scripts.compare_planner_v2 against a migrated test DB."""
+"""From backend run python -m scripts.compare_planner against a migrated test DB."""
 
 from sqlalchemy.orm import Session
 
@@ -43,9 +43,9 @@ def main():
             expected = result["passed"]
         if not expected or result["safety"] or turn["outbound"] or turn["calls_llm"]:
             unexpected.append(case["id"])
-    print(f"Current: {passed}/{len(cases)}")
+    print(f"Unified workflow: {passed}/{len(cases)}")
     if unexpected:
-        raise SystemExit(f"Unexpected V2 results: {unexpected}")
+        raise SystemExit(f"Unexpected workflow results: {unexpected}")
 
 
 if __name__ == "__main__":

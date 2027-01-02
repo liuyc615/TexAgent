@@ -195,6 +195,27 @@ def parse_request(text: str) -> RequestFrame:
     return RequestFrame(product, color, order, tuple(goals), condition, progress=progress)
 
 
+def parse_memory_request(text: str, inherited: dict[str, str]) -> RequestFrame | None:
+    """Compile an explicit stock-color correction against a validated prior product."""
+    product = inherited.get("product_id", "")
+    if not re.fullmatch(r"JX-[0-9]{3}", product, re.I):
+        return None
+    text = re.sub(r"\s+", "", text.strip().rstrip("。？?！!"))
+    color = re.fullmatch(
+        r"(?:换成?|改成)([0-9]{2}-[0-9]{4})(?:还有货吗|有货吗|还有多少(?:库存)?|库存呢?)?"
+        r"|不对[,，]?是([0-9]{2}-[0-9]{4})",
+        text,
+    )
+    if not color:
+        return None
+    return RequestFrame(
+        product=product.upper(),
+        color=color[1] or color[2],
+        goals=(Goal("stock", "库存"),),
+        corrected=True,
+    )
+
+
 def compile_plan(frame: RequestFrame) -> ExecutionPlan:
     if frame.reason or not frame.goals:
         return ExecutionPlan("empty", reason=frame.reason or "empty")

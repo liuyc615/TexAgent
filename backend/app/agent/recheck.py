@@ -12,10 +12,12 @@ from app.services.citations import eligible
 
 
 def verify_dependencies(db, batch, run):
-    meta = run.model_metadata["v2"]
+    metadata = run.model_metadata or {}
+    meta = metadata.get("execution") or metadata.get("v2") or {}
     if (
         batch.policy.get("auto_paused")
-        or (run.context_ref or {}).get("v2_epoch", 0) != batch.policy.get("v2_epoch", 0)
+        or (run.context_ref or {}).get("execution_epoch", (run.context_ref or {}).get("v2_epoch", 0))
+        != batch.policy.get("execution_epoch", batch.policy.get("v2_epoch", 0))
     ):
         raise HTTPException(
             409, {"code": "WORKFLOW_CHANGED", "message": "工作流已停用，请重新核实"}

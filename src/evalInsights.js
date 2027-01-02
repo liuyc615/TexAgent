@@ -1,5 +1,5 @@
 export function fullSuite(d) {
-  return !!(d?.splits.calibration && d.splits.validation && d.splits.regression &&
+  return !!(!d?.planner && d?.splits.calibration && d.splits.validation && d.splits.regression &&
     d.counts?.memory && d.counts.memory < d.total && d.counts.rag && d.counts.rag < d.total)
 }
 

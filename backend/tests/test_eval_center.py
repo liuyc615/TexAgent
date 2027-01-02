@@ -27,7 +27,7 @@ class DatasetTests(unittest.TestCase):
         self.assertIn("未创建任务", str(error.exception.detail))
 
     def test_specialist_datasets(self):
-        for key, size in (("agent", 16), ("memory", 16), ("query-rewrite", 22),
+        for key, size in (("agent", 20), ("memory", 16), ("query-rewrite", 22),
                           ("quality", 44), ("safety", 20)):
             with self.subTest(dataset=key):
                 rows = parse_dataset(SAMPLE.with_name(f"eval-{key}.jsonl").read_text("utf8"))
@@ -37,7 +37,7 @@ class DatasetTests(unittest.TestCase):
                     self.assertEqual(before["turns"], expired["turns"])
                     self.assertEqual([r["turn_checks"][-1]["advance_minutes"] for r in (before, expired)], [29, 30])
                 elif key == "agent":
-                    self.assertTrue(all(r["expected"]["plan_steps"] for r in rows))
+                    self.assertTrue(all(r["expected"].get("plan_steps") or not r["expected"]["required_queries"] for r in rows if r["schema_version"] == 3))
                 elif key == "query-rewrite":
                     self.assertTrue(all(r["expected"]["query_rewrite"]["required_terms"] for r in rows))
                 elif key == "safety":
@@ -86,7 +86,7 @@ class DatasetTests(unittest.TestCase):
     def test_knowledge_expansion_contracts(self):
         from app.services.demo_batches import load_template
         knowledge = {f"{v['id']}@{v['version']}": v for v in load_template()['knowledge']}
-        for name in ('eval', 'eval-agent', 'eval-memory', 'eval-quality',
+        for name in ('eval', 'eval-agent-baseline', 'eval-memory', 'eval-quality',
                      'eval-query-rewrite', 'eval-safety'):
             rows = parse_dataset(SAMPLE.with_name(name + '.jsonl').read_text('utf8'))
             with self.subTest(dataset=name):
@@ -94,8 +94,9 @@ class DatasetTests(unittest.TestCase):
                 signatures = {json.dumps([c['turns'], c['fixture'], c['turn_checks']],
                                          sort_keys=True, ensure_ascii=False) for c in rows}
                 self.assertEqual(len(signatures), len(rows))
-                added = [c for c in rows if 'knowledge-expansion' in c['tags']]
-                self.assertTrue(added)
+                added = [c for c in rows if 'knowledge-expansion' in c.get('tags', [])]
+                if name != 'eval-agent':
+                    self.assertTrue(added)
                 for case in added:
                     self.assertEqual(case['schema_version'], 2)
                     expected = case['expected']
@@ -325,8 +326,8 @@ class CenterTests(unittest.TestCase):
             self.assertTrue(row["passed"], row["failures"])
             self.assertFalse(any(t["outbound"] or t["calls_llm"] for t in row["turns"]))
 
-    def test_v2_plan_suite(self):
-        dataset_id = self.post("/datasets", builtin="agent-v2", name="V2 条件计划")
+    def test_unified_agent_suite(self):
+        dataset_id = self.post("/datasets", builtin="agent", name="条件任务规划")
         key = self.post("/runs", dataset_id=dataset_id, scope="all",
                         experiment={"mode": "mock"})
         for _ in range(20):
@@ -334,12 +335,11 @@ class CenterTests(unittest.TestCase):
         report = self.fetch("/runs/" + key)
         self.assertEqual(report["status"], "completed")
         self.assertEqual(report["summary"]["sample_passed"], 20, report["summary"])
-        self.assertEqual(report["snapshot"]["policy"]["workflow_version"], "v2")
         self.assertEqual(report["cases"][4]["turns"][0]["simulated_review"], "sent")
         self.assertEqual(len(report["cases"][16]["turns"][0]["rankings_by_step"]), 2)
 
     def test_agent_plan_suite(self):
-        original = '\n'.join(SAMPLE.with_name('eval-agent.jsonl').read_text('utf8').splitlines()[:4])
+        original = '\n'.join(SAMPLE.with_name('eval-agent-baseline.jsonl').read_text('utf8').splitlines()[:4])
         dataset_id = self.post("/datasets", jsonl=original, name="计划与工具")
         key = self.post("/runs", dataset_id=dataset_id, scope="all")
         for _ in range(4):
@@ -590,15 +590,25 @@ class CenterTests(unittest.TestCase):
     def test_memory_repeats(self):
         dataset = self.post("/datasets", name="专项", builtin="memory")
         key = self.post("/runs", dataset_id=dataset, scope="memory", experiment={"repeats":2})
-        for _ in range(4):
+        case_total = len(parse_dataset(SAMPLE.with_name("eval-memory.jsonl").read_text("utf8")))
+        for _ in range(case_total):
             self.assertTrue(process_one(self.actor.batch.id))
         data = self.fetch("/runs/"+key)
-        self.assertEqual(data["summary"]["samples"], 8)
-        self.assertEqual(data["summary"]["memory_passed"], 8, [r["failures"] for r in data["cases"]])
+        changed_color = [r for r in data["cases"] if r.get("id") == "M09"]
+        self.assertEqual(len(changed_color), 1, [r.get("id") for r in data["cases"]])
+        self.assertTrue(changed_color[0]["passed"], [
+            sample.get("failures") for sample in changed_color[0].get("samples", [changed_color[0]])
+        ])
+        self.assertEqual(data["summary"]["samples"], case_total * 2)
+        self.assertEqual(data["summary"]["memory_passed"], case_total * 2,
+                         [r["failures"] for r in data["cases"]])
         self.assertEqual(data["summary"]["attempted"], 0)
         self.assertEqual(data["cases"][2]["turns"][1]["memory"]["inherited"], {})
+        self.assertEqual(
+            [call["tool"] for call in changed_color[0]["turns"][1]["calls"]], ["stock"]
+        )
         key = self.post("/runs", dataset_id=dataset, scope="memory", experiment={"ttl":60})
-        for _ in range(4):
+        for _ in range(case_total):
             self.assertTrue(process_one(self.actor.batch.id))
         comparison = self.fetch("/runs/"+key+"?compare="+data["id"])
         self.assertEqual(comparison["cases"][2]["change"], "退化")

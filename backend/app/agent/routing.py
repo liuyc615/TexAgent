@@ -113,5 +113,5 @@ def route(state: WorkflowState) -> dict:
 
 def query_next(state: WorkflowState) -> str:
     if state["complexity"] == "complex":
-        return "compile_v2"
+        return "compile"
     return "query" if state["required_queries"] else "risk_check"

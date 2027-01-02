@@ -130,7 +130,7 @@ def experiment_snapshot(db, batch, workspace_policy, exp, cases):
     judge_settings, judge_info = judge_runtime(db, batch.id, exp)
     judge_count = len(cases)*exp.repeats if exp.judge else 0
     snap["judge_runtime"] = judge_info
-    snap["planner_scorer"]="planner-v2-2"
+    snap["planner_scorer"]="dag-execution-1"
     snap["quality_version"] = eval_scoring.VERSION
     snap["rewrite_rules"] = RULE_VERSION
     if any(c.get("expected", {}).get("query_rewrite") for c in cases):

@@ -19,7 +19,7 @@ function countScopes(cases) {
     memory:count(c=>c.turns.length>1),
     rag:count(c=>c.expected.required_queries.includes('knowledge')),
     rewrite:count(c=>c.expected.query_rewrite),
-    agent:count(c=>c.expected.plan_steps?.length),
+    agent:count(c=>c.schema_version===3 || c.expected.plan_steps?.length),
     quality:count(c=>c.expected.reference_answer)
   }
 }
@@ -27,7 +27,7 @@ function countScopes(cases) {
 test('specialties select the relevant built-in suite even if rewrite was loaded last',()=>{
   const data=['-query-rewrite','-agent','-quality','-memory',''].map(name=>{
     const cases=readFileSync(new URL('../samples/eval'+name+'.jsonl',import.meta.url),'utf8').trim().split('\n').map(JSON.parse)
-    return {name,total:cases.length,splits:{calibration:1,validation:1,regression:1},counts:countScopes(cases)}
+    return {name,total:cases.length,planner:cases.every(c=>c.schema_version===3),splits:{calibration:1,validation:1,regression:1},counts:countScopes(cases)}
   })
   for(const [key,name] of Object.entries({rewrite:'-query-rewrite',agent:'-agent',quality:'-quality',memory:'-memory',rag:'',default:''}))
     assert.equal(preferred(data,key).name,name)

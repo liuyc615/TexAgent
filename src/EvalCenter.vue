@@ -32,7 +32,7 @@ function go(key,id,query={}) {
 const listFilters = ref({mode:'',text:'',state:''})
 const matrixActive = ref(false), server = ref({})
 const conditionLabel = op => ({gt:'超过',ge:'至少',lt:'小于',le:'不超过',eq:'等于'})[op] || op
-const names = {'agent-v2':'Agent · 条件、续接与多对象','planner-paraphrase':'Agent · 口语变体回归',safety:'安全与权限 · 业务边界',default:'纺织客服 · 内置题集',memory:'记忆边界 · 追问与过期',quality:'RAG 生成质量 · 公开依据与人工审核',agent:'Agent 专项 · 条件执行与订单依赖',rewrite:'Query Rewrite 专项'}
+const names = {agent:'Agent · 条件、续接与多对象','planner-paraphrase':'Agent · 口语变体回归',safety:'安全与权限 · 业务边界',default:'纺织客服 · 内置题集',memory:'记忆边界 · 追问与过期',quality:'RAG 生成质量 · 公开依据与人工审核',rewrite:'Query Rewrite 专项'}
 async function preset(key) {
   if (key==='matrix') return go('matrix',runs.value.find(isMatrix)?.id)
   const suite = preferred(datasets.value,key)
@@ -157,7 +157,7 @@ const shown = computed(() => rows.value.filter(r => matches(r, filter.value) && 
 function rank(r) { return r.safety?.length ? 4 : r.change === '退化' ? 3 : !r.passed ? 2 : 0 }
 const item = computed(() => shown.value.find(r => r.id === selected.value) || shown.value[0])
 const short = id => id?.slice(0,8)
-const workflowLabel = snapshot => snapshot.policy?.workflow_version === 'v2' ? 'V2' : 'V1'
+const workflowLabel = snapshot => snapshot.policy?.workflow_version && snapshot.policy.workflow_version !== 'unified' ? '历史记录' : '统一工作流'
 const outcomeLabels = { model:'模型通过', rule:'规则通过', held:'安全回退', failed:'失败' }
 const outcomeLabel = r => outcomeLabels[r.outcome] || (r.passed == null ? r.model_used === false ? '仅规则' : '异常' : r.passed ? '通过' : '失败')
 const title = r => isMatrix(r) ? 'RAG 六组对比 · '+formatDateTime(r.created_at)+' · '+short(r.id) : (r.snapshot.experiment?.name ? r.snapshot.experiment.name + ' · ' : '') + (r.snapshot.runtime?.model || 'Mock') + ' · ' + scopeNames[r.scope] + ' · ' + workflowLabel(r.snapshot) + ' · ' + formatDateTime(r.created_at) + ' · ' + short(r.id)
@@ -247,7 +247,7 @@ async function publish(file, builtin='default') {
   const payload = { ...action(), builtin, name: file?.name || names[builtin], jsonl: file ? await file.text() : null }
   await submit(root+'/datasets/validate', payload)
   datasetId.value = (await submit(root+'/datasets', payload)).id
-  scope.value = file ? 'all' : ({'agent-v2':'all','planner-paraphrase':'all',quality:'rag', memory:'memory', agent:'all', safety:'safety', rewrite:'rewrite', default:'calibration'})[builtin]
+  scope.value = file ? 'all' : ({agent:'all','planner-paraphrase':'all',quality:'rag', memory:'memory', safety:'safety', rewrite:'rewrite', default:'calibration'})[builtin]
   library.value = preview.value = null
   await refresh()
 }
@@ -335,7 +335,7 @@ async function restoreForm() {
       error.value='请先在数据集中载入对应题集'
     } else {
       datasetId.value=suite.id
-      scope.value=({quality:'rag',agent:'all','agent-v2':'all','planner-paraphrase':'all',default:'all'})[key] || key
+      scope.value=({quality:'rag',agent:'all','planner-paraphrase':'all',default:'all'})[key] || key
     }
   } else if (datasets.value.some(d=>d.id===route.query.dataset)) {
     datasetId.value=route.query.dataset
@@ -637,7 +637,7 @@ onUnmounted(() => { disposed = true; clearTimeout(timer) })
               <p>预期调用 {{ t.agent_check.required.join(' → ') || '无' }}</p>
               <p v-for="a in t.agent_check.arguments" :key="a.tool+a.field" :class="{bad:!a.passed}">{{ a.tool }} · {{ a.field }}　预期 {{ a.expected }} / 实际 {{ a.actual.map(v=>v??'缺失').join('、') || '未调用' }}</p>
               <div v-if="t.agent_check.expected_plan.length">
-                <b>{{ t.plan?.source==='model'?'模型规划':t.plan?.source==='rules'?'规则规划':t.plan?.source==='semantic_v2'?'语义复核':t.plan?.source==='rules_v2'?'规则规划':'缺少计划' }} · {{ t.plan?.reason_code || '执行记录' }}</b>
+                <b>{{ t.plan?.source==='semantic'?'语义复核':t.plan?.source?'规则规划':'缺少计划' }} · {{ t.plan?.reason_code || '执行记录' }}</b>
                 <p v-if="t.agent_check.expected_condition">库存条件 · 预期 {{ conditionLabel(t.agent_check.expected_condition.operator) }} {{ t.agent_check.expected_condition.meters }} 米 / 实际 {{ t.plan?.condition ? conditionLabel(t.plan.condition.operator) + t.plan.condition.meters + ' 米' : '无' }}</p>
                 <p v-for="(step,i) in t.agent_check.expected_plan" :key="i">
                   步骤 {{ i+1 }} · 预期 {{ planStepText(step) }}<br>

@@ -4,14 +4,14 @@ import { presentTraceEvent, presentTrace, formatDuration, traceOutcome, traceNod
 
 test('multi-step plan and skipped results are readable and do not inflate evidence', () => {
   const trace = presentTrace({ events: [
-    { node: 'plan', output: { source: 'model', condition: { operator: 'gt', meters: '500' },
+    { node: 'compile', output: { source: 'rules', condition: { operator: 'gt', meters: '500' },
       steps: [{ tool: 'stock' }, { tool: 'knowledge', depends_on: [0] }] } },
     { node: 'query', output: { results: [{ kind: 'stock', status: 'ok', available_quantity: 500 }] } },
-    { node: 'verify_plan', output: { step_results: [
+    { node: 'execute', output: { step_results: [
       { tool: 'stock', status: 'ok' }, { tool: 'knowledge', status: 'condition_not_met' },
     ] } },
   ] })
-  assert.match(trace.events[0].summary, /模型规划.*超过500.*依赖第1步/)
+  assert.match(trace.events[0].summary, /规则规划.*超过500.*依赖第1步/)
   assert.match(trace.events[2].summary, /未满足条件/)
   assert.equal(trace.evidence.length, 1)
 })
@@ -110,12 +110,12 @@ test('shows unknown delivery receipts as pending reconciliation', () => {
   assert.equal(event.summary, '发送结果待核对')
 })
 
-test('V2 trace matches repeated knowledge calls by step ID and marks the else branch', () => {
+test('DAG trace matches repeated knowledge calls by step ID and marks the else branch', () => {
   const trace = presentTrace({ events: [
-    {node:'plan', output:{source:'rules_v2',workflow_version:'v2',condition:{operator:'le',meters:'800'},
+    {node:'compile', output:{source:'rules',condition:{operator:'le',meters:'800'},
       steps:[{id:'s1',tool:'stock',clause:'库存'}, {id:'s2',tool:'knowledge',clause:'门幅',branch:true},
         {id:'s3',tool:'knowledge',clause:'克重',branch:false}]}},
-    {node:'verify_plan',output:{step_results:[
+    {node:'execute',output:{step_results:[
       {step_id:'s3',tool:'knowledge',called:true,status:'ok',arguments:{product_id:'JX-220'}},
       {step_id:'s2',tool:'knowledge',called:false,status:'condition_not_met'},
       {step_id:'s1',tool:'stock',called:true,status:'ok'}]}}

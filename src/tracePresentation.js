@@ -11,7 +11,7 @@ export function sourceLocation({ locator: loc }) {
 const nodeLabels = {
   ingest: '接收消息', understand: '意图识别', route: '查询路由', query: '业务查询',
   risk_check: '风险检查', compose: '生成回复', mock_send: '渠道发送',
-  shadow_v2: 'V2 影子规划', plan: '任务规划', verify_plan: '多步结果校验',
+  plan: '任务规划', compile: '任务规划', verify_plan: '多步结果校验', execute: '多步结果校验',
   policy_check: '自动回复策略检查',
   stock_query: '可用库存查询', knowledge_search: '知识检索', order_query: '订单查询',
   order_scope_check: '订单归属校验', owner_check: '人工接管检查',
@@ -138,15 +138,14 @@ function describeNode(node, input, output) {
         output.missing_slots?.length && '缺少' + output.missing_slots.map(k => fields[k] || k).join('、'),
         output.additional_intents?.length && '多个诉求需复核',
         output.queries?.length ? '计划查询' + output.queries.map(k => tools[k] || k).join('、') : '无需业务查询'])
-    case 'shadow_v2':
-      return join(['仅比较计划', '当前 ' + (output.actual_plan || []).map(x=>tools[x] || x).join(' → '),
-        'V2 ' + ((output.steps || []).map(s=>tools[s.tool] || s.tool).join(' → ') || '待确认')])
     case 'plan':
-      return join([output.source === 'semantic_v2' ? '语义复核' : output.source === 'rules_v2' ? '规则规划' : output.source === 'model' ? '模型规划' : '规则规划', output.resumed && '恢复已确认的追问', output.corrected && '已按本轮更正', reason,
+    case 'compile':
+      return join([output.source === 'semantic' ? '语义复核' : '规则规划', output.resumed && '恢复已确认的追问', output.corrected && '已按本轮更正', reason,
         output.order_bindings?.length && '从本客户订单补齐查询参数',
         output.condition && '库存' + ({gt:'超过',ge:'至少',lt:'小于',le:'不超过',eq:'等于'}[output.condition.operator] || '') + output.condition.meters + ' 米',
         (output.steps || []).map(s => (s.clause || tools[s.tool]) + (s.branch === false ? '（否则）' : '') + (s.depends_on?.length ? '（依赖第' + s.depends_on.map(i => i + 1).join('、') + '步）' : '')).join(' → ')])
     case 'verify_plan':
+    case 'execute':
       return join([reason, ...(output.step_results || []).map(r => tools[r.tool] + '：' + ({
         ok: '通过', timeout:'超时', stale:'已过期', unavailable:'无法核实', no_evidence:'缺少依据', condition_not_met: '未满足条件，跳过', dependency_failed: '前置查询失败，跳过',
       }[r.status] || r.status))])
@@ -185,8 +184,8 @@ export function presentTraceEvent(event) {
 
 export function presentTrace(data) {
   const events = (data.events || []).map(presentTraceEvent)
-  const plan = events.find(e => e.node === 'plan' && e.output.workflow_version === 'v2')?.output
-  const resultsByStep = new Map((events.find(e => e.node === 'verify_plan')?.output.step_results || []).map(r => [r.step_id,r]))
+  const plan = events.find(e => ['compile', 'plan'].includes(e.node))?.output
+  const resultsByStep = new Map((events.find(e => ['execute', 'verify_plan'].includes(e.node))?.output.step_results || []).map(r => [r.step_id,r]))
   const tasks = (plan?.steps || []).map(step => {
     const result = resultsByStep.get(step.id)
     const branch = step.branch === false ? '否则' : step.branch ? '满足条件时' : ''

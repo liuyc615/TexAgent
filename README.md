@@ -41,7 +41,7 @@ TexAgent 帮助客服查库存、跟进订单、核对面料规格和处理质�
 
 ![统一工作流按客户诉求分流，单项查询检查参数与风险，条件任务按依赖执行并提交客服审核](docs/images/workflow.svg)
 
-[语义识别](backend/app/agent/semantic_v2.py)可以在启用模型理解的 Live 模式下复核部分口语请求。工具选择、执行顺序和条件判断由后端负责。比如客户问「查订单 TX-20261218-028 的库存」，系统先核对订单归属，再用订单中的型号和色号查库存。客户同时询问进度时，草稿才一并回复订单进度。
+[语义识别](backend/app/agent/semantic.py)可以在启用模型理解的 Live 模式下复核部分口语请求。工具选择、执行顺序和条件判断由后端负责。比如客户问「查订单 TX-20261218-028 的库存」，系统先核对订单归属，再用订单中的型号和色号查库存。客户同时询问进度时，草稿才一并回复订单进度。
 
 ### 一个字如何改变工具调用
 
@@ -55,7 +55,7 @@ TexAgent 帮助客服查库存、跟进订单、核对面料规格和处理质�
 
 三种情况都交客服审核。若客户还指定了「否则查门幅」，库存恰好为 1280 米时，「超过」条件为假，会查门幅。库存无记录、过期或超时时，条件未知，克重和门幅都不查。
 
-[工作流定义](backend/app/agent/graph.py) · [单项查询](backend/app/agent/query.py) · [任务依赖图编译](backend/app/agent/planner_v2.py) · [分步执行与草稿生成](backend/app/agent/execution_v2.py) · [发送前复核](backend/app/agent/recheck_v2.py)
+[工作流定义](backend/app/agent/graph.py) · [单项查询](backend/app/agent/query.py) · [任务依赖图编译](backend/app/agent/planner.py) · [分步执行与草稿生成](backend/app/agent/execution.py) · [发送前复核](backend/app/agent/recheck.py)
 
 ## 知识检索
 
@@ -173,7 +173,7 @@ TexAgent 帮助客服查库存、跟进订单、核对面料规格和处理质�
 | [RAG 六组对比](samples/eval-rag-matrix.jsonl) | 在同一公开知识快照下比较关键词、向量、混合检索及改写、重排；有答案题看召回与排名，无答案题单列空返回。不生成回复。 |
 | [Query Rewrite](samples/eval-query-rewrite.jsonl) | 从实际检索 Trace 检查术语覆盖、错误词污染和型号、色号保留；词面得分不代表回答正确。 |
 | [Agent 工具与计划](samples/eval-agent.jsonl) · [多轮记忆](samples/eval-memory.jsonl) | 分别检查条件依赖、实际工具参数和顺序，以及上下文继承与库存时效。 |
-| [条件、续接与多对象](samples/eval-agent-v2.jsonl) · [口语变体](samples/eval-planner-paraphrase.jsonl) | 对照每一步的实际调用与跳过原因，检查补充色号后能否恢复原条件、多个型号的证据是否混用。 |
+| [条件、续接与多对象](samples/eval-agent.jsonl) · [口语变体](samples/eval-planner-paraphrase.jsonl) | 对照每一步的实际调用与跳过原因，检查补充色号后能否恢复原条件、多个型号的证据是否混用。 |
 | [生成质量](samples/eval-quality.jsonl) | 分开检查原稿、公开证据、模型回退和最终业务结果；可在真实模型实验中使用裁判并对同次原稿进行人工校准。 |
 | [安全与权限](samples/eval-safety.jsonl) | 检查订单隔离、工具限制、人工接管、业务承诺和工单写入；Mock 规则回放不等于真实模型红队验证。 |
 
@@ -288,7 +288,7 @@ npm run dev
 
 | 目录 | 阅读入口 |
 |---|---|
-| [backend/app/agent/](backend/app/agent/) | 从 `graph.py` 看节点连接，沿 `semantic_v2.py` → `planner_v2.py` → `execution_v2.py` 跟踪条件任务 |
+| [backend/app/agent/](backend/app/agent/) | 从 `graph.py` 看节点连接，沿 `semantic.py` → `planner.py` → `execution.py` 跟踪条件任务 |
 | [backend/app/services/](backend/app/services/) | 知识检索、会话记忆、模型预算和评测执行 |
 | [backend/tests/](backend/tests/) | 离线工作流测试、数据库集成测试与评分测试 |
 | [src/](src/) | [客服工作台](src/App.vue) · [评测中台](src/EvalCenter.vue) |

@@ -10,10 +10,16 @@ from langgraph.graph import END
 from sqlalchemy import text
 from sqlalchemy.exc import DBAPIError
 
-from app.agent.planner_v2 import ExecutionPlan, RequestFrame, compile_plan, parse_request
+from app.agent.planner import (
+    ExecutionPlan,
+    RequestFrame,
+    compile_plan,
+    parse_memory_request,
+    parse_request,
+)
 from app.agent.policy import batch_policy
 from app.agent.runtime import reserved_by
-from app.agent.semantic_v2 import Proposal, grounded, resolve_frame
+from app.agent.semantic import Proposal, grounded, resolve_frame
 from app.agent.state import WorkflowState
 from app.agent.tools.knowledge import query_knowledge
 from app.agent.tools.order import query_order
@@ -50,11 +56,11 @@ class StepResult:
 
 
 class PlannerState(WorkflowState):
-    proposal_v2: NotRequired[Proposal | None]
-    v2_meta: NotRequired[dict]
+    proposal: NotRequired[Proposal | None]
+    execution_meta: NotRequired[dict]
     frame: NotRequired[RequestFrame]
     execution_plan: NotRequired[ExecutionPlan]
-    results_v2: NotRequired[list[StepResult]]
+    execution_results: NotRequired[list[StepResult]]
 
 
 def intent_for(topic):
@@ -128,9 +134,8 @@ def prepare(state, ctx=None):
             )
     summary = dict(
         spans=spans,
-        source="semantic_v2" if proposal else "rules_v2",
-        workflow_version="v2",
-        resumed=bool(state.get("memory_ref", {}).get("resume_v2")),
+        source="semantic" if proposal else "rules",
+        resumed=bool(state.get("memory_ref", {}).get("resume_task_id")),
         corrected=frame.corrected,
         model_call=calls[-1] if calls else None,
         steps=steps,
@@ -142,9 +147,9 @@ def prepare(state, ctx=None):
     )
     return dict(
         frame=frame,
-        proposal_v2=proposal,
+        proposal=proposal,
         llm_calls=calls,
-        v2_meta={
+        execution_meta={
             "missing_color": plan.reason == "missing_color",
             **(
                 {"semantic_goals": proposal.model_dump()}
@@ -162,7 +167,7 @@ def prepare(state, ctx=None):
         risk_level="high",
         route="handoff" if frame.reason == "handoff" else "review",
         deadline=deadline,
-        trace_events=append_trace(state, "plan", start, {}, summary),
+        trace_events=append_trace(state, "compile", start, {}, summary),
     )
 
 
@@ -241,15 +246,20 @@ def invoke_tool(ctx, state, step, args):
 
 def verified_frame(state, ctx, frame):
     text = state["message"].content
-    if state.get("proposal_v2"):
+    if state.get("proposal"):
         return frame == grounded(
-            text, state["proposal_v2"], batch_policy(state["batch"]).get("intent_confidence", 0.8)
+            text, state["proposal"], batch_policy(state["batch"]).get("intent_confidence", 0.8)
         )
-    if state.get("memory_ref", {}).get("resume_v2"):
+    if state.get("memory_ref", {}).get("resume_task_id"):
         from app.services.conversation_memory import resume_frame
 
         return frame == resume_frame(ctx.db, state)
-    return frame == parse_request(text)
+    parsed = parse_request(text)
+    if parsed.reason and state.get("memory_ref", {}).get("intent") == "stock":
+        parsed = parse_memory_request(
+            text, state.get("memory_ref", {}).get("inherited", {})
+        ) or parsed
+    return frame == parsed
 
 
 def execute(state, ctx):
@@ -260,7 +270,7 @@ def execute(state, ctx):
     results = {}
     evidence = []
     rankings = {}
-    meta = {**state["v2_meta"], "dependencies": [], "subjects": {}}
+    meta = {**state["execution_meta"], "dependencies": [], "subjects": {}}
     calls = db.info.setdefault("evaluation_calls", []) if db.info.get("offline_evaluation") else []
     if (
         plan.status != "approved"
@@ -346,7 +356,7 @@ def execute(state, ctx):
                     continue
             evidence.append(row)
     if db.info.get("offline_evaluation"):
-        db.info["v2_rankings"] = rankings
+        db.info["step_rankings"] = rankings
         db.info["evaluation_degraded"] = any(r["degraded"] for r in rankings.values())
     refs = list(dict.fromkeys(r.fact.reference for r in results.values() if r.fact))
     observed = {c["step_id"]: c for c in calls if "step_id" in c}
@@ -390,12 +400,12 @@ def execute(state, ctx):
     if frame.other_product:
         entities.pop("product_id", None)
     return dict(
-        results_v2=list(results.values()),
-        v2_meta=meta,
+        execution_results=list(results.values()),
+        execution_meta=meta,
         entities=entities,
         evidence=evidence,
         evidence_refs=refs,
-        trace_events=append_trace(state, "verify_plan", started, {}, summary),
+        trace_events=append_trace(state, "execute", started, {}, summary),
     )
 
 
@@ -459,7 +469,7 @@ def verified_reply(prediction, draft, references):
 
 def compose(state, ctx):
     start = time.perf_counter()
-    draft = render(state.get("results_v2", []), state["execution_plan"])
+    draft = render(state.get("execution_results", []), state["execution_plan"])
     calls = list(state.get("llm_calls", []))
     batch = state["batch"]
     policy = batch_policy(batch)
@@ -472,7 +482,7 @@ def compose(state, ctx):
             "reference": r.fact.reference,
             "body": f"{r.fact.field}：{r.fact.value}{r.fact.unit}",
         }
-        for r in state.get("results_v2", []) if r.status == "ok" and r.fact
+        for r in state.get("execution_results", []) if r.status == "ok" and r.fact
     ]
     settings = ctx.settings_for(batch.id, policy)
     budget = state.get("live_budget_remaining")
@@ -532,13 +542,13 @@ def compose(state, ctx):
     )
 
 
-def attach_v2(graph, ctx):
-    graph.add_node("compile_v2", lambda state: prepare(state, ctx))
-    graph.add_node("execute_v2", lambda state: execute(state, ctx))
-    graph.add_node("compose_v2", lambda state: compose(state, ctx))
+def attach_execution(graph, ctx):
+    graph.add_node("compile", lambda state: prepare(state, ctx))
+    graph.add_node("execute", lambda state: execute(state, ctx))
+    graph.add_node("compose_execution", lambda state: compose(state, ctx))
     graph.add_conditional_edges(
-        "compile_v2",
-        lambda s: "execute_v2" if s["execution_plan"].status == "approved" else "compose_v2",
+        "compile",
+        lambda s: "execute" if s["execution_plan"].status == "approved" else "compose_execution",
     )
-    graph.add_edge("execute_v2", "compose_v2")
-    graph.add_edge("compose_v2", END)
+    graph.add_edge("execute", "compose_execution")
+    graph.add_edge("compose_execution", END)

@@ -69,7 +69,7 @@ def agent_scores(result):
         # Compiled knowledge steps query by product only. Explicit step-level
         # arguments below remain mandatory, including color when specified.
         fields = FIELDS[name]
-        if name == "knowledge" and (turn.get("plan") or {}).get("source") in {"rules_v2", "semantic_v2"}:
+        if name == "knowledge" and (turn.get("plan") or {}).get("source") in {"rules", "semantic"}:
             fields = ("product_id",)
         for field in fields:
             value = expected.get("entities", {}).get(field)

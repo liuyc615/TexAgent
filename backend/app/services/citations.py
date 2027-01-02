@@ -110,7 +110,9 @@ def for_send(db, batch, conversation, body, run=None):
         )))
         if not required.issubset({c.id for c in rows}):
             raise HTTPException(409, {"code": "CITATIONS_REQUIRED", "message": "原稿所用依据未确认，请核对内容"})
-    subjects=(run.model_metadata or {}).get("v2",{}).get("subjects") if run else None
+    metadata = run.model_metadata or {} if run else {}
+    execution = metadata.get("execution") or metadata.get("v2") or {}
+    subjects=execution.get("subjects")
     if rows and not eligible(db, batch, rows, source_entities(db, source),subjects):
         raise HTTPException(409, {"code": "EVIDENCE_STALE", "message": "引用已失效或不适用，请重新核对"})
     facts = []

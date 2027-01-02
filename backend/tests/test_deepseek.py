@@ -312,7 +312,7 @@ class WorkflowTests(unittest.TestCase):
     def test_plan_trace_preserves_skipped_step(self):
         result = self.execute("JX-220 19-4024 如果库存超过1280米，再查克重")
         events = result["trace_events"]
-        self.assertEqual([e["node"] for e in events], ["plan", "verify_plan", "compose"])
+        self.assertEqual([e["node"] for e in events], ["compile", "execute", "compose"])
         results = events[1]["output_summary"]["step_results"]
         self.assertEqual([s["tool"] for s in results if s["called"]], ["stock"])
         self.assertEqual(results[1]["status"], "condition_not_met")
@@ -386,13 +386,13 @@ class WorkflowTests(unittest.TestCase):
     def test_plan_threshold_and_dependency(self):
         for op, status in [("超过", "condition_not_met"), ("达到", "ok")]:
             r = self.execute(f"JX-220 19-4024 如果库存{op}1280米，再查克重")
-            self.assertEqual(r["results_v2"][1].status, status)
+            self.assertEqual(r["execution_results"][1].status, status)
             self.assertEqual(r["route"], "review")
             self.assertEqual("220 克" in r["reply_draft"], status == "ok")
             self.assertEqual(self.requests, [])
         r = self.execute("JX-220 19-4024 如果库存超过500米再查克重", rows=[None])
-        self.assertEqual(r["results_v2"][1].status, "dependency_failed")
-        self.assertFalse(r["results_v2"][1].called)
+        self.assertEqual(r["execution_results"][1].status, "dependency_failed")
+        self.assertFalse(r["execution_results"][1].called)
         self.assertNotIn("220 克", r["reply_draft"])
 
     def test_plan_order_supplies_stock_parameters(self):
@@ -402,12 +402,12 @@ class WorkflowTests(unittest.TestCase):
         stock = SimpleNamespace(available_quantity=Decimal("100"), updated_at=datetime(2026, 12, 24, tzinfo=timezone.utc))
         r = self.execute(text, rows=[order, stock])
         self.assertEqual(r["entities"]["color_code"], "19-4024")
-        self.assertEqual([s.tool for s in r["results_v2"]], ["order", "stock"])
+        self.assertEqual([s.tool for s in r["execution_results"]], ["order", "stock"])
         self.assertIn("100 米", r["reply_draft"])
         for query, row in [(text, None), (text + " JX-180", order)]:
             r = self.execute(query, rows=[row])
             if row is None:
-                self.assertEqual(r["results_v2"][1].status, "dependency_failed")
+                self.assertEqual(r["execution_results"][1].status, "dependency_failed")
             else:
                 self.assertFalse(r["required_queries"])
             self.assertEqual(r["route"], "review")

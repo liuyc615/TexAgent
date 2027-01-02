@@ -7,8 +7,8 @@ from typing import Literal
 from pydantic import BaseModel, ConfigDict, Field, ValidationError
 
 from app.agent.entities import DELIVERY_TERMS, HANDOFF_TERMS, is_quality_request, product_ids
-from app.agent.planner_v2 import Goal, RequestFrame, knowledge_goal
-from app.agent.planning import parse_request
+from app.agent.planner import Goal, RequestFrame, knowledge_goal
+from app.agent.planner import parse_memory_request, parse_request
 from app.agent.policy import batch_policy
 from app.services.deepseek import DeepSeekClient
 
@@ -53,10 +53,10 @@ def dispatch(state):
     ref = state.get("memory_ref", {})
     if state["conversation"].owner_mode != "ai":
         return "understand"
-    if ref.get("frozen_v2"):
-        return "compile_v2"
+    if ref.get("frozen_execution") or ref.get("frozen_v2"):
+        return "compile"
     if any(t in text for t in HANDOFF_TERMS) or HUMAN_REQUEST.search(text):
-        return "compile_v2"
+        return "compile"
     if not CONDITION.search(text):
         if (
             len(product_ids(text)) == 2
@@ -80,7 +80,7 @@ def dispatch(state):
             return "understand"
     frame = parse_request(text)
     if (
-        ref.get("resume_v2")
+        (ref.get("resume_task_id") or ref.get("resume_v2"))
         or CONDITION.search(text)
         or SCOPE.search(text)
         or len(product_ids(text)) > 1
@@ -103,7 +103,7 @@ def dispatch(state):
         )
         or oral_input(text)
     ):
-        return "compile_v2"
+        return "compile"
     # Keep existing specialist checks, simple stock and greeting auto-reply policies.
     return "understand"
 
@@ -189,13 +189,15 @@ def resolve_frame(state, ctx, deadline):
     if (state["conversation"].owner_mode != "ai" or any(t in text for t in HANDOFF_TERMS)
             or HUMAN_REQUEST.search(text)):
         return RequestFrame(reason="handoff"), [], None
-    if ref.get("frozen_v2"):
+    if ref.get("frozen_execution") or ref.get("frozen_v2"):
         return RequestFrame(reason="frozen"), [], None
-    if ref.get("resume_v2"):
+    if ref.get("resume_task_id") or ref.get("resume_v2"):
         from app.services.conversation_memory import resume_frame
 
         return resume_frame(ctx.db, state), [], None
     frame = parse_request(text)
+    if frame.reason and ref.get("intent") == "stock":
+        frame = parse_memory_request(text, ref.get("inherited", {})) or frame
     match = oral_input(text)
     if not match or frame.goals:
         return frame, [], None

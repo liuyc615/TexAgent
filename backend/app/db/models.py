@@ -69,7 +69,7 @@ class DemoBatch(Base):
                 "receipt_mode": "success", "intent_confidence": 0.8, "context_ttl_minutes": 30,
                 "query_rewrite_enabled": True,
                 "stock_max_age_minutes": (self.configuration or {}).get("policy", {}).get("stock_max_age_minutes", 30),
-                "version": 1, **workspace, "workflow_version": "v2"}
+                "version": 1, **workspace}
 
 
 class User(Base):

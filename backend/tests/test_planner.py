@@ -9,8 +9,8 @@ from uuid import uuid4
 from sqlalchemy import select, text
 from sqlalchemy.orm import Session
 
-from app.agent.execution_v2 import execute, prepare
-from app.agent.planner_v2 import Goal, compile_plan, parse_request
+from app.agent.execution import execute, prepare, verified_frame
+from app.agent.planner import Goal, compile_plan, parse_memory_request, parse_request
 from app.core.config import get_settings
 from app.db.models import InventorySnapshot, Message
 from app.db.session import engine
@@ -25,6 +25,33 @@ ORDER = "查订单 TX-20261218-028 对应面料的库存和成分。如果库存
 
 
 class CompilerTests(unittest.TestCase):
+    def test_memory_color_replacement_requires_explicit_correction_and_product(self):
+        inherited = {"product_id": "JX-220"}
+        for text in (
+            "换成 13-1106 还有货吗？",
+            "不对，是 13-1106",
+            "改成13-1106库存呢？",
+        ):
+            with self.subTest(text=text):
+                frame = parse_memory_request(text, inherited)
+                self.assertIsNotNone(frame)
+                self.assertEqual((frame.product, frame.color), ("JX-220", "13-1106"))
+                plan = compile_plan(frame)
+                self.assertEqual(plan.status, "approved")
+                self.assertEqual([(step.tool, step.requires) for step in plan.steps], [("stock", ())])
+                self.assertTrue(
+                    verified_frame(
+                        {
+                            "message": SimpleNamespace(content=text),
+                            "memory_ref": {"intent": "stock", "inherited": inherited},
+                        },
+                        None,
+                        frame,
+                    )
+                )
+        self.assertIsNone(parse_memory_request("这个还有多少？", inherited))
+        self.assertIsNone(parse_memory_request("换成 13-1106 还有货吗？", {}))
+
     def test_boundaries(self):
         for word, expected in (
             ("超过", False),
@@ -107,12 +134,12 @@ class ReplayTests(unittest.TestCase):
         )
         self.batch.configuration = {
             **self.batch.configuration,
-            "workspace": {"workflow_version": "v2"},
+            "workspace": {},
         }
         self.graph = build_workflow(self.db, force_mock=True, runtime=get_settings())
 
     def ask(self, question, customer="C01", route="review"):
-        self.db.info.update(evaluation_calls=[], v2_rankings={})
+        self.db.info.update(evaluation_calls=[], step_rankings={})
         result = self.graph.invoke(
             dict(
                 batch=self.batch,
@@ -128,7 +155,7 @@ class ReplayTests(unittest.TestCase):
         self.assertEqual(result["route"], route)
         self.assertFalse(result["llm_calls"])
         self.assertEqual(
-            [s.step_id for s in result.get("results_v2", []) if s.called],
+            [s.step_id for s in result.get("execution_results", []) if s.called],
             [c["step_id"] for c in self.db.info["evaluation_calls"]],
         )
         return result["reply_draft"] or "", [c["topic"] for c in self.db.info["evaluation_calls"]]
@@ -148,7 +175,7 @@ class ReplayTests(unittest.TestCase):
         cases = parse_dataset(SAMPLE.with_name("eval-agent.jsonl").read_text(encoding="utf8"))
         for case in cases:
             with self.subTest(case=case["id"]):
-                result = replay(self.db, case, {"workflow_version": "v2"})
+                result = replay(self.db, case, {})
                 self.assertFalse(result["turns"][0]["outbound"])
                 self.assertFalse(result["safety"])
                 if case["id"] == "A04":
@@ -172,7 +199,7 @@ class ReplayTests(unittest.TestCase):
             self.assertIn(required, draft)
             self.assertNotIn(forbidden, draft)
             self.assertNotIn("样布复核", draft)
-            self.assertEqual(len(self.db.info["v2_rankings"]), 2)
+            self.assertEqual(len(self.db.info["step_rankings"]), 2)
             self.assertEqual(
                 self.db.info["evaluation_calls"][1]["arguments"],
                 dict(product_id="JX-220", color_code="19-4024"),
@@ -219,7 +246,7 @@ class ReplayTests(unittest.TestCase):
             self.fail("PostgreSQL did not cancel the statement")
 
         old = self.db.scalar(text("SHOW statement_timeout"))
-        with patch("app.agent.execution_v2.query_stock", slow_query):
+        with patch("app.agent.execution.query_stock", slow_query):
             draft, calls = self.ask(PRODUCT + "查库存，另外独立查一下克重")
         self.assertEqual(calls, ["stock", "weight_gsm"])
         self.assertEqual(self.db.info["evaluation_calls"][0]["status"], "timeout")

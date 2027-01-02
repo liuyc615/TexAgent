@@ -29,7 +29,7 @@ class Action(StrictRequest):
 class Dataset(Action):
     name: str = Field(min_length=1, max_length=80, pattern=r"\S")
     jsonl: str | None = Field(default=None, max_length=500000)
-    builtin: Literal["default", "memory", "quality", "agent", "agent-v2", "planner-paraphrase", "rewrite", "safety"] = "default"
+    builtin: Literal["default", "memory", "quality", "agent", "planner-paraphrase", "rewrite", "safety"] = "default"
 
 
 class Start(Action):
@@ -97,12 +97,12 @@ def save(db, actor, op, body, key, **details):
 def describe(dataset):
     cases = dataset.cases
     return {"id": dataset.id, "name": dataset.name, "digest": dataset.digest,
-            "planner_v2": bool(cases) and all(c.get("schema_version") == 3 for c in cases),
+            "planner": bool(cases) and all(c.get("schema_version") == 3 for c in cases),
             "counts": {"safety": sum("safety" in c.get("tags", []) for c in cases),
                        "memory": sum(len(c["turns"]) > 1 for c in cases),
                        "rag": sum("knowledge" in c["expected"]["required_queries"] for c in cases),
                        "rewrite": sum(bool(c["expected"].get("query_rewrite")) for c in cases),
-                       "agent": sum(bool(c["expected"].get("plan_steps")) for c in cases),
+                       "agent": sum(c.get("schema_version") == 3 or bool(c["expected"].get("plan_steps")) for c in cases),
                        "quality": sum(bool(c["expected"].get("reference_answer")) for c in cases)},
             "created_at": dataset.created_at, "total": len(dataset.cases),
             "splits": {k: sum(c["split"] == k for c in dataset.cases)
