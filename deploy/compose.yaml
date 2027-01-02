@@ -9,7 +9,6 @@ x-backend: &backend
     DB_POOL_SIZE: "3"
     DB_MAX_OVERFLOW: "2"
     DEMO_LOGIN_ENABLED: "false"
-    AI_MODE: mock
     DATABASE_URL: postgresql+psycopg://agent@db:5432/textile_agent
     PGPASSWORD: ${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD in deploy/.env}
     CELERY_BROKER_URL: redis://redis:6379/0

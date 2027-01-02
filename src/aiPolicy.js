@@ -6,7 +6,7 @@ export const labels = {
   context_ttl_minutes: '会话记忆有效期',
   query_rewrite_enabled: '知识查询意图扩展词',
   retrieval_mode: '默认检索模式', knowledge_min_cosine: '向量相似度阈值',
-  rerank_enabled: '本地重排序', reranker_top_n: '候选片段数', reranker_timeout_ms: '重排序超时（毫秒）',
+  rerank_enabled: '本地重排序', reranker_threads: '重排序 CPU 线程数', reranker_top_n: '候选片段数', reranker_timeout_ms: '重排序超时（毫秒）',
   knowledge_top_k: '检索条数', knowledge_min_lexical_score: '关键词覆盖率',
   reply_instructions: '回复提示词', intent_instructions: '意图提示词',
 }
@@ -22,7 +22,7 @@ export function changes(before, after) {
 }
 export function blockers(c) {
   const issues = []
-  if (c.ai_mode !== 'live') issues.push('服务端未开启云端模式')
+  if (c.ai_mode !== 'live') issues.push('尚未启用默认对话模型')
   if (!c.has_api_key) issues.push('未配置 API Key')
   if (!c.pricing_configured) issues.push('缺少输入或输出单价')
   if (!c.message_budget_cny) issues.push('缺少单条预算')

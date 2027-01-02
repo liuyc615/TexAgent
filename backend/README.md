@@ -36,34 +36,23 @@ npm run dev
 - 订单查询限定当前会话的客户范围，且结果需要客服核实。
 - 可选 DeepSeek 回复生成和辅助意图识别，包含 JSON 校验、规则约束、失败回退、脱敏调用记录、token 用量和费用完整性提示。
 
-## DeepSeek 接入
+## 模型配置
 
-示例配置默认 `AI_MODE=mock`，该模式不会发起云端模型请求。本机实际运行模式以 `backend/.env` 和进程环境为准。要启用 live 时配置以下字段并重启后端。密钥仅保存在后端，不提交版本库。
+供应商、基础模型 ID、API 地址、供应商 API 密钥、单价和预算由 AI 配置页的“模型配置”管理，并保存在当前工作区的 PostgreSQL 模型库记录中。API 密钥在写入数据库前用部署密钥 `MODEL_ENCRYPTION_KEY` 加密，接口只返回掩码。`backend/.env` 与 `deploy/.env` 只承担服务启动、数据库连接和加密根密钥等部署配置，不存放供应商 API 密钥、模型选择或模型价格。
 
-```dotenv
-AI_MODE=live
-DEEPSEEK_API_KEY=替换为自己的API_Key
-DEEPSEEK_BASE_URL=https://api.deepseek.com
-DEEPSEEK_MODEL=deepseek-flash
-DEEPSEEK_ENABLE_UNDERSTANDING=false
-DEEPSEEK_TIMEOUT_SECONDS=20
-DEEPSEEK_MAX_TOKENS=800
-DEEPSEEK_INPUT_CNY_PER_MILLION=2
-DEEPSEEK_CACHED_INPUT_CNY_PER_MILLION=0.04
-DEEPSEEK_OUTPUT_CNY_PER_MILLION=8
-DEEPSEEK_MESSAGE_BUDGET_CNY=0.02
-DEEPSEEK_ROLLING_BUDGET_CNY=5
-```
+默认 DeepSeek Flash、默认本地 BGE-small-zh-v1.5 向量模型，以及关闭状态的重排模型由模型库页面提供。保存启用的默认对话模型会将该工作区切换为 Live。停用默认对话模型后回到 Mock 规则。模型连接测试需在页面确认，调用会计入模型档案中的单条和滚动预算。
 
-数据库需在 `backend` 目录执行 `uv run alembic upgrade head` 升级至当前迁移头。配置查询接口为 `GET /api/v1/ai/config`，只返回脱敏状态，不验证真实网络连通性，也不产生模型费用。
+登录管理层，在 AI 配置的“模型配置”编辑 DeepSeek，填写密钥、输入/缓存/输出单价及单条、30 天滚动预算并保存，即可在当前工作区启用 Live。企业百炼地址可直接在模型编辑页输入符合规则的 `*.maas.aliyuncs.com/compatible-mode/v1` 地址。模型配置与凭据按工作区保存在数据库中。
+
+配置查询接口为 `GET /api/v1/ai/config`，只返回脱敏状态，不验证真实网络连通性，也不产生模型费用。
 
 默认只在回复生成节点调用模型，生成草稿及其失败回退都要求客服确认。问候、库存与澄清继续按规则处理，人工或待接管会话跳过模型。客服接管后默认进入 `human_copilot`，AI 只生成内部辅助建议，不自动发送、不查询库存、不创建工单。客服可通过 copilot 接口关闭辅助，切换到 `human`，此时客户消息只记录并等待客服处理。业务批次仍使用 `mode=mock` 和合成数据。模型切换后须提交新消息，旧消息继续复用已有 Run。
 
-DeepSeek Live 必须配置 `DEEPSEEK_MESSAGE_BUDGET_CNY`、`DEEPSEEK_ROLLING_BUDGET_CNY`、人民币输入、缓存输入和输出单价。按 UTF-8 请求体字节数及最大输出 token 数保守预留费用，每条客户消息内的理解调用、生成调用和一次重试共用预算。应用会跨全部批次和用户维护滚动 30 天总额，并在 PostgreSQL 事务锁下原子预留，防止并发请求一起超过上限。每轮先预留单条消息上限，完成后按已知费用回填，未调用模型时退回全部预留；费用未知时保留预留金额。累计预算不足、单价不完整或预算缺失时不会发出请求，草稿回退到规则并进入人工审核。Mock 不需要这项配置。成本接口会额外返回滚动预算状态、已用和剩余额度。
+Live 必须在模型卡片中配置人民币输入、缓存输入、输出单价，以及单条和 30 天滚动预算。按 UTF-8 请求体字节数及最大输出 token 数保守预留费用，每条客户消息内的理解调用、生成调用和一次重试共用预算。应用会跨全部批次和用户维护滚动 30 天总额，并在 PostgreSQL 事务锁下原子预留，防止并发请求一起超过上限。每轮先预留单条消息上限，完成后按已知费用回填，未调用模型时退回全部预留；费用未知时保留预留金额。累计预算不足、单价不完整或预算缺失时不会发出请求，草稿回退到规则并进入人工审核。Mock 不需要这项配置。成本接口会额外返回滚动预算状态、已用和剩余额度。
 
-每轮理解、生成共用 `DEEPSEEK_TIMEOUT_SECONDS` 的剩余请求时间。网络临时错误、部分 5xx、空白或结构无效时，在时限内最多追加一次请求，可能产生额外费用。凭据、余额和限流错误直接转审核。每次尝试独立生成 call_id 并保存阶段、用量、单价和结果，重复用量按 call_id 去重。Trace 保留各次耗时与错误类别。
+每轮理解、生成共用模型配置页设置的单轮超时。网络临时错误、部分 5xx、空白或结构无效时，在时限内最多追加一次请求，可能产生额外费用。凭据、余额和限流错误直接转审核。每次尝试独立生成 call_id 并保存阶段、用量、单价和结果，重复用量按 call_id 去重。Trace 保留各次耗时与错误类别。
 
-费用单价使用 `.env` 或 `.env.example` 中的三个 `DEEPSEEK_*_CNY_PER_MILLION` 字段，单位为元/百万 token。配置固定为官方高峰价 2、0.04、8。缺少单价或 usage 会标记费用不完整。历史美元调用保持原值并从人民币合计排除。离线单元和集成测试使用模拟供应商响应。
+费用单价在模型卡片中配置，单位为元/百万 token。DeepSeek Flash 建议值可按官方高峰美元单价，以 8 元/美元保守折算并向上取整为输入 3、缓存 0.05、输出 10。供应商价格可能调整，更新时应核对官方价格。缺少单价或 usage 会标记费用不完整。历史美元调用保持原值并从人民币合计排除。离线单元和集成测试使用模拟供应商响应。
 
 ## 知识文件导入
 
@@ -75,19 +64,13 @@ DeepSeek Live 必须配置 `DEEPSEEK_MESSAGE_BUDGET_CNY`、`DEEPSEEK_ROLLING_BUD
 
 ## 知识检索与 Top K
 
-在 `backend/.env` 设置 `KNOWLEDGE_TOP_K=8` 并重启后端，可将搜索和 Agent 工作流的默认返回上限调整为 8。未配置时为 5，范围 1～10。存量模板按版本检索，文件知识按切片检索。正文每片最多 384 tokens，无本地分词器时按 384 字符计长。Trace 的查询节点显示实际返回数量、上限、来源位置、片段引用、排序变化和降级原因。
+在 AI 配置页调整默认 Top K，可将搜索和 Agent 工作流的默认返回上限调整为 1～10。存量模板按版本检索，文件知识按切片检索。正文每片最多 384 tokens，无本地分词器时按 384 字符计长。Trace 的查询节点显示实际返回数量、上限、来源位置、片段引用、排序变化和降级原因。
 
 `POST /api/v1/batches/{batch_id}/knowledge/search` 使用当前批次可访问的入站消息 ID。请求中传入整数 `top_k` 只覆盖本次检索，传入空值或越界值返回 422。检索限定已发布、在有效期内且符合可见范围的资料。未指定型号只检索通用资料，传入型号后同时检索该型号的资料。内部资料需额外权限，Agent 对客回复只读取公开资料。
 
 ## 本地 BGE 混合检索与重排
 
-默认 `.env.example` 配置是 `EMBEDDING_MODE=mock`，这会使用关键词检索。要启用 BAAI/bge-small-zh-v1.5，先将模型权重放在本地目录，不从应用运行时下载，然后设置：
-
-```dotenv
-EMBEDDING_MODE=local
-EMBEDDING_MODEL=BAAI/bge-small-zh-v1.5
-EMBEDDING_MODEL_PATH=backend/models/bge-small-zh-v1.5
-```
+默认工作区使用关键词检索。要启用内置 BAAI/bge-small-zh-v1.5，在 AI 配置页的模型配置中启用向量模型，服务端只从已安装的模型目录加载。
 
 安装可选依赖并对批次已发布知识建立向量：
 
@@ -98,19 +81,13 @@ uv run python -m app.services.knowledge_index --batch-id <批次UUID>
 
 向量维度固定为 512。启用后，词项与向量各取最多 20 条，通过 RRF 融合去重。批次未完整建索引、模型名不匹配或编码失败时，服务保留词项结果，标记降级并交人工审核。索引命令遇到模型错误会直接报错。
 
-可在本地准备 `BAAI/bge-reranker-base` 权重，再启用交叉编码器。以下相对路径均以项目根目录为基准，例如权重位于 `backend/models` 时应填写 `backend/models/bge-reranker-base`。
+生产 API 镜像可使用 `local-onnx-embeddings` 依赖组，把默认 BGE-small ONNX 权重和 tokenizer 必要文件构建进镜像，运行时只走 CPU ONNX Runtime，不需要 PyTorch，也不在启动时下载模型。Docker 构建只复制 ONNX 权重和 tokenizer 文件，不复制重复的 safetensors 权重。重排默认关闭，需要显式提供重排服务和模型后再启用。
 
-```dotenv
-RERANKER_MODE=local
-RERANKER_MODEL_PATH=backend/models/bge-reranker-base
-RERANKER_TOP_N=20
-RERANKER_THREADS=3
-RERANKER_TIMEOUT_MS=3000
-```
+可在本地准备 `BAAI/bge-reranker-base` 权重，再启用交叉编码器。以下相对路径均以项目根目录为基准，例如权重位于 `backend/models` 时应填写 `backend/models/bge-reranker-base`。
 
 本地 ONNX 重排由 `RERANKER_THREADS` 控制单次推理使用的 CPU 线程数（1～32，默认 3）。修改后重启执行推理的进程。可在同一批候选上对照 3 和 6 线程，观察 P50、P95 和 Top 5 顺序。多进程部署需为其他服务预留 CPU。
 
-默认 `RERANKER_MODE=off`。重排只在混合召回且至少有两条候选时生效。候选上限至少为 10，最终 Top K 始终在排序后截取。超时、模型不可用或打分异常时恢复 RRF 顺序并交人工审核。3000 毫秒为初始预算，包含首次加载和排队时间，需结合部署机器实测调整。
+默认重排关闭。重排只在混合召回且至少有两条候选时生效。候选上限至少为 10，最终 Top K 始终在排序后截取。超时、模型不可用或打分异常时恢复 RRF 顺序并交人工审核。工作区页面可设置 CPU 线程数、候选上限和超时。
 
 ## 阶段边界
 
@@ -183,7 +160,7 @@ workflow-4 的 Agent 评分检查末轮，重复样本逐次统计。工具选�
 
 ## 命令行评测执行
 
-在启用快捷演示的本机开发实例上，确认 `AI_MODE=mock`，再运行合成评测集。执行器通过演示客服身份为每个用例创建独立评测批次。
+在启用快捷演示的本机开发实例上，使用 Mock 专用评测工作区运行合成评测集。执行器通过演示客服身份为每个用例创建独立评测批次。
 
 ```powershell
 uv run python -m app.services.eval_runner --eval-file ..\samples\eval.jsonl --output ..\samples\eval-report.json

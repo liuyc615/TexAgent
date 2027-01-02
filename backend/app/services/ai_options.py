@@ -10,11 +10,13 @@ from app.schemas import AIOptions
 INSTRUCTIONS = ("reply_instructions", "intent_instructions")
 MODEL_FIELDS = {
     "understanding_enabled": "deepseek_enable_understanding",
+    "knowledge_min_lexical_score": "knowledge_min_lexical_score",
     "temperature": "deepseek_temperature",
     "max_tokens": "deepseek_max_tokens",
     "timeout_seconds": "deepseek_timeout_seconds",
     "knowledge_top_k": "knowledge_top_k",
     "knowledge_min_cosine": "knowledge_min_cosine",
+    "reranker_threads": "reranker_threads",
     "reranker_top_n": "reranker_top_n",
     "reranker_timeout_ms": "reranker_timeout_ms",
 }
@@ -42,7 +44,6 @@ def effective_options(batch, settings: Settings) -> dict:
         "rerank_enabled": settings.reranker_mode == "local" and settings.embedding_mode == "local",
         **defaults, "generation_enabled": True, "retry_enabled": True,
         "query_rewrite_enabled": True,
-        "knowledge_min_lexical_score": settings.knowledge_min_lexical_score,
         "reply_instructions": "", "intent_instructions": "",
         **{key: val for key, val in batch.policy.items() if key in AIOptions.model_fields},
         **(batch.configuration or {}).get("ai_instructions", {}),

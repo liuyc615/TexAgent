@@ -59,9 +59,11 @@ def resolve(db, workspace, exp):
     live = exp.mode == "live"
     if live:
         profile = profiles.get(exp.model_id)
-        if not profile or profile["kind"] != "chat" or not profile["enabled"] or s.ai_mode != "live":
-            reject("请选择已启用的对话模型，服务端需开启 live 模式")
+        if not profile or profile["kind"] != "chat" or not profile["enabled"]:
+            reject("请选择已启用的对话模型")
         s = apply_profile(s, profile)
+        if s.ai_mode != "live":
+            reject("请选择已启用且配置完整的真实模型")
         if not s.deepseek_api_key.get_secret_value().strip() or not s.deepseek_message_budget_cny or not s.deepseek_rolling_budget_cny:
             reject("请先配置模型凭据、单轮预算和滚动预算")
         prices = (s.deepseek_input_cny_per_million, s.deepseek_cached_input_cny_per_million, s.deepseek_output_cny_per_million)
@@ -70,7 +72,7 @@ def resolve(db, workspace, exp):
     elif exp.judge or exp.reply_prompt or exp.intent_prompt or exp.model_id:
         reject("Mock 不执行提示词或模型裁判")
     if exp.retrieval != "keyword":
-        saved = next((p for p in (library.profiles.values() if library else [])
+        saved = next((p for p in profiles.values()
                       if p["kind"] == "embedding" and p.get("default") and p.get("enabled")), None)
         if saved:
             if saved.get("provider") != "local":
@@ -78,6 +80,11 @@ def resolve(db, workspace, exp):
             s = apply_profile(s, saved)
         if s.embedding_mode != "local" or s.embedding_endpoint:
             reject("需要配置本地 512 维向量模型")
+    if exp.rerank:
+        rank = next((p for p in profiles.values() if p["kind"] == "reranker"
+                     and p.get("default") and p.get("enabled")), None)
+        if rank:
+            s = apply_profile(s, rank)
     if exp.rerank and (exp.retrieval != "hybrid" or not knowledge_reranker.configured(s)):
         reject("重排序需要混合检索及已启用的本地重排模型")
     return s.model_copy(update={"ai_mode": exp.mode, "embedding_endpoint": "",

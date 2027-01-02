@@ -40,28 +40,44 @@ def reject(message, status=422):
 
 def endpoints(s, provider):
     if provider == "deepseek":
-        return [s.deepseek_base_url]
-    urls = [v.strip().rstrip("/") for v in s.model_endpoints.split(",")]
+        return ["https://api.deepseek.com"]
     if provider == "bailian":
-        # Workspace-specific domains must be explicitly authorized by the server.
-        allowed = [v for v in urls if urlsplit(v).scheme == "https"
-                   and not urlsplit(v).username and not urlsplit(v).query
-                   and not urlsplit(v).fragment and not urlsplit(v).port
-                   and (urlsplit(v).hostname or "").endswith(".maas.aliyuncs.com")
-                   and urlsplit(v).path == "/compatible-mode/v1"]
-        return list(dict.fromkeys(["https://dashscope.aliyuncs.com/compatible-mode/v1", *allowed]))
+        return ["https://dashscope.aliyuncs.com/compatible-mode/v1"]
     if provider == "ollama":
-        return [v for v in urls if urlsplit(v).scheme in ("http", "https") and not urlsplit(v).username
-                and not urlsplit(v).query and not urlsplit(v).fragment
-                and urlsplit(v).hostname in ("localhost", "127.0.0.1", "::1")]
-    return [v for v in urls if v.startswith("https://") and not urlsplit(v).username
-            and not urlsplit(v).query and not urlsplit(v).fragment]
+        return ["http://127.0.0.1:11434/v1"]
+    if provider == "openai":
+        return ["https://api.openai.com/v1"]
+    return []
+
+
+def endpoint_allowed(provider, value):
+    try:
+        parts = urlsplit(value)
+        host = (parts.hostname or "").lower()
+        parts.port
+    except ValueError:
+        return False
+    if parts.username or parts.password or parts.query or parts.fragment:
+        return False
+    if provider == "deepseek":
+        return parts.scheme == "https" and host == "api.deepseek.com" and parts.path in ("", "/") and parts.port is None
+    if provider == "bailian":
+        return (parts.scheme == "https" and parts.port is None and parts.path == "/compatible-mode/v1"
+                and (host == "dashscope.aliyuncs.com" or host.endswith(".maas.aliyuncs.com")))
+    if provider == "openai":
+        return parts.scheme == "https" and host == "api.openai.com" and parts.path == "/v1" and parts.port is None
+    if provider == "ollama":
+        return parts.scheme in ("http", "https") and host in ("localhost", "127.0.0.1", "::1")
+    return False
 
 
 def folders(kind):
     return sorted(p.name for p in ROOT.iterdir() if p.is_dir() and p.resolve().parent == ROOT.resolve()
-                  and (((p / "config.json").is_file() and any(p.glob("*.safetensors"))
-                        and (p / "modules.json").exists() == (kind == "embedding"))
+                  and (((p / "config.json").is_file()
+                        and ((any(p.glob("*.safetensors"))
+                              and (p / "modules.json").exists() == (kind == "embedding"))
+                             or (kind == "embedding" and (p / "model.onnx").is_file()
+                                 and (p / "vocab.txt").is_file())))
                        or (kind == "reranker" and (p / "model_int8.onnx").is_file()))) if ROOT.exists() else []
 
 
@@ -69,22 +85,32 @@ def inherited(s):
     def item(kind, name, model, enabled, **extra):
         return dict(kind=kind, name=name, model=model, enabled=enabled, default=True, **extra)
 
-    return {
-        "chat": item("chat", "DeepSeek", s.deepseek_model, s.ai_mode == "live", provider="deepseek",
-                     endpoint=s.deepseek_base_url, inherit_key=True,
-                     **{k: str(getattr(s, v)) if getattr(s, v) is not None else None for k, v in PRICES.items()}),
-        "embedding": item("embedding", s.embedding_model.split("/")[-1],
-                          Path(s.embedding_model_path or s.embedding_model).name, s.embedding_mode == "local", provider="local"),
-        "reranker": item("reranker", "本地重排序", Path(s.reranker_model_path or "未部署").name,
-                         s.reranker_mode == "local", provider="local"),
+    result = {
+        "chat": item("chat", "DeepSeek", "deepseek-flash", False, provider="deepseek",
+                      endpoint="https://api.deepseek.com", inherit_key=False,
+                      cached_price=None, input_price=None, output_price=None,
+                      message_budget=None, rolling_budget=None),
     }
+    embedding_models = folders("embedding")
+    if "bge-small-zh-v1.5" in embedding_models:
+        result["embedding"] = item(
+            "embedding", "bge-small-zh-v1.5", "bge-small-zh-v1.5", True,
+            provider="local", embedding_id="BAAI/bge-small-zh-v1.5",
+        )
+    reranker_models = folders("reranker")
+    if reranker_models:
+        result["reranker"] = dict(
+            kind="reranker", name="本地重排序", model=reranker_models[0],
+            enabled=False, default=False, provider="local",
+        )
+    return result
 
 
 def catalog(s, saved):
     items = inherited(s)
     for key, value in saved.items():
         items[key] = {**items.get(key, {}), **value}
-    return items
+    return {k: p for k, p in items.items() if "provider" in p}
 
 
 def cipher(s):
@@ -102,11 +128,13 @@ def normalize(s, form, old):
         if form.kind == "chat" or form.model not in folders(form.kind):
             reject("请选择服务器 models 目录中已安装的模型")
         p["endpoint"] = ""
+        if form.kind == "embedding" and form.model == "bge-small-zh-v1.5":
+            p["embedding_id"] = "BAAI/bge-small-zh-v1.5"
     else:
         if form.kind != "chat" and not (form.provider in ("ollama", "openai") and form.kind == "embedding"):
             reject("供应商不支持此类型")
-        if form.endpoint not in endpoints(s, form.provider):
-            reject("请使用服务端允许的 API 地址")
+        if not endpoint_allowed(form.provider, form.endpoint):
+            reject("API 地址不在供应商允许范围内")
         if form.provider == "ollama":
             p.update(input_price="0", output_price="0")
         elif secret := form.key.get_secret_value().strip():
@@ -114,16 +142,17 @@ def normalize(s, form, old):
                 reject("密钥格式不正确")
             p["encrypted"] = cipher(s).encrypt(secret.encode()).decode()
             p["inherit_key"] = False
-        elif old and old["endpoint"] == form.endpoint and (old.get("encrypted") or old.get("inherit_key")):
-            p.update({k: old[k] for k in ("encrypted", "inherit_key") if k in old})
+        elif old and old.get("endpoint") == form.endpoint and old.get("encrypted"):
+            p["encrypted"] = old["encrypted"]
+            p["inherit_key"] = False
         else:
             reject("新增模型或更换地址时需要填写密钥")
     return p
 
 
 def profile_secret(s, p):
-    if p.get("inherit_key"):
-        return s.deepseek_api_key
+    if not p.get("encrypted"):
+        reject("请先在模型配置页填写密钥", 409)
     try:
         return SecretStr(cipher(s).decrypt(p["encrypted"].encode()).decode())
     except InvalidToken:
@@ -131,7 +160,7 @@ def profile_secret(s, p):
 
 
 def masked_key(s, p):
-    if not (p.get("inherit_key") or p.get("encrypted")):
+    if not p.get("encrypted"):
         return None
     try:
         value = profile_secret(s, p).get_secret_value().strip()
@@ -153,9 +182,9 @@ def apply_profile(s, p):
         if kind == "reranker":
             return s.model_copy(update=dict(reranker_mode="local", reranker_model_path=path))
         return s.model_copy(update=dict(embedding_mode="local", embedding_model_path=path,
-                                        embedding_model=p["model"], embedding_endpoint=""))
-    if p["endpoint"] not in endpoints(s, p["provider"]):
-        reject("模型地址已不在允许列表中", 409)
+                                        embedding_model=p.get("embedding_id", p["model"]), embedding_endpoint=""))
+    if not endpoint_allowed(p["provider"], p["endpoint"]):
+        reject("模型地址不在供应商允许范围内", 409)
     if p["provider"] == "ollama":
         key = SecretStr("ollama")
     else:
@@ -163,23 +192,35 @@ def apply_profile(s, p):
     prices = {}
     for field, attr in PRICES.items():
         value = Decimal(p[field]) if p.get(field) is not None else None
-        ceiling = getattr(s, attr)
-        if field.endswith("budget") and ceiling is not None and value is not None:
-            value = min(value, ceiling)
         prices[attr] = value
     if kind == "embedding":
         cloud = p["provider"] == "openai"
-        if cloud and (s.ai_mode != "live" or not all(prices[v] for v in
-                ("deepseek_input_cny_per_million", "deepseek_message_budget_cny", "deepseek_rolling_budget_cny"))):
-            reject("云端向量需要 live 模式、正数单价及两项预算", 409)
+        if cloud and (
+            not key.get_secret_value().strip()
+            or not all(prices[v] for v in (
+                "deepseek_input_cny_per_million", "deepseek_message_budget_cny",
+                "deepseek_rolling_budget_cny",
+            ))
+        ):
+            reject("云端向量需要模型密钥、正数单价及两项预算", 409)
         suffix = "@" + sha256(p["endpoint"].encode()).hexdigest()[:12] if cloud or p["endpoint"] != "http://127.0.0.1:11434/v1" else ""
         return s.model_copy(update=dict(embedding_mode="local", embedding_endpoint=p["endpoint"],
-            embedding_request_model=p["model"], embedding_model=p["provider"] + "/" + p["model"] + suffix, embedding_key=key if cloud else SecretStr(""),
+            embedding_request_model=p["model"], embedding_model=p.get("embedding_id", p["provider"] + "/" + p["model"] + suffix), embedding_key=key if cloud else SecretStr(""),
             embedding_price=prices["deepseek_input_cny_per_million"],
             embedding_limit=prices["deepseek_message_budget_cny"], embedding_rolling=prices["deepseek_rolling_budget_cny"]))
     if prices["deepseek_cached_input_cny_per_million"] is None:
         prices["deepseek_cached_input_cny_per_million"] = prices["deepseek_input_cny_per_million"]
-    return s.model_copy(update=dict(chat_provider=p["provider"], deepseek_model=p["model"],
+    if not key.get_secret_value().strip():
+        reject("请先在模型配置页录入模型密钥", 409)
+    if any(prices[name] is None for name in (
+        "deepseek_input_cny_per_million", "deepseek_cached_input_cny_per_million",
+        "deepseek_output_cny_per_million", "deepseek_message_budget_cny",
+        "deepseek_rolling_budget_cny",
+    )):
+        reject("请先在模型配置页填写价格和两项预算", 409)
+    if p["provider"] != "ollama" and (not prices["deepseek_input_cny_per_million"] or not prices["deepseek_output_cny_per_million"]):
+        reject("请填写正数输入和输出单价", 409)
+    return s.model_copy(update=dict(ai_mode="live", chat_provider=p["provider"], deepseek_model=p["model"],
         deepseek_base_url=p["endpoint"], deepseek_api_key=key, **prices))
 
 
@@ -187,17 +228,11 @@ def resolve_models(db, batch_id, s):
     if not isinstance(db, Session) or not batch_id:
         return s
     row = db.get(ModelLibrary, batch_id)
-    if row:
-        for p in sorted(row.profiles.values(), key=lambda item: item.get("kind") == "chat"):
-            if p.get("default") and p.get("enabled") and "provider" in p:
-                try:
-                    s = apply_profile(s, p)
-                except HTTPException:
-                    # A missing file or revoked endpoint must not prevent a manager from repairing it.
-                    # Never silently use a different provider.
-                    disabled = {"chat": dict(deepseek_api_key=SecretStr(""), deepseek_model=p["model"],
-                                             chat_provider=p["provider"]),
-                                "embedding": dict(embedding_mode="mock"),
-                                "reranker": dict(reranker_mode="off")}
-                    s = s.model_copy(update=disabled[p["kind"]])
+    profiles = catalog(s, row.profiles if row else {})
+    for p in sorted(profiles.values(), key=lambda item: item.get("kind") == "chat"):
+        if p.get("default") and p.get("enabled") and "provider" in p:
+            try:
+                s = apply_profile(s, p)
+            except HTTPException:
+                continue
     return s

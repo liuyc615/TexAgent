@@ -25,6 +25,12 @@ def local_encoder(directory=None) -> Any | None:
     if not model_path.is_dir():
         logger.warning("local embedding model path does not exist, keyword fallback enabled", extra={"model_path": str(model_path)})
         return None
+    if (model_path / "model.onnx").is_file():
+        try:
+            return _OnnxEncoder(model_path)
+        except Exception:
+            logger.exception("local ONNX embedding model could not be loaded")
+            return None
     try:
         from sentence_transformers import SentenceTransformer
     except ImportError:
@@ -41,6 +47,40 @@ def local_encoder(directory=None) -> Any | None:
         return None
 
 
+class _OnnxEncoder:
+    """CPU-only CLS encoder for BGE models exported from SentenceTransformers."""
+
+    def __init__(self, directory: Path):
+        import onnxruntime as ort
+        from transformers import BertTokenizer
+
+        self.tokenizer = BertTokenizer.from_pretrained(str(directory), local_files_only=True)
+        options = ort.SessionOptions()
+        options.intra_op_num_threads = 1
+        options.inter_op_num_threads = 1
+        options.execution_mode = ort.ExecutionMode.ORT_SEQUENTIAL
+        self.session = ort.InferenceSession(
+            str(directory / "model.onnx"), options, providers=["CPUExecutionProvider"]
+        )
+
+    def encode(self, texts: list[str], **kwargs) -> list[list[float]]:
+        import numpy as np
+
+        encoded = self.tokenizer(
+            texts, padding=True, truncation=True, max_length=512, return_tensors="np"
+        )
+        feed = {
+            item.name: np.asarray(encoded[item.name], dtype=np.int64)
+            for item in self.session.get_inputs()
+        }
+        hidden = self.session.run(None, feed)[0]
+        vectors = hidden[:, 0, :]
+        norms = np.linalg.norm(vectors, axis=1, keepdims=True)
+        if not np.isfinite(vectors).all() or not np.all(norms > 0):
+            raise ValueError("Invalid ONNX embedding output")
+        return (vectors / norms).astype(np.float32).tolist()
+
+
 def encode_texts(texts: list[str], settings=None) -> list[list[float]] | None:
     if settings and settings.embedding_mode != "local":
         return None
@@ -54,8 +94,6 @@ def encode_texts(texts: list[str], settings=None) -> list[list[float]] | None:
                     body = {"model": settings.embedding_request_model, "input": part}
                     headers = {}
                     if key:
-                        if settings.ai_mode != "live":
-                            return None
                         # Reserve per request before sending any text to a paid endpoint.
                         run = "EMB-" + uuid4().hex
                         upper = sum(len(t.encode()) + 16 for t in part) * settings.embedding_price / Decimal(1_000_000)

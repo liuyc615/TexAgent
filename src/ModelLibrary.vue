@@ -66,6 +66,7 @@ async function act(action,p) {
   }
   if (action==='test' && (cloud(p) || p.kind==='chat')) prompt = '将使用固定问候测试连接，费用计入全局预算。继续？'
   if (action==='default') prompt = '将「'+p.name+'」设为默认'+types[p.kind]+'？' + warning(p)
+  if (action==='toggle' && p.default && p.enabled) prompt = '确认停用默认模型？' + ({chat:'新消息将使用 Mock 规则。',embedding:'向量检索将不可用，请同步切换到全文检索。',reranker:'新请求将跳过重排序。'})[p.kind]
   if (action==='delete') prompt = '删除模型「'+p.name+'」？此操作无法撤销。'
   if (prompt && !window.confirm(prompt)) return
   payload.confirm = !!prompt
@@ -148,7 +149,7 @@ defineExpose({switchModel})
             <button type="button" @click="act('test',p)">测试连接</button>
             <button type="button" v-if="!p.default && p.enabled" @click="act('default',p)">设为默认</button>
             <button type="button" @click="open(p,true)">复制配置</button>
-            <button type="button" v-if="!p.default" @click="act('toggle',p)">{{ p.enabled?'停用':'启用' }}</button>
+            <button type="button" v-if="!p.default || p.enabled" @click="act('toggle',p)">{{ p.enabled?'停用':'启用' }}</button>
             <button type="button" v-if="!p.default && !p.builtin" class="danger" @click="act('delete',p)">删除</button>
           </div>
         </header>
@@ -186,8 +187,8 @@ defineExpose({switchModel})
         <label v-if="fields.provider==='local'">模型目录（backend/models）<select required v-model="fields.model"><option value="">选择已安装的目录</option><option v-for="f in data.folders[fields.kind]" :key="f">{{ f }}</option></select></label>
         <template v-else>
           <label>基础模型<input v-model.trim="fields.model" required maxlength="100" placeholder="服务端模型 ID"></label>
-          <label>API 地址<select v-model="fields.endpoint" required @change="fields.key='';replacingKey=false"><option v-for="u in data.endpoints[fields.provider]" :key="u">{{ u }}</option></select></label>
-          <small v-if="fields.provider==='bailian'">默认地址对应北京地域，API Key 必须与地址地域一致。业务空间专属地址需先由服务端加入允许列表。模型 ID 请以百炼控制台已开通的型号为准，当前使用非思考模式。</small>
+          <label>API 地址<input v-model.trim="fields.endpoint" required list="model-endpoints" @change="fields.key='';replacingKey=false"><datalist id="model-endpoints"><option v-for="u in data.endpoints[fields.provider]" :key="u" :value="u"></option></datalist></label>
+          <small v-if="fields.provider==='bailian'">默认地址对应北京地域，API Key 必须与地址地域一致。可直接填写百炼业务空间专属域名。模型 ID 请以百炼控制台已开通的型号为准，当前使用非思考模式。</small>
           <div v-if="storedKey && !replacingKey" class="key-preview">
             <span>API Key</span><code>{{ storedKey }}</code>
             <button type="button" class="text-button" @click="replacingKey=true">更换密钥</button>
@@ -202,7 +203,7 @@ defineExpose({switchModel})
         <details v-if="fields.kind==='chat' || cloud(fields)" :open="!!edit?.default && !!issues.length">
           <summary>高级设置 · 计价与预算</summary>
           <div class="row"><label v-for="(label,k) in prices" :key="k" v-show="k.includes('budget') || (cloud(fields) && (fields.kind==='chat' || k==='input_price'))">{{ fields.kind==='embedding' && k==='message_budget'?'单次请求预算（元）':label }}<input type="number" :min="k.includes('budget')?0.00000001:0" step="any" v-model="fields[k]"></label></div>
-          <small>测试和调用前需配齐预算，实际额度受服务端上限约束。</small>
+          <small>测试和调用前需配齐预算，30 天滚动用量在各工作区间累计。</small>
           <small v-if="edit?.default">30 天剩余 {{ amount(config.rolling_budget_remaining_cny) }}</small>
         </details>
         <p class="danger" role="alert" v-if="formError">{{ formError }}</p>

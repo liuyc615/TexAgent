@@ -89,7 +89,7 @@ def change(body: Change, actor: Actor = Depends(require("config:write")), db: Se
     count = None
     if body.action == "test":
         start = monotonic()
-        runtime = apply_profile(s, old) if "provider" in saved.get(key, {}) else s
+        runtime = apply_profile(s, old)
         if old["provider"] == "openai" and not body.confirm:
             reject("请确认测试费用")
         if old["kind"] == "chat":
@@ -125,15 +125,15 @@ def change(body: Change, actor: Actor = Depends(require("config:write")), db: Se
                         created_at=datetime.now(SHANGHAI).isoformat())
         if old:
             metadata = {k: old[k] for k in metadata if k in old}
-        if old and old["default"] and old["kind"] != "chat":
+        if old and old["default"]:
+            if old["kind"] == "chat":
+                apply_profile(s, data)
             metadata["enabled"] = True
         saved[key] = {**metadata, **data}
     elif body.action == "default":
         if not body.confirm or not old["enabled"] or old["default"]:
             reject("请选择已启用的其他模型并确认")
-        runtime = s if "provider" not in saved[key] else apply_profile(s, old)
-        if "provider" not in saved[key] and not inherited(s)[key]["enabled"]:
-            reject("服务端未启用此预置模型，需先编辑配置或添加其他模型")
+        runtime = apply_profile(s, old)
         if old["kind"] == "embedding":
             count = rebuild(db, bid, runtime)
         elif old["kind"] == "reranker":
@@ -144,7 +144,11 @@ def change(body: Change, actor: Actor = Depends(require("config:write")), db: Se
             reject("请先配置密钥、价格和两项预算")
         for k, p in items.items():
             if p["kind"] == old["kind"]:
-                saved[k] = {**saved.get(k, {}), "default": k == key}
+                saved[k] = {**p, "default": k == key}
+    elif body.action == "toggle" and old["default"] and old["enabled"]:
+        if not body.confirm:
+            reject("请确认停用默认模型", 409)
+        saved[key] = {**saved.get(key, {}), "enabled": False, "default": False}
     elif old["default"]:
         reject("请先切换默认模型", 409)
     elif body.action == "delete":
@@ -152,7 +156,9 @@ def change(body: Change, actor: Actor = Depends(require("config:write")), db: Se
             reject("服务端预置模型仅可停用")
         del saved[key]
     else:
-        saved[key] = {**saved.get(key, {}), "enabled": not old["enabled"]}
+        if not old["enabled"] and old["kind"] == "chat":
+            apply_profile(s, old)
+        saved[key] = {**old, "enabled": not old["enabled"]}
     if not row:
         row = ModelLibrary(batch_id=bid)
         db.add(row)

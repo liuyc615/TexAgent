@@ -27,6 +27,7 @@ class AIOptions(StrictRequest):
     retrieval_mode: Literal["keyword", "vector", "hybrid"] | None = None
     knowledge_min_cosine: float | None = Field(default=None, ge=-1, le=1, allow_inf_nan=False)
     rerank_enabled: bool | None = Field(default=None, strict=True)
+    reranker_threads: int | None = Field(default=None, ge=1, le=32, strict=True)
     reranker_top_n: int | None = Field(default=None, ge=10, le=40, strict=True)
     reranker_timeout_ms: int | None = Field(default=None, ge=100, le=30000, strict=True)
     knowledge_top_k: int | None = Field(default=None, ge=1, le=10)

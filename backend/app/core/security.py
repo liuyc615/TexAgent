@@ -46,7 +46,6 @@ def recruiter_demo_enabled(request: Request) -> bool:
     return (
         settings.recruiter_demo_enabled
         and settings.app_env == "production"
-        and settings.ai_mode == "mock"
         and request.url.scheme == "https"
     )
 

@@ -71,18 +71,21 @@ class AuthTests(unittest.TestCase):
             self.assertEqual(send("default", 2, key, confirm=True).status_code, 422)
             self.assertEqual(send("toggle", 2, key).status_code, 200)
             self.assertEqual(send("default", 3, key, confirm=True).status_code, 200)
-            runtime = resolve_models(self.db, self.batch.id, cfg)
+            with patch.dict(os.environ, {"AI_MODE": "mock", "DEEPSEEK_API_KEY": "ignored-by-settings"}):
+                runtime = resolve_models(self.db, self.batch.id, cfg)
             self.assertEqual(runtime.deepseek_api_key.get_secret_value(), secret)
             self.assertEqual(runtime.deepseek_model, "demo")
-            self.assertEqual(runtime.ai_mode, "mock")
+            self.assertEqual(runtime.ai_mode, "live")
             self.assertEqual(send("delete", 4, key).status_code, 409)
             self.assertEqual(send("toggle", 4, key).status_code, 409)
+            self.assertEqual(send("toggle", 4, key, confirm=True).status_code, 200)
+            self.assertEqual(resolve_models(self.db, self.batch.id, cfg).ai_mode, "mock")
             vector = dict(provider="ollama", kind="embedding", name="vector", model="demo",
                           endpoint="http://127.0.0.1:11434/v1")
-            vid = send("save", 4, profile=vector).json()["id"]
+            vid = send("save", 5, profile=vector).json()["id"]
             with patch("app.api.models.encode_texts", return_value=None):
-                self.assertEqual(send("default", 5, vid, confirm=True).status_code, 409)
-            self.assertEqual(send("delete", 5, vid).status_code, 200)
+                self.assertEqual(send("default", 6, vid, confirm=True).status_code, 409)
+            self.assertEqual(send("delete", 6, vid).status_code, 200)
 
     def test_switch_vector_reindexes_published_knowledge(self):
         from app.db.models import KnowledgeDocument, KnowledgeVersion

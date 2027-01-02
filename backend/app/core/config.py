@@ -9,6 +9,24 @@ from pydantic_settings import BaseSettings, SettingsConfigDict
 class Settings(BaseSettings):
     model_config = SettingsConfigDict(env_file=".env", env_file_encoding="utf-8", extra="ignore")
 
+    @classmethod
+    def settings_customise_sources(cls, settings_cls, init_settings, env_settings,
+                                   dotenv_settings, file_secret_settings):
+        def infrastructure(source):
+            def read():
+                return {key: value for key, value in source().items()
+                        if not cls.is_model_field(key)}
+            return read
+        return (init_settings, infrastructure(env_settings),
+                infrastructure(dotenv_settings), infrastructure(file_secret_settings))
+
+    @staticmethod
+    def is_model_field(name):
+        name = name.lower()
+        return (name in {"ai_mode", "chat_provider", "model_endpoints", "retrieval_mode"}
+                or name.startswith(("deepseek_", "embedding_", "reranker_", "knowledge_min_"))
+                or name == "knowledge_top_k")
+
     app_env: str = "development"
     eval_embedded: bool = True
     db_pool_size: int = Field(default=5, ge=1)
@@ -21,7 +39,6 @@ class Settings(BaseSettings):
     log_level: str = "INFO"
     ai_mode: str = Field(default="mock", pattern="^(mock|live)$")
     model_encryption_key: SecretStr = SecretStr("")
-    model_endpoints: str = "https://api.openai.com/v1,http://127.0.0.1:11434/v1"
     chat_provider: str = "deepseek"
     embedding_endpoint: str = ""
     embedding_request_model: str = ""
@@ -54,7 +71,7 @@ class Settings(BaseSettings):
 
     @field_validator(
         "deepseek_input_cny_per_million", "deepseek_cached_input_cny_per_million",
-        "deepseek_output_cny_per_million", mode="before",
+        "deepseek_output_cny_per_million", "deepseek_message_budget_cny", "deepseek_rolling_budget_cny", mode="before",
     )
     @classmethod
     def empty_price_is_unconfigured(cls, value: object) -> object:

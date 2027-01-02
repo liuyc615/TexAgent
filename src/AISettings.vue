@@ -244,6 +244,7 @@ function describe(key, value) {
           <p v-if="rankMessage" role="status">{{ rankMessage }}</p>
           <div class="ai-grid" v-show="draft.retrieval_mode === 'hybrid'">
             <label>融合候选片段数<input type="number" min="10" max="40" required v-model.number="draft.reranker_top_n"><small>10–40，候选越多，处理时间越长</small></label>
+            <label>重排序 CPU 线程数<input type="number" min="1" max="32" required v-model.number="draft.reranker_threads"><small>1–32，默认 3</small></label>
             <label>重排序超时（毫秒）<input type="number" min="100" max="30000" required v-model.number="draft.reranker_timeout_ms"><small>100–30000，超时保留融合排序</small></label>
           </div>
           <p>重排序仅在混合检索至少召回两个候选片段时执行。规则调试只使用关键词检索。</p>

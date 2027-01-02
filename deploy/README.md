@@ -14,6 +14,8 @@ docker compose exec api python -m app.services.accounts
 2. 第二条构建镜像，自动迁移数据库并等待服务就绪。
 3. 最后一条交互创建首个管理员，密码至少 12 位。已有管理员时跳过。
 
+API 镜像内置 BGE-small-zh-v1.5 的 ONNX 向量模型和 tokenizer 必要文件。构建时会实际生成 512 维向量，并检查镜像未安装 PyTorch。模型不需要启动时联网下载，也不需要额外挂载。重排模型默认关闭，镜像不包含重排权重。
+
 打开 [本机工作台](https://127.0.0.1:8443/)，用刚创建的账户登录。默认使用本机自签名证书，浏览器会提示证书不受信任。当前工作区含合成数据，模型默认 Mock，快捷登录已关闭。
 
 > 当前版本从源码构建。预构建镜像安装包、`texagentctl` 和浏览器首次初始化仍在规划中。
@@ -82,7 +84,7 @@ docker compose exec -T db rm /tmp/texagent.dump
 
 - 默认只开放本机 8443。端口冲突时修改 `.env` 的 `HTTPS_PORT` 并执行 `docker compose up -d --wait`。内网开放前为 web 挂载匹配域名的可信证书目录到 `/etc/texagent/tls`，其中包含 `fullchain.pem` 和 `privkey.pem`，再调整 `BIND_ADDRESS`。
 - 网段冲突时一起调整 `PROXY_SUBNET`、`PROXY_IP` 和 `API_IP_RANGE`。例如使用 `172.29.230.0/28`、`172.29.230.2`、`172.29.230.8/29`。代理地址和动态分配范围均在子网内，代理地址应在动态范围之外。确保可用地址足够，API 只信任 Nginx 的地址。
-- 首次构建需要 Docker Hub、PyPI、npm 和 Alpine 软件源。当前后端镜像未打包可选本地模型。API、Worker 和迁移共用一个镜像。
+- 首次构建需要 Docker Hub、PyPI、npm 和 Alpine 软件源。API、Worker 和迁移共用同一镜像，其中包含默认向量 ONNX 模型，但不包含重排模型或重复的 safetensors 权重。
 - 验证代理和数据库时，PowerShell 使用 `Get-Content -Raw smoke.py | docker compose exec -T api python -`，Bash 使用 `docker compose exec -T api python - < smoke.py`。脚本只检查内部访问，仍需浏览器验证宿主机入口。
 - 升级前暂停排期、等评测任务结束，备份数据库和配置，保留旧版本。切换到目标源码，设置新的 `IMAGE_TAG`，重新执行首次安装的第二条命令。检查 `docker compose exec api alembic current` 与 `docker compose exec api alembic heads` 一致，确认登录和知识索引正常后再恢复排期。涉及不兼容迁移时提前停写并制定数据库恢复方案。
 

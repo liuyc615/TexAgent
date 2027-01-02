@@ -7,6 +7,15 @@ backend/*
 !backend/alembic.ini
 !backend/app/
 !backend/migrations/
+!backend/models/
+backend/models/**
+!backend/models/bge-small-zh-v1.5/
+backend/models/bge-small-zh-v1.5/*
+!backend/models/bge-small-zh-v1.5/config.json
+!backend/models/bge-small-zh-v1.5/model.onnx
+!backend/models/bge-small-zh-v1.5/special_tokens_map.json
+!backend/models/bge-small-zh-v1.5/tokenizer_config.json
+!backend/models/bge-small-zh-v1.5/vocab.txt
 !samples/
 !package*.json
 !index.html

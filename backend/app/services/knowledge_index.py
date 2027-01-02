@@ -59,7 +59,7 @@ def index_published(db, batch_id: UUID, settings=None) -> int:
     if vectors is None or len(vectors) != len(templates) or any(
         len(v) != 512 or not all(map(math.isfinite, v)) or not any(v) for v in vectors
     ):
-        raise RuntimeError("本地 BGE 模型不可用。配置 EMBEDDING_MODE=local、EMBEDDING_MODEL_PATH，并安装 local-embeddings 可选依赖")
+        raise RuntimeError("默认本地 BGE 向量模型不可用。请在模型配置页选择已安装的向量模型，并安装本机推理依赖")
     for (version, _), vector in zip(templates, vectors, strict=True):
         version.embedding = vector
         version.embedding_model = model_name

@@ -4,8 +4,19 @@ import math
 
 from app.core.config import Settings
 from app.services import embeddings, knowledge_reranker
+from app.services.model_library import apply_profile, inherited
 
 logger = logging.getLogger(__name__)
+
+
+def retrieval_defaults(settings: Settings) -> Settings:
+    runtime = settings
+    profiles = inherited(settings)
+    for kind in ("embedding", "reranker"):
+        profile = profiles.get(kind)
+        if profile and profile.get("enabled") and profile.get("default"):
+            runtime = apply_profile(runtime, profile)
+    return runtime
 
 
 def initial_state(settings: Settings) -> dict[str, str]:

@@ -29,6 +29,7 @@ dependencies = [
 
 [project.optional-dependencies]
 local-embeddings = ["sentence-transformers>=3,<6", "onnxruntime>=1.20,<2", "tokenizers>=0.20,<1"]
+local-onnx-embeddings = ["onnxruntime>=1.20,<2", "transformers>=4.50,<6"]
 
 [tool.setuptools.packages.find]
 where = ["."]

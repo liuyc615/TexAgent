@@ -20,7 +20,7 @@ from app.api.evaluations import router as evaluations_router
 from app.api.eval_center import router as center_router
 from app.api.eval_operations import router as operations_router
 from app.services.eval_jobs import wake, worker
-from app.services.model_warmup import initial_state, warmup
+from app.services.model_warmup import initial_state, retrieval_defaults, warmup
 from app.api.agent import router as agent_router
 from app.api.demo import router as demo_router
 from app.api.knowledge_management import jobs_router as knowledge_jobs_router
@@ -44,11 +44,12 @@ REQUEST_ID_PATTERN = re.compile(r"^[A-Za-z0-9_.:-]{1,100}$")
 @asynccontextmanager
 async def lifespan(application: FastAPI):
     logger.info("application started", extra={"mode": settings.ai_mode})
-    models = initial_state(settings)
+    retrieval = retrieval_defaults(settings)
+    models = initial_state(retrieval)
     application.state.retrieval_models = models
     probe = None
     if "warming" in models.values():
-        probe = asyncio.create_task(asyncio.to_thread(warmup, settings, models))
+        probe = asyncio.create_task(asyncio.to_thread(warmup, retrieval, models))
     thread = None
     if settings.eval_embedded:
         stop = Event()
@@ -75,7 +76,7 @@ app = FastAPI(
     lifespan=lifespan,
 )
 # If lifespan is disabled, configured models must never be reported as warmed.
-app.state.retrieval_models = initial_state(settings)
+app.state.retrieval_models = initial_state(retrieval_defaults(settings))
 
 
 @app.middleware("http")

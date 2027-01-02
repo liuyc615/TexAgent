@@ -199,7 +199,8 @@ def _insert_template(db: Session, batch: DemoBatch, payload: dict[str, Any], *, 
     )
     db.flush()
 
-    if batch.purpose == "demo" and get_settings().embedding_mode == "local":
+    from app.services.model_library import resolve_models
+    if batch.purpose == "demo" and resolve_models(db, batch.id, get_settings()).embedding_mode == "local":
         from app.services.knowledge_index import index_published
         index_published(db, batch.id)
         db.flush()
